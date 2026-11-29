@@ -52,15 +52,16 @@ const (
 	DiscardDefault = 0
 	DiscardAll     = 48
 
-	pktFlagKey        = 1
-	frameFlagKey      = 1 << 1
-	pktDataDisplay    = 5 // AV_PKT_DATA_DISPLAYMATRIX
-	hwConfigMethodD   = 1 // AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX
-	fmtFlagCustomIO   = 0x80
-	ctxFlagUnseekable = 2 // AVFMTCTX_UNSEEKABLE
-	optSearchChild    = 1
-	seekSize          = 0x10000 // AVSEEK_SIZE
-	seekForce         = 0x20000 // AVSEEK_FORCE
+	pktFlagKey             = 1
+	frameFlagKey           = 1 << 1
+	pktDataDisplay         = 5  // AV_PKT_DATA_DISPLAYMATRIX
+	pktDataBlockAdditional = 15 // AV_PKT_DATA_MATROSKA_BLOCKADDITIONAL
+	hwConfigMethodD        = 1  // AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX
+	fmtFlagCustomIO        = 0x80
+	ctxFlagUnseekable      = 2 // AVFMTCTX_UNSEEKABLE
+	optSearchChild         = 1
+	seekSize               = 0x10000 // AVSEEK_SIZE
+	seekForce              = 0x20000 // AVSEEK_FORCE
 
 	colorRangeMPEG      = 1
 	colorRangeJPEG      = 2
@@ -339,6 +340,33 @@ func (p *Packet) DurationTS() int64 {
 }
 func (p *Packet) Pos() int64 { return i64(p.ptr(), offAVPacketPos) }
 
+// SetTimestamps sets the packet's presentation and decoding timestamps.
+func (p *Packet) SetTimestamps(pts, dts int64) {
+	*(*int64)(at(p.ptr(), offAVPacketPts)) = pts
+	*(*int64)(at(p.ptr(), offAVPacketDts)) = dts
+}
+
+// BlockAdditional is the payload of the Matroska BlockAdditional of id
+// the packet carries, as WebM keeps a VP9 picture's alpha, nil when it
+// carries none.
+func (p *Packet) BlockAdditional(id uint64) []byte {
+	var n uintptr
+	d := avPacketGetSideData(p, pktDataBlockAdditional, &n)
+	if d == nil || n < 8 {
+		return nil
+	}
+	b := unsafe.Slice((*byte)(d), n)
+	// The side data is the BlockAddID, 8 bytes big-endian, then the data.
+	var got uint64
+	for _, c := range b[:8] {
+		got = got<<8 | uint64(c)
+	}
+	if got != id {
+		return nil
+	}
+	return b[8:]
+}
+
 // SetDuration sets the packet's duration in its time base.
 func (p *Packet) SetDuration(d int64) { *(*int64)(at(p.ptr(), offAVPacketDuration)) = d }
 func (p *Packet) Key() bool           { return i32(p.ptr(), offAVPacketFlags)&pktFlagKey != 0 }
@@ -462,6 +490,10 @@ func (f *Frame) CopyColor(src *Frame) {
 		*(*int32)(at(f.p(), off)) = i32(src.p(), off)
 	}
 }
+
+// CopyProps gives f all of src's properties but its picture: its
+// timestamps, color description, chroma location and side data.
+func (f *Frame) CopyProps(src *Frame) error { return check(avFrameCopyProps(f, src)) }
 
 // SetPlane sets the i-th plane pointer and line size directly, for
 // wrapping caller-owned buffers without copying. Clear it before freeing.
