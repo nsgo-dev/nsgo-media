@@ -53,6 +53,10 @@ github.com/nsgo-dev/goja v0.1.0-nsgo.2.0.20261122032045-fee2b34506fc h1:+NcUDZPr
 github.com/nsgo-dev/goja v0.1.0-nsgo.2.0.20261122032045-fee2b34506fc/go.mod h1:a8RchL/4Hq7YGP5XrWPTMOEFFyo2J6qe8GLHZQNRxxo=
 github.com/nsgo-dev/nsgo v0.4.0 h1:KqCEnkgLU3xS1vStW6aC/GEMUO9QjD9pQ1P5iKzZ++Q=
 github.com/nsgo-dev/nsgo v0.4.0/go.mod h1:Smk9YPIEtxTxFroiB669qbvhBa1qDNRLnBDH5ksKv0g=
+github.com/nsgo-dev/nsgo v0.4.1-0.20261129075809-db6753a6be3b h1:+4Z98XxDs4q7QRloktlDCxmoc2U+q3iKZPBkVcdPDwM=
+github.com/nsgo-dev/nsgo v0.4.1-0.20261129075809-db6753a6be3b/go.mod h1:Smk9YPIEtxTxFroiB669qbvhBa1qDNRLnBDH5ksKv0g=
+github.com/nsgo-dev/nsgo v0.4.1-0.20261129105230-723e953e2996 h1:Ho1kac1m9wHuCF243CGwBMJJIl38g+ZBtBjNQhKqdqw=
+github.com/nsgo-dev/nsgo v0.4.1-0.20261129105230-723e953e2996/go.mod h1:Smk9YPIEtxTxFroiB669qbvhBa1qDNRLnBDH5ksKv0g=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/segmentio/asm v1.1.3 h1:WM03sfUOENvvKexOLp+pCqgb/WDjsi7EK8gIsICtzhc=

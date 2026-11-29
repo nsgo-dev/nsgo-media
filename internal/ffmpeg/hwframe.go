@@ -76,3 +76,14 @@ func (f *Frame) VAAPI() (display unsafe.Pointer, surface uint32, ok bool) {
 	// The surface's ID is the frame's fourth data pointer.
 	return pp(hw, offAVVAAPIDeviceContextDisplay), uint32(uintptr(pp(f.p(), offAVFrameData+3*8))), true
 }
+
+// VideoToolbox is a VideoToolbox frame's CVPixelBufferRef, which the
+// frame holds a reference to; ok is false for other frames.
+func (f *Frame) VideoToolbox() (pixelBuffer unsafe.Pointer, ok bool) {
+	if f.framesContext() == nil || f.Format() != avGetPixFmt("videotoolbox_vld") {
+		return nil, false
+	}
+	// The pixel buffer is the frame's fourth data pointer.
+	pb := pp(f.p(), offAVFrameData+3*8)
+	return pb, pb != nil
+}

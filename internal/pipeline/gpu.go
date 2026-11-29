@@ -21,10 +21,17 @@ const (
 	// GPUDMABuf exports DMA-BUF planes (Linux, VAAPI).
 	GPUDMABuf
 	// GPUUpload hands the views HDR pictures' planes in memory, which
-	// they upload each frame (macOS, until it imports VideoToolbox's
-	// surfaces); SDR pictures convert to RGBA as with GPUNone.
+	// they upload each frame (macOS, where its views cannot import
+	// IOSurfaces); SDR pictures convert to RGBA as with GPUNone.
 	GPUUpload
+	// GPUIOSurface hands the views VideoToolbox's CVPixelBuffers, whose
+	// IOSurface planes they import (macOS), and HDR pictures decoded in
+	// memory as GPUUpload does.
+	GPUIOSurface
 )
+
+// Uploads reports a kind whose views also take GPUUpload pictures.
+func (k GPUKind) Uploads() bool { return k == GPUUpload || k == GPUIOSurface }
 
 // GPUPicture is a decoded picture on the GPU: a luma plane and a chroma
 // plane at half its size, which a view imports and converts to RGB.
@@ -45,8 +52,9 @@ type GPUPicture struct {
 	// Rotation is how far the picture turns clockwise to show, in degrees.
 	Rotation int
 
-	// Handle is the shared texture's NT handle (GPUD3D11), and ID tells
-	// apart the textures one handle value names over time.
+	// Handle is the shared texture's NT handle (GPUD3D11), or the
+	// picture's CVPixelBufferRef, which the frame holds (GPUIOSurface);
+	// ID tells apart the textures one handle value names over time.
 	Handle uintptr
 	ID     uint64
 	// Planes are the luma and chroma planes' DMA-BUFs (GPUDMABuf), or
@@ -81,6 +89,8 @@ func gpuKindOf(device string) GPUKind {
 		return GPUD3D11
 	case "vaapi":
 		return GPUDMABuf
+	case "videotoolbox":
+		return GPUIOSurface
 	}
 	return GPUNone
 }
@@ -128,12 +138,12 @@ func (p *Pipeline) toGPU(frame *ffmpeg.Frame, device string, pts time.Duration, 
 }
 
 // toUpload queues src, a decoded picture in memory, for the views to
-// upload when they take GPUUpload and it is HDR: its planes as NV12 or
+// upload when they take GPUUpload pictures and it is HDR: its planes as NV12 or
 // P010, converted to P010 from other formats. It reports false, leaving
 // src as it is, when src is to be converted to RGBA instead; a nil frame
 // with true means it was dropped and src freed.
 func (p *Pipeline) toUpload(s *ffmpeg.Scaler, src *ffmpeg.Frame, pts time.Duration, gen uint64) (*Frame, bool) {
-	if GPUKind(p.gpuKind.Load()) != GPUUpload || !src.HDR() {
+	if !GPUKind(p.gpuKind.Load()).Uploads() || !src.HDR() {
 		return nil, false
 	}
 	planar := src

@@ -4,7 +4,7 @@ go 1.27.3
 
 require (
 	github.com/ebitengine/purego v0.11.3
-	github.com/nsgo-dev/nsgo v0.4.0
+	github.com/nsgo-dev/nsgo v0.4.1-0.20261129105230-723e953e2996
 )
 
 require (

@@ -50,7 +50,7 @@ func TestHeldFrameReleasedAfterClose(t *testing.T) {
 }
 
 func TestGPUKindOfDevice(t *testing.T) {
-	for dev, want := range map[string]GPUKind{"d3d11va": GPUD3D11, "vaapi": GPUDMABuf, "videotoolbox": GPUNone, "": GPUNone} {
+	for dev, want := range map[string]GPUKind{"d3d11va": GPUD3D11, "vaapi": GPUDMABuf, "videotoolbox": GPUIOSurface, "": GPUNone} {
 		if got := gpuKindOf(dev); got != want {
 			t.Errorf("gpuKindOf(%q) = %d, want %d", dev, got, want)
 		}

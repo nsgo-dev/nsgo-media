@@ -42,7 +42,7 @@ Targets: macOS (arm64 and x64), Windows x64 and Linux x64, and iOS as its row sa
 In the [roadmap](https://github.com/nsgo-dev/nsgo-media/issues/2)'s order:
 
 - What NSGo Player needs.
-- Zero-copy GPU rendering of hardware-decoded frames on macOS and iOS (Windows and Linux have it; macOS uploads HDR pictures from memory), and HDR output on iOS.
+- Zero-copy GPU rendering of hardware-decoded frames on iOS (Windows, Linux and macOS have it), and HDR output on iOS.
 
 ## Out of scope
 
