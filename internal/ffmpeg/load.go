@@ -160,6 +160,7 @@ var (
 	avFrameClone           func(f *Frame) *Frame
 	avFrameGetBuffer       func(f *Frame, align int32) int32
 	avFrameMakeWritable    func(f *Frame) int32
+	avFrameCopyProps       func(dst, src *Frame) int32
 	avGetPixFmt            func(name string) int32
 	avGetPixFmtName        func(f int32) string
 	avGetSampleFmt         func(name string) int32
@@ -214,6 +215,7 @@ var (
 	avPacketUnref           func(p *Packet)
 	avNewPacket             func(p *Packet, size int32) int32
 	avPacketSideDataGet     func(sd ptr, nb int32, typ int32) ptr
+	avPacketGetSideData     func(p *Packet, typ int32, size *uintptr) ptr
 	avcodecDescriptorByID   func(id int32) ptr
 	avcodecParametersCopy   func(dst, src *CodecParameters) int32
 	avcodecParamsFromCtx    func(par *CodecParameters, c *CodecContext) int32
@@ -269,6 +271,7 @@ var symbols = []sym{
 	{"avutil", "av_frame_move_ref", &avFrameMoveRef},
 	{"avutil", "av_frame_clone", &avFrameClone},
 	{"avutil", "av_frame_get_buffer", &avFrameGetBuffer},
+	{"avutil", "av_frame_copy_props", &avFrameCopyProps},
 	{"avutil", "av_frame_make_writable", &avFrameMakeWritable},
 	{"avutil", "av_get_pix_fmt", &avGetPixFmt},
 	{"avutil", "av_get_pix_fmt_name", &avGetPixFmtName},
@@ -324,6 +327,7 @@ var symbols = []sym{
 	{"avcodec", "av_packet_unref", &avPacketUnref},
 	{"avcodec", "av_new_packet", &avNewPacket},
 	{"avcodec", "av_packet_side_data_get", &avPacketSideDataGet},
+	{"avcodec", "av_packet_get_side_data", &avPacketGetSideData},
 	{"avcodec", "avcodec_descriptor_get", &avcodecDescriptorByID},
 	{"avcodec", "avcodec_parameters_copy", &avcodecParametersCopy},
 	{"avcodec", "avcodec_parameters_from_context", &avcodecParamsFromCtx},
