@@ -13,12 +13,15 @@ import (
 )
 
 // gpuTarget reports a target whose views draw pictures on the GPU:
-// Windows' D3D11VA, Linux' VAAPI and macOS' VideoToolbox pictures
-// imported, and HDR pictures decoded in memory on macOS uploaded. Others
-// convert them to RGBA in memory.
+// Windows' D3D11VA, Linux' VAAPI and macOS' and iOS' VideoToolbox
+// pictures imported, and HDR pictures decoded in memory on macOS and iOS
+// uploaded. Others convert them to RGBA in memory.
 func gpuTarget(env *core.Env) bool {
-	return (runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "darwin") && env.SupportsGPU()
+	return (runtime.GOOS == "windows" || runtime.GOOS == "linux" || apple) && env.SupportsGPU()
 }
+
+// apple is macOS and iOS, whose views draw on Metal alike.
+const apple = runtime.GOOS == "darwin" || runtime.GOOS == "ios"
 
 // yuvWGSL converts a picture's luma and chroma planes to RGB with the
 // rows of an affine matrix. On an SDR surface (params.hdr.z == 0), SDR
@@ -233,9 +236,9 @@ func (g *gpuPicture) ready(dev *gpu.Device) pipeline.GPUKind {
 		kind = pipeline.GPUD3D11
 	case runtime.GOOS == "linux" && dev.SupportsExternalTexture(gpu.ExternalDMABuf):
 		kind = pipeline.GPUDMABuf
-	case runtime.GOOS == "darwin" && dev.SupportsExternalTexture(gpu.ExternalIOSurface):
+	case apple && dev.SupportsExternalTexture(gpu.ExternalIOSurface):
 		kind = pipeline.GPUIOSurface
-	case runtime.GOOS == "darwin":
+	case apple:
 		kind = pipeline.GPUUpload
 	default:
 		return pipeline.GPUNone

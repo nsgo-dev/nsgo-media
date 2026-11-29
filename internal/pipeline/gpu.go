@@ -21,12 +21,12 @@ const (
 	// GPUDMABuf exports DMA-BUF planes (Linux, VAAPI).
 	GPUDMABuf
 	// GPUUpload hands the views HDR pictures' planes in memory, which
-	// they upload each frame (macOS, where its views cannot import
-	// IOSurfaces); SDR pictures convert to RGBA as with GPUNone.
+	// they upload each frame (macOS and iOS, where their views cannot
+	// import IOSurfaces); SDR pictures convert to RGBA as with GPUNone.
 	GPUUpload
 	// GPUIOSurface hands the views VideoToolbox's CVPixelBuffers, whose
-	// IOSurface planes they import (macOS), and HDR pictures decoded in
-	// memory as GPUUpload does.
+	// IOSurface planes they import (macOS and iOS), and HDR pictures
+	// decoded in memory as GPUUpload does.
 	GPUIOSurface
 )
 

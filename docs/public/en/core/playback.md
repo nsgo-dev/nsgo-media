@@ -78,7 +78,7 @@ core.Text{ContentFunc: func() string {
 
 ## The view
 
-`player.View` draws the picture in its box. Its children draw above the picture, as do views placed after it: the picture is an ordinary image view, or on Windows, Linux and macOS a GPU view for hardware-decoded pictures, never a native window.
+`player.View` draws the picture in its box. Its children draw above the picture, as do views placed after it: the picture is an ordinary image view, or on Windows, Linux, macOS and iOS a GPU view for hardware-decoded pictures, never a native window.
 
 ```go
 player.View{
@@ -88,7 +88,7 @@ player.View{
 }
 ```
 
-`Contain` shows the whole picture with bars, `Cover` fills the view and crops what overflows, and `Fill` stretches the picture. `FitFunc` gives the fit from a signal instead. The view follows the stream's rotation, and the frames it gets are no larger than the largest view needs. On Windows, Linux and macOS, HDR10 and HLG streams output native HDR when the display is in HDR mode and the GPU surface honors it, and tone-map to SDR on SDR displays, software decoding and snapshots; SDR pictures stay unchanged.
+`Contain` shows the whole picture with bars, `Cover` fills the view and crops what overflows, and `Fill` stretches the picture. `FitFunc` gives the fit from a signal instead. The view follows the stream's rotation, and the frames it gets are no larger than the largest view needs. On Windows, Linux, macOS and iOS, HDR10 and HLG streams output native HDR when the display is in HDR mode and the GPU surface honors it, and tone-map to SDR on SDR displays, software decoding and snapshots; SDR pictures stay unchanged.
 
 ## On iOS
 
