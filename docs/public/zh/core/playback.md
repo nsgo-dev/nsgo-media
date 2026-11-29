@@ -78,7 +78,7 @@ core.Text{ContentFunc: func() string {
 
 ## 视图
 
-`player.View` 在自己的区域里绘制画面。它的子节点画在画面之上，排在它后面的视图也一样：画面在每个桌面平台上都是普通的图像视图（Windows、Linux 和 macOS 上硬件解码的画面用 GPU 视图），而不是原生窗口。
+`player.View` 在自己的区域里绘制画面。它的子节点画在画面之上，排在它后面的视图也一样：画面在每个桌面平台上都是普通的图像视图（Windows、Linux、macOS 和 iOS 上硬件解码的画面用 GPU 视图），而不是原生窗口。
 
 ```go
 player.View{
@@ -88,7 +88,7 @@ player.View{
 }
 ```
 
-`Contain` 完整显示画面并留出黑边，`Cover` 填满视图并裁掉溢出部分，`Fill` 拉伸画面。`FitFunc` 可以改从信号里取填充方式。视图会跟随流的旋转，它拿到的帧不会大于最大的视图所需的尺寸。在 Windows、Linux 和 macOS 上，显示器开启 HDR 且 GPU 视图支持时，HDR10 和 HLG 视频会直接输出 HDR；在 SDR 显示器、软件解码路径和截图中会先色调映射到 SDR 再显示，SDR 画面保持不变。
+`Contain` 完整显示画面并留出黑边，`Cover` 填满视图并裁掉溢出部分，`Fill` 拉伸画面。`FitFunc` 可以改从信号里取填充方式。视图会跟随流的旋转，它拿到的帧不会大于最大的视图所需的尺寸。在 Windows、Linux、macOS 和 iOS 上，显示器开启 HDR 且 GPU 视图支持时，HDR10 和 HLG 视频会直接输出 HDR；在 SDR 显示器、软件解码路径和截图中会先色调映射到 SDR 再显示，SDR 画面保持不变。
 
 ## 在 iOS 上
 
