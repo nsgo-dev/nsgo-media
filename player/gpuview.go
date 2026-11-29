@@ -13,8 +13,9 @@ import (
 )
 
 // gpuTarget reports a target whose views draw pictures on the GPU:
-// Windows' D3D11VA and Linux' VAAPI pictures imported, and macOS' HDR
-// pictures uploaded from memory. Others convert them to RGBA in memory.
+// Windows' D3D11VA, Linux' VAAPI and macOS' VideoToolbox pictures
+// imported, and HDR pictures decoded in memory on macOS uploaded. Others
+// convert them to RGBA in memory.
 func gpuTarget(env *core.Env) bool {
 	return (runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "darwin") && env.SupportsGPU()
 }
@@ -232,8 +233,9 @@ func (g *gpuPicture) ready(dev *gpu.Device) pipeline.GPUKind {
 		kind = pipeline.GPUD3D11
 	case runtime.GOOS == "linux" && dev.SupportsExternalTexture(gpu.ExternalDMABuf):
 		kind = pipeline.GPUDMABuf
+	case runtime.GOOS == "darwin" && dev.SupportsExternalTexture(gpu.ExternalIOSurface):
+		kind = pipeline.GPUIOSurface
 	case runtime.GOOS == "darwin":
-		// Until the view imports VideoToolbox's surfaces (#40).
 		kind = pipeline.GPUUpload
 	default:
 		return pipeline.GPUNone
@@ -334,7 +336,7 @@ func (g *gpuPicture) draw(f *pipeline.Frame) {
 	pic := (*pipeline.GPUPicture)(nil)
 	if f != nil && g.kind != pipeline.GPUNone {
 		pic = f.GPU
-		if pic != nil && pic.Kind != g.kind {
+		if pic != nil && pic.Kind != g.kind && !(pic.Kind == pipeline.GPUUpload && g.kind.Uploads()) {
 			pic = nil
 		}
 	}
@@ -353,9 +355,7 @@ func (g *gpuPicture) draw(f *pipeline.Frame) {
 	if g.cur == nil {
 		im := g.open(f)
 		if im == nil {
-			// Pictures go through memory from here on.
-			g.kind, g.size.kind = pipeline.GPUNone, pipeline.GPUNone
-			g.p.updateGPU()
+			g.refused()
 			return
 		}
 		g.cur = im
@@ -366,6 +366,18 @@ func (g *gpuPicture) draw(f *pipeline.Frame) {
 	g.cur.fence = g.submit(g.cur.group, rotationIndex(pic.Rotation))
 	g.drawnW, g.drawnH = w, h
 	g.cleared = false
+}
+
+// refused has pictures go through memory from here on, as the view could
+// not open one: uploaded where it uploads HDR pictures, else converted
+// to RGBA.
+func (g *gpuPicture) refused() {
+	kind := pipeline.GPUNone
+	if g.kind == pipeline.GPUIOSurface {
+		kind = pipeline.GPUUpload
+	}
+	g.kind, g.size.kind = kind, kind
+	g.p.updateGPU()
 }
 
 // open imports f's planes, holding f until the GPU is done with them, or
@@ -390,6 +402,8 @@ func (g *gpuPicture) open(f *pipeline.Frame) *imported {
 			pl := pic.Planes[plane]
 			d.Kind, d.FourCC, d.Modifier = gpu.ExternalDMABuf, pl.FourCC, pl.Modifier
 			d.Planes = []gpu.DMABufPlane{{FD: pl.FD, Offset: pl.Offset, Pitch: pl.Pitch}}
+		case pipeline.GPUIOSurface:
+			d.Kind, d.Handle, d.Plane = gpu.ExternalIOSurface, pic.Handle, uint32(plane)
 		}
 		return d
 	}
