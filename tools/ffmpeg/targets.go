@@ -94,8 +94,8 @@ var macFlags = []string{
 // protocol (HTTP is read in Go through a custom AVIOContext, so no TLS
 // library is linked), libxml2 for the DASH demuxer, the filters audio rate
 // changes use, the spdif muxer, which wraps passthrough audio in IEC 61937
-// bursts, the MOV, MP4 and WebM muxers, and the AAC, ProRes, VP9 (libvpx)
-// and Opus (libopus) encoders. libvpx's and libopus' decoders are left out
+// bursts, the MOV, MP4, M4A (ipod), WebM, ADTS and MP3 muxers, and the AAC,
+// ProRes, VP9 (libvpx), Opus (libopus) and MP3 (LAME) encoders. libvpx's and libopus' decoders are left out
 // for FFmpeg's own. Nothing is detected from the build host.
 var commonFlags = []string{
 	"--enable-shared", "--disable-static",
@@ -103,9 +103,9 @@ var commonFlags = []string{
 	"--disable-autodetect",
 	"--disable-programs", "--disable-doc", "--disable-debug",
 	"--disable-avdevice", "--disable-network", "--disable-iconv", "--enable-libxml2",
-	"--disable-encoders", "--enable-encoder=aac,prores_ks,libvpx_vp9,libopus",
-	"--enable-libvpx", "--enable-libopus", "--disable-decoder=libvpx_vp8,libvpx_vp9,libopus",
-	"--disable-muxers", "--enable-muxer=spdif,mov,mp4,webm", "--disable-devices",
+	"--disable-encoders", "--enable-encoder=aac,prores_ks,libvpx_vp9,libopus,libmp3lame",
+	"--enable-libvpx", "--enable-libopus", "--enable-libmp3lame", "--disable-decoder=libvpx_vp8,libvpx_vp9,libopus",
+	"--disable-muxers", "--enable-muxer=spdif,mov,mp4,ipod,webm,adts,mp3", "--disable-devices",
 	"--disable-protocols", "--enable-protocol=file",
 	"--disable-filters", "--enable-filter=abuffer,abuffersink,atempo,aformat,aresample,anull",
 }

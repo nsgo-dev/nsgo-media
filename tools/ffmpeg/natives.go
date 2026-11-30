@@ -17,7 +17,7 @@ import (
 // and iOS frameworks are published under, which nsgo-natives.yaml downloads
 // them from. Its assets never change: libraries built again, or published
 // for another target, go out under a new tag.
-const releaseTag = "ffmpeg-" + FFmpegVersion + "-3"
+const releaseTag = "ffmpeg-" + FFmpegVersion + "-4"
 
 const releaseURL = "https://github.com/nsgo-dev/nsgo-media/releases/download/" + releaseTag + "/"
 
@@ -61,6 +61,7 @@ const (
 	openh264Notice = noticesDir + "/COPYING.openh264"
 	libvpxNotice   = noticesDir + "/COPYING.libvpx"
 	opusNotice     = noticesDir + "/COPYING.opus"
+	lameNotice     = noticesDir + "/COPYING.lame"
 	patchNotice    = noticesDir + "/NOTICE-" + patchName
 )
 
@@ -74,6 +75,7 @@ func archiveNotices(target string) map[string]string {
 		"COPYING.libxml2":  libxml2Notice,
 		"COPYING.libvpx":   libvpxNotice,
 		"COPYING.opus":     opusNotice,
+		"COPYING.lame":     lameNotice,
 		patchName:          patchNotice,
 		"BUILD.txt":        buildNotice(target),
 	}
@@ -172,7 +174,7 @@ func writeNatives(out, pkg string) error {
 			return err
 		}
 	}
-	for _, name := range []string{ffmpegSource.name, patchName} {
+	for _, name := range []string{ffmpegSource.name, lameSource.name, patchName} {
 		if err := copyFile(filepath.Join(out, "source", name), filepath.Join(release, name)); err != nil {
 			return err
 		}
@@ -201,7 +203,7 @@ func libraryNotices(target, lib string) []string {
 		// Only libavformat links libxml2 and holds the change.
 		licenses = append(licenses, libxml2Notice, patchNotice)
 	case "avcodec":
-		licenses = append(licenses, libvpxNotice, opusNotice)
+		licenses = append(licenses, libvpxNotice, opusNotice, lameNotice)
 		switch target {
 		case "windows_x64":
 			licenses = append(licenses, libvplNotice)

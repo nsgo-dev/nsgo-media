@@ -174,7 +174,7 @@ func (b *builder) configureArgs(t target) ([]string, []string, error) {
 		if t.ios() {
 			rpath = "@loader_path/.."
 		}
-		args = append(args, "--cc="+cc, "--extra-ldflags=-Wl,-rpath,"+rpath)
+		args = append(args, "--cc="+cc)
 		if t.arch != hostArch() || t.ios() {
 			args = append(args, "--enable-cross-compile")
 		}
@@ -189,10 +189,11 @@ func (b *builder) configureArgs(t target) ([]string, []string, error) {
 			return nil, nil, err
 		}
 		env = append(env, libxml2Env(t, xml)...)
-		codecs, err := b.buildEncoderLibs(t, cc, clangxx+targetFlags, env)
+		codecs, cflags, ldflags, err := b.buildEncoderLibs(t, cc, clangxx+targetFlags, env)
 		if err != nil {
 			return nil, nil, err
 		}
+		args = append(args, "--extra-cflags="+cflags, "--extra-ldflags=-Wl,-rpath,"+rpath+" "+ldflags)
 		return args, append(env, codecs...), nil
 	}
 	if err := b.ensureZig(); err != nil {
@@ -212,13 +213,13 @@ func (b *builder) configureArgs(t target) ([]string, []string, error) {
 		return nil, nil, err
 	}
 	env = append(env, libxml2Env(t, xml)...)
-	codecs, err := b.buildEncoderLibs(t, b.zig+" cc -target "+t.zig, b.zig+" c++ -target "+t.zig, env)
+	codecs, cflags, ldflags, err := b.buildEncoderLibs(t, b.zig+" cc -target "+t.zig, b.zig+" c++ -target "+t.zig, env)
 	if err != nil {
 		return nil, nil, err
 	}
 	env = append(env, codecs...)
-	extraCflags := []string{"-I" + filepath.Join(zlib, "include")}
-	extraLdflags := []string{"-L" + filepath.Join(zlib, "lib")}
+	extraCflags := []string{"-I" + filepath.Join(zlib, "include"), cflags}
+	extraLdflags := []string{"-L" + filepath.Join(zlib, "lib"), ldflags}
 	switch t.os {
 	case "windows":
 		nv, err := b.unpackNvCodecHeaders()
@@ -327,6 +328,11 @@ func (b *builder) pack(t target, dir string, args []string) (string, error) {
 		return "", err
 	}
 	fmt.Fprintf(&extraNotes, "\nlibavcodec links libopus statically, under the BSD 3-Clause license in COPYING.opus.\nSource: %s\nSHA-256: %s\n", opusSource.url, opusSource.sha256)
+	lameSrc := filepath.Join(b.work, "src", strings.TrimSuffix(lameSource.name, ".tar.gz"))
+	if err := addFile(zw, "COPYING.lame", filepath.Join(lameSrc, "COPYING"), 0o644); err != nil {
+		return "", err
+	}
+	fmt.Fprintf(&extraNotes, "\nlibavcodec links LAME's MP3 encoder statically, unchanged, under the LGPL 2.0 or later in COPYING.lame; its source, %s, ships beside FFmpeg's.\nSource: %s\nSHA-256: %s\n", lameSource.name, lameSource.url, lameSource.sha256)
 	switch t.os {
 	case "windows":
 		vplSrc := filepath.Join(b.work, "src", strings.TrimSuffix(libvplSource.name, ".tar.gz"))
@@ -651,34 +657,51 @@ func fixLibtool(dir string) error {
 
 // buildEncoderLibs builds the libraries of the encoders FFmpeg links
 // statically for t, with the C compiler cc and the C++ one cxx, and
-// returns what the pkg-config wrapper answers for them.
-func (b *builder) buildEncoderLibs(t target, cc, cxx string, env []string) ([]string, error) {
-	opus, err := b.buildOpus(t, cc, env)
+// returns what the pkg-config wrapper answers for them and the compiler and
+// linker flags of LAME, which FFmpeg's configure finds without pkg-config.
+func (b *builder) buildEncoderLibs(t target, cc, cxx string, env []string) (pkgEnv []string, cflags, ldflags string, err error) {
+	opus, err := b.buildAutotools(t, cc, env, opusSource, "opus", "opus", libxml2Host(t), "--disable-doc", "--disable-extra-programs")
 	if err != nil {
-		return nil, err
+		return nil, "", "", err
 	}
 	vpx, err := b.buildLibvpx(t, cc, cxx, env)
 	if err != nil {
-		return nil, err
+		return nil, "", "", err
 	}
-	return append(opusEnv(t, opus), libvpxEnv(t, vpx)...), nil
+	lame, err := b.buildAutotools(t, cc, env, lameSource, "lame", "mp3lame", lameHost(t),
+		"--disable-frontend", "--disable-decoder", "--disable-gtktest", "--disable-analyzer-hooks")
+	if err != nil {
+		return nil, "", "", err
+	}
+	return append(opusEnv(t, opus), libvpxEnv(t, vpx)...), "-I" + filepath.Join(lame, "include"), "-L" + filepath.Join(lame, "lib"), nil
 }
 
-// buildOpus compiles libopus into a static library for t with cc.
-func (b *builder) buildOpus(t target, cc string, env []string) (string, error) {
-	src, err := b.unpack(opusSource, strings.TrimSuffix(opusSource.name, ".tar.gz"))
+// lameHost is the host LAME's configure takes for t: its config.sub knows
+// Apple's arm64 only as aarch64.
+func lameHost(t target) string {
+	if t.os == "darwin" && t.arch == "arm64" {
+		return "aarch64-apple-darwin"
+	}
+	return libxml2Host(t)
+}
+
+// buildAutotools compiles the autotools library of src, whose archive is
+// lib<lib>.a, into a static library for t with cc, configured with args,
+// and returns where it is installed.
+func (b *builder) buildAutotools(t target, cc string, env []string, src download, name, lib, host string, args ...string) (string, error) {
+	dir, err := b.unpack(src, strings.TrimSuffix(src.name, ".tar.gz"))
 	if err != nil {
 		return "", err
 	}
-	dest := filepath.Join(b.work, "deps", t.name, "opus")
-	if _, err := os.Stat(filepath.Join(dest, "lib", "libopus.a")); err == nil {
+	dest := filepath.Join(b.work, "deps", t.name, name)
+	if _, err := os.Stat(filepath.Join(dest, "lib", "lib"+lib+".a")); err == nil {
 		return dest, nil
 	}
-	dir := filepath.Join(b.work, "build", t.name+"-opus")
-	if err := os.RemoveAll(dir); err != nil {
+	build := filepath.Join(b.work, "build", t.name+"-"+name)
+	if err := os.RemoveAll(build); err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(build, 0o755); err != nil {
 		return "", err
 	}
 	ar, ranlib := "ar", "ranlib"
@@ -686,26 +709,26 @@ func (b *builder) buildOpus(t target, cc string, env []string) (string, error) {
 		ar, ranlib = b.zig+" ar", b.zig+" ranlib"
 		env = append(slices.Clone(env), "ZIG_GLOBAL_CACHE_DIR="+filepath.Join(b.work, "zig-cache"))
 	}
-	if err := run(dir, env, filepath.Join(src, "configure"),
-		"--host="+libxml2Host(t), "--prefix="+dest,
-		"CC="+cc, "AR="+ar, "RANLIB="+ranlib, "CFLAGS=-O2 -fPIC",
-		"--enable-static", "--disable-shared", "--disable-doc", "--disable-extra-programs",
-	); err != nil {
-		return "", fmt.Errorf("opus configure: %w", err)
+	if err := run(build, env, filepath.Join(dir, "configure"), append([]string{
+		"--host=" + host, "--prefix=" + dest,
+		"CC=" + cc, "AR=" + ar, "RANLIB=" + ranlib, "CFLAGS=-O2 -fPIC",
+		"--enable-static", "--disable-shared",
+	}, args...)...); err != nil {
+		return "", fmt.Errorf("%s configure: %w", name, err)
 	}
 	if t.os == "windows" {
-		if err := fixLibtool(dir); err != nil {
+		if err := fixLibtool(build); err != nil {
 			return "", err
 		}
 	}
-	if err := run(dir, env, "make", fmt.Sprintf("-j%d", b.jobs)); err != nil {
-		return "", fmt.Errorf("opus make: %w", err)
+	if err := run(build, env, "make", fmt.Sprintf("-j%d", b.jobs)); err != nil {
+		return "", fmt.Errorf("%s make: %w", name, err)
 	}
-	if err := run(dir, env, "make", "install"); err != nil {
-		return "", fmt.Errorf("opus install: %w", err)
+	if err := run(build, env, "make", "install"); err != nil {
+		return "", fmt.Errorf("%s install: %w", name, err)
 	}
 	if t.os == "windows" {
-		if err := os.Rename(filepath.Join(dest, "lib", "libopus.lib"), filepath.Join(dest, "lib", "libopus.a")); err != nil {
+		if err := os.Rename(filepath.Join(dest, "lib", "lib"+lib+".lib"), filepath.Join(dest, "lib", "lib"+lib+".a")); err != nil {
 			return "", err
 		}
 	}

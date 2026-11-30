@@ -19,7 +19,7 @@ func TestWriteNatives(t *testing.T) {
 		}
 		zw := zip.NewWriter(f)
 		files := map[string]string{
-			"COPYING.LGPLv2.1": "lgpl", "COPYING.libxml2": "mit", "COPYING.libvpx": "vpx-bsd", "COPYING.opus": "opus-bsd",
+			"COPYING.LGPLv2.1": "lgpl", "COPYING.libxml2": "mit", "COPYING.libvpx": "vpx-bsd", "COPYING.opus": "opus-bsd", "COPYING.lame": "lame-lgpl",
 			patchName: "diff", "BUILD.txt": "build " + tg.name,
 		}
 		switch tg.name {
@@ -47,6 +47,7 @@ func TestWriteNatives(t *testing.T) {
 	}
 	os.MkdirAll(filepath.Join(out, "source"), 0o755)
 	os.WriteFile(filepath.Join(out, "source", ffmpegSource.name), []byte("tarball"), 0o644)
+	os.WriteFile(filepath.Join(out, "source", lameSource.name), []byte("lame"), 0o644)
 	os.WriteFile(filepath.Join(out, "source", patchName), []byte("diff"), 0o644)
 
 	if err := writeNatives(out, pkg); err != nil {
@@ -62,14 +63,14 @@ func TestWriteNatives(t *testing.T) {
 	for _, want := range []string{
 		"version: 2\n", "  windows_arm64: []\n", "  linux_arm64: []\n", "  tvos: []\n", "  tvos_simulator: []\n",
 		"    - name: libavcodec.framework\n      url: " + releaseURL + "ios_simulator-libavcodec\n      sha256: \"" + hex.EncodeToString(iosSum[:]) + "\"\n" +
-			"      licenses: [notices/COPYING.LGPLv2.1, notices/ios_simulator/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus]\n",
+			"      licenses: [notices/COPYING.LGPLv2.1, notices/ios_simulator/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame]\n",
 		"\nlinux:\n  linux_arm64:\n", "      deb: [libva2, libva-drm2]\n",
 		"    - name: avformat-61.dll\n      url: " + releaseURL + "windows_x64-avformat-61.dll\n      sha256: \"" + hex.EncodeToString(sum[:]) + "\"\n" +
 			"      licenses: [notices/COPYING.LGPLv2.1, notices/windows_x64/NOTICE-BUILD.txt, notices/COPYING.libxml2, notices/NOTICE-ffmpeg.patch]\n",
 		"    - name: libavutil.61.dylib\n      url: " + releaseURL + "macos_x64-libavutil.61.dylib\n",
 		"licenses: [notices/COPYING.LGPLv2.1, notices/linux_x64/NOTICE-BUILD.txt]\n",
 		"    - name: libavcodec.so.61\n      url: " + releaseURL + "linux_x64-libavcodec.so.61\n      sha256: \"" + hex.EncodeToString(avcodec[:]) + "\"\n" +
-			"      licenses: [notices/COPYING.LGPLv2.1, notices/linux_x64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.openh264]\n",
+			"      licenses: [notices/COPYING.LGPLv2.1, notices/linux_x64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame, notices/COPYING.openh264]\n",
 	} {
 		if !strings.Contains(string(manifest), want) {
 			t.Errorf("the manifest lacks %q:\n%s", want, manifest)
@@ -81,6 +82,7 @@ func TestWriteNatives(t *testing.T) {
 		"notices/COPYING.openh264":             "openh264-bsd",
 		"notices/COPYING.libvpx":               "vpx-bsd",
 		"notices/COPYING.opus":                 "opus-bsd",
+		"notices/COPYING.lame":                 "lame-lgpl",
 		"notices/NOTICE-ffmpeg.patch":          "diff",
 		"notices/macos_arm64/NOTICE-BUILD.txt": "build macos_arm64",
 		"notices/ios/NOTICE-BUILD.txt":         "build ios",
@@ -94,6 +96,7 @@ func TestWriteNatives(t *testing.T) {
 		"ios-libavutil":              "avutil ios",
 		archiveFile("ios"):           "",
 		ffmpegSource.name:            "tarball",
+		lameSource.name:              "lame",
 		patchName:                    "diff",
 	} {
 		got, err := os.ReadFile(filepath.Join(out, "release", name))
