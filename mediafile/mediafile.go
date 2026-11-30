@@ -1,4 +1,4 @@
-// Package mediafile writes video files from frames and PCM audio, reads
+// Package mediafile writes video and audio files from frames and PCM, reads
 // a video file's pictures at a time, and decodes audio files into PCM, on
 // NSGo Media's FFmpeg libraries, so other modules encode and decode media
 // without binding FFmpeg themselves.
@@ -11,6 +11,8 @@
 // OpenVideo reads the exact picture showing at a time, as RGBA, from any
 // file FFmpeg demuxes, with the alpha of ProRes 4444 and of VP9 in WebM.
 // It needs no window, and each reader decodes on its caller's goroutine.
+//
+// CreateAudio writes audio alone: AAC in M4A or ADTS, or MP3.
 package mediafile
 
 // Containers CreateVideo writes.
@@ -18,6 +20,13 @@ const (
 	MP4  = "mp4"
 	MOV  = "mov"
 	WebM = "webm"
+)
+
+// Containers CreateAudio writes.
+const (
+	M4A  = "m4a"  // AAC in MP4
+	ADTS = "adts" // AAC in ADTS frames, as .aac files hold it
+	MP3  = "mp3"
 )
 
 // Video codecs CreateVideo encodes.
@@ -66,6 +75,16 @@ type VideoStream struct {
 	Encoder string
 }
 
+// AudioConfig is what CreateAudio writes.
+type AudioConfig struct {
+	// Container is M4A, ADTS or MP3; empty takes it from the path's
+	// extension: .m4a, .aac or .mp3.
+	Container string
+	// SampleRate, Channels and Bitrate are as an AudioStream's; MP3 takes
+	// 1 or 2 channels.
+	SampleRate, Channels, Bitrate int
+}
+
 // AudioStream is the audio track: AAC in MP4 and MOV, Opus in WebM.
 type AudioStream struct {
 	// SampleRate is the rate of the samples WriteAudio takes, such as
@@ -75,6 +94,6 @@ type AudioStream struct {
 	// layout for it.
 	Channels int
 	// Bitrate is the bit rate in bit/s; 0 is 96 kbit/s a channel for AAC
-	// and 64 for Opus.
+	// and MP3, and 64 for Opus.
 	Bitrate int
 }
