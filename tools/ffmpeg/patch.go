@@ -104,16 +104,15 @@ func (b *builder) writeSource() error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tarball, err := b.fetch(ffmpegSource)
-	if err != nil {
-		return err
-	}
-	data, err := os.ReadFile(tarball)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(dir, ffmpegSource.name), data, 0o644); err != nil {
-		return err
+	// LAME is LGPL too, linked into libavcodec, so its source goes along.
+	for _, d := range []download{ffmpegSource, lameSource} {
+		tarball, err := b.fetch(d)
+		if err != nil {
+			return err
+		}
+		if err := copyFile(tarball, filepath.Join(dir, d.name)); err != nil {
+			return err
+		}
 	}
 	diff, err := b.ffmpegDiff()
 	if err != nil {

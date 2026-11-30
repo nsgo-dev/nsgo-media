@@ -101,6 +101,13 @@ var (
 		url:    "https://github.com/xiph/opus/releases/download/v1.5.2/opus-1.5.2.tar.gz",
 		sha256: "65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1",
 	}
+	// LAME (LGPL 2.0 or later) is linked statically into every target's
+	// libavcodec as the MP3 encoder, so its source ships beside FFmpeg's.
+	lameSource = download{
+		name:   "lame-3.100.tar.gz",
+		url:    "https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz",
+		sha256: "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e",
+	}
 )
 
 const zigVersion = "0.17.1"
