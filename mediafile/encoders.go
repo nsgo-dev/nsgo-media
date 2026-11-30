@@ -204,8 +204,11 @@ func (s videoSpec) encoderOptions(q int, bitrate int64) (opts map[string]string,
 // audioCodec is the audio encoder of a container and its default bit rate
 // a channel.
 func audioCodec(container string) (name string, perChannel int) {
-	if container == WebM {
+	switch container {
+	case WebM:
 		return "libopus", 64_000
+	case MP3:
+		return "libmp3lame", 96_000
 	}
 	return "aac", 96_000
 }

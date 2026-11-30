@@ -14,8 +14,9 @@ import (
 	"github.com/nsgo-dev/nsgo-media/internal/ffmpeg"
 )
 
-// ErrClosed is what a VideoWriter's methods return after Close or Abort.
-var ErrClosed = errors.New("mediafile: the video writer is closed")
+// ErrClosed is what a VideoWriter's or AudioWriter's methods return after
+// Close or Abort.
+var ErrClosed = errors.New("mediafile: the writer is closed")
 
 // VideoWriter writes a video file. Its frames and samples go in through
 // WriteVideo and WriteAudio, which are safe to call from more than one
@@ -54,16 +55,10 @@ func CreateVideo(path string, cfg VideoConfig) (*VideoWriter, error) {
 	if err := ffmpeg.Load(); err != nil {
 		return nil, err
 	}
-	abs, err := filepath.Abs(path)
+	abs, tmp, err := createTemp(path)
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.CreateTemp(filepath.Dir(abs), "."+filepath.Base(abs)+".*.part")
-	if err != nil {
-		return nil, err
-	}
-	tmp := f.Name()
-	f.Close()
 	w := &VideoWriter{path: abs, tmp: tmp}
 	fail := func(err error) (*VideoWriter, error) {
 		w.release()
@@ -91,6 +86,32 @@ func CreateVideo(path string, cfg VideoConfig) (*VideoWriter, error) {
 		return fail(err)
 	}
 	return w, nil
+}
+
+// createTemp makes the empty file a writer writes beside path, hidden
+// under a temporary name, and returns path made absolute and the file's.
+func createTemp(path string) (abs, tmp string, err error) {
+	if abs, err = filepath.Abs(path); err != nil {
+		return "", "", err
+	}
+	f, err := os.CreateTemp(filepath.Dir(abs), "."+filepath.Base(abs)+".*.part")
+	if err != nil {
+		return "", "", err
+	}
+	f.Close()
+	return abs, f.Name(), nil
+}
+
+// moveDone moves the finished file tmp to path when err is nil, and
+// otherwise, or when it cannot, removes it.
+func moveDone(tmp, path string, err error) error {
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }
 
 func containerOf(path, container string) (string, error) {
@@ -207,13 +228,7 @@ func (w *VideoWriter) Close() error {
 	if cerr := w.release(); err == nil {
 		err = cerr
 	}
-	if err == nil {
-		err = os.Rename(w.tmp, w.path)
-	}
-	if err != nil {
-		os.Remove(w.tmp)
-	}
-	return err
+	return moveDone(w.tmp, w.path, err)
 }
 
 // Abort stops writing without finishing the file and removes it.
