@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nsgo-dev/nsgo-media/internal/ffmpeg"
 )
@@ -170,13 +171,32 @@ func (w *VideoWriter) Hardware() bool { return w.video.spec.hardware }
 // *image.RGBA is premultiplied and *image.NRGBA straight alpha, as Go's
 // image package has them; any other image is drawn into an RGBA first.
 // Without Alpha, the frame shows as if over black.
+//
+// The frame shows one frame at the stream's rate after the last, so frames written with WriteVideo alone keep a constant rate.
 func (w *VideoWriter) WriteVideo(img image.Image) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err := w.usable(); err != nil {
 		return err
 	}
-	w.err = w.video.write(w.mux, img)
+	w.err = w.video.write(w.mux, img, w.video.next())
+	return w.err
+}
+
+// WriteVideoAt encodes img as WriteVideo does, showing at t from the file's start, so frames come at a variable rate, as a screen recorder writes a frame only when the screen changes. Each frame lasts until the next, and the last one frame at the stream's rate, which also sets the encoder's rate control and keyframe interval.
+//
+// t rounds to the video's timestamp unit, which is no finer than 1/90000 s and divides a frame at the stream's rate (1/90000 s at 24, 25, 30 or 30000/1001 frames a second); WebM keeps milliseconds. A t before 0, or not after the last frame's once rounded, returns an error and writes nothing, and the writer goes on.
+func (w *VideoWriter) WriteVideoAt(img image.Image, t time.Duration) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.usable(); err != nil {
+		return err
+	}
+	pts, err := w.video.at(t)
+	if err != nil {
+		return err
+	}
+	w.err = w.video.write(w.mux, img, pts)
 	return w.err
 }
 

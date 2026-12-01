@@ -50,6 +50,8 @@ type EncoderConfig struct {
 	// Rate is the frame rate, such as 30000/1001; when zero, FPS frames a
 	// second.
 	Rate Rational
+	// TimeBase, when set, is the unit of the frames' timestamps; when zero, it is one frame at Rate.
+	TimeBase Rational
 	// File tunes the encoder for a file instead of latency: up to BFrames
 	// B-frames, no low-delay flag and no cap on the rate, and the BT.709
 	// primaries and transfer tagged with a BT.709 ColorSpace.
@@ -100,7 +102,11 @@ func NewEncoder(cfg EncoderConfig) (*Encoder, error) {
 	c := unsafe.Pointer(e.ctx)
 	*(*int32)(at(c, offAVCodecContextWidth)) = int32(cfg.Width)
 	*(*int32)(at(c, offAVCodecContextHeight)) = int32(cfg.Height)
-	*(*Rational)(at(c, offAVCodecContextTimeBase)) = Rational{Num: rate.Den, Den: rate.Num}
+	tb := cfg.TimeBase
+	if tb.Num <= 0 || tb.Den <= 0 {
+		tb = Rational{Num: rate.Den, Den: rate.Num}
+	}
+	*(*Rational)(at(c, offAVCodecContextTimeBase)) = tb
 	*(*Rational)(at(c, offAVCodecContextFramerate)) = rate
 	if cfg.File {
 		*(*int32)(at(c, offAVCodecContextMaxBFrames)) = int32(cfg.BFrames)
