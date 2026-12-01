@@ -44,6 +44,12 @@ func TestControlsDriveThePlayer(t *testing.T) {
 
 	// It opens the source and plays.
 	play(t, app, 5*time.Second, func() bool { return timeText() == "0:01 / 0:02" })
+	// It plays on into the second, so the frame a step from the paused one shows is in it too: paused as the clock just passed 1 s, a step back from the frame showing would land at 0.96 s.
+	into := time.Now().Add(400 * time.Millisecond)
+	play(t, app, time.Second, func() bool { return time.Now().After(into) })
+	if timeText() != "0:01 / 0:02" {
+		t.Fatalf("played on to %s", timeText())
+	}
 
 	// Pausing holds the position.
 	app.Press("id:play")
