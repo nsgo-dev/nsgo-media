@@ -297,7 +297,6 @@ func (w *VideoWriter) release() error {
 	}
 	var err error
 	if w.mux != nil {
-		w.size.Store(w.mux.Pos())
 		err = w.mux.Close()
 		w.mux = nil
 	}

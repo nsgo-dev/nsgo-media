@@ -2,6 +2,7 @@ package mediafile
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -425,6 +426,21 @@ func TestSizeGrowsToTheFileSize(t *testing.T) {
 			const frames = 240
 			start := vw.Size()
 			last := start
+			// Another goroutine reads Size as a recorder's display would, on through Close, whose MP4 trailer rewrites the front of the file.
+			var stop atomic.Bool
+			defer stop.Store(true)
+			fell := make(chan string, 1)
+			go func() {
+				defer close(fell)
+				for prev := start; !stop.Load(); {
+					size := vw.Size()
+					if size < prev {
+						fell <- fmt.Sprintf("Size read from another goroutine fell from %d to %d", prev, size)
+						return
+					}
+					prev = size
+				}
+			}()
 			for i := range frames {
 				if err := vw.WriteVideo(frame(i, 320, 240, false)); err != nil {
 					t.Fatal(err)
@@ -441,7 +457,12 @@ func TestSizeGrowsToTheFileSize(t *testing.T) {
 			if last <= start {
 				t.Errorf("Size stayed %d through %d frames", start, frames)
 			}
-			if err := vw.Close(); err != nil {
+			err = vw.Close()
+			stop.Store(true)
+			if msg, ok := <-fell; ok {
+				t.Error(msg)
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			fi, err := os.Stat(path)
