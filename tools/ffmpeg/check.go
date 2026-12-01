@@ -99,7 +99,7 @@ func releaseAssets(tag string) (map[string]releaseAsset, error) {
 			return nil, err
 		}
 		for _, a := range list {
-			// An upload that broke off stays listed as "starter".
+			// An upload that broke off stays listed with the state "open".
 			if a.State == "uploaded" {
 				assets[a.Name] = a
 			}
