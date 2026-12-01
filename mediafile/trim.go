@@ -22,11 +22,8 @@ func Trim(src, dst string, start, end time.Duration) error {
 		return fmt.Errorf("mediafile: trim from %v to %v; give 0 <= start < end", start, end)
 	}
 	container, err := containerOf(dst, "")
-	if err != nil {
-		return err
-	}
-	if container != MP4 && container != MOV {
-		return fmt.Errorf("mediafile: Trim writes MP4 or MOV, not %s", container)
+	if err != nil || container == WebM {
+		return fmt.Errorf("mediafile: Trim writes MP4 or MOV; name %q .mp4, .m4v or .mov", filepath.Base(dst))
 	}
 	if err := ffmpeg.Load(); err != nil {
 		return err

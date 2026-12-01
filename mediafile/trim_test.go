@@ -144,26 +144,29 @@ func TestTrimsAudio(t *testing.T) {
 	if err := vw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	start, end := frameTime(75), frameTime(111)
-	if err := Trim(src, dst, start, end); err != nil {
-		t.Fatal(err)
-	}
-	w := probe(t, dst)
-	if w.audioCodec != "aac" || w.audioRate != rate || w.audioChans != 2 {
-		t.Fatalf("audio %s at %d Hz in %d channels, want the source's AAC", w.audioCodec, w.audioRate, w.audioChans)
-	}
-	if !near(w.videoDuration, end-start, time.Millisecond) {
-		t.Errorf("the video lasts %v, want %v", w.videoDuration, end-start)
-	}
-	if !near(w.audioStart, 0, time.Millisecond) || !near(w.audioDuration, end-start, time.Millisecond) {
-		t.Errorf("the audio starts at %v and lasts %v, want 0 and %v", w.audioStart, w.audioDuration, end-start)
-	}
-	pcm, err := DecodeAudio(dst, rate, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := len(pcm)/2, int((end-start)*rate/time.Second); got < want-1024 || got > want+1024 {
-		t.Errorf("%d samples decode, want about %d", got, want)
+	// From the file's start, where the source's edit list hides the encoder's priming samples, and from its middle.
+	for _, first := range []int{0, 75} {
+		start, end := frameTime(first), frameTime(first+36)
+		if err := Trim(src, dst, start, end); err != nil {
+			t.Fatal(err)
+		}
+		w := probe(t, dst)
+		if w.audioCodec != "aac" || w.audioRate != rate || w.audioChans != 2 {
+			t.Fatalf("audio %s at %d Hz in %d channels, want the source's AAC", w.audioCodec, w.audioRate, w.audioChans)
+		}
+		if !near(w.videoDuration, end-start, time.Millisecond) {
+			t.Errorf("from frame %d the video lasts %v, want %v", first, w.videoDuration, end-start)
+		}
+		if !near(w.audioStart, 0, time.Millisecond) || !near(w.audioDuration, end-start, time.Millisecond) {
+			t.Errorf("from frame %d the audio starts at %v and lasts %v, want 0 and %v", first, w.audioStart, w.audioDuration, end-start)
+		}
+		pcm, err := DecodeAudio(dst, rate, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := len(pcm)/2, int((end-start)*rate/time.Second); got < want-1024 || got > want+1024 {
+			t.Errorf("from frame %d %d samples decode, want about %d", first, got, want)
+		}
 	}
 }
 
@@ -215,7 +218,7 @@ func TestTrimRefuses(t *testing.T) {
 		err        string
 	}{
 		{"cut.webm", 0, time.Second, "MP4 or MOV"},
-		{"cut.mkv", 0, time.Second, "no container"},
+		{"cut.mkv", 0, time.Second, "MP4 or MOV"},
 		{"cut.mp4", time.Second, time.Second, "start < end"},
 		{"cut.mp4", -time.Second, time.Second, "start < end"},
 		{"cut.mp4", 2 * time.Second, 3 * time.Second, "past the video's end"},
