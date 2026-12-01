@@ -67,9 +67,10 @@ type videoTrack struct {
 	enc        *ffmpeg.Encoder
 	stream     int
 	frame, src *ffmpeg.Frame
+	yuv        *ffmpeg.Frame // wraps NV12 frames, tagged BT.709's limited range
 	pkt        *ffmpeg.Packet
 	scaler     ffmpeg.Scaler
-	rgba       int32
+	formats    map[PixelFormat]int32 // FFmpeg's pixel format for each Frame's
 	w, h       int
 	alpha      bool
 	buf        []byte // frames converted to the alpha the encoder takes
@@ -141,8 +142,8 @@ func newVideoTrack(m *ffmpeg.Muxer, v VideoStream) (*videoTrack, error) {
 		t.close()
 		return nil, err
 	}
-	t.frame, t.src, t.pkt = ffmpeg.NewFrame(), ffmpeg.NewFrame(), ffmpeg.NewPacket()
-	if t.frame == nil || t.src == nil || t.pkt == nil {
+	t.frame, t.src, t.yuv, t.pkt = ffmpeg.NewFrame(), ffmpeg.NewFrame(), ffmpeg.NewFrame(), ffmpeg.NewPacket()
+	if t.frame == nil || t.src == nil || t.yuv == nil || t.pkt == nil {
 		t.close()
 		return nil, errors.New("mediafile: out of memory")
 	}
@@ -151,7 +152,13 @@ func newVideoTrack(m *ffmpeg.Muxer, v VideoStream) (*videoTrack, error) {
 		return nil, err
 	}
 	t.frame.SetColor(ffmpeg.ColorSpaceBT709, false)
-	t.rgba = ffmpeg.PixelFormat("rgba")
+	t.yuv.SetColor(ffmpeg.ColorSpaceBT709, false)
+	t.formats = map[PixelFormat]int32{
+		BGRA: ffmpeg.PixelFormat("bgra"),
+		BGRX: ffmpeg.PixelFormat("bgr0"),
+		RGBA: ffmpeg.PixelFormat("rgba"),
+		NV12: ffmpeg.PixelFormat("nv12"),
+	}
 	return t, nil
 }
 
@@ -181,15 +188,71 @@ func (t *videoTrack) write(m *ffmpeg.Muxer, img image.Image, pts int64) error {
 	if err != nil {
 		return err
 	}
+	t.src.SetGeometry(t.w, t.h, t.formats[RGBA])
+	t.src.SetPlane(0, unsafe.Pointer(&pix[0]), stride)
+	err = t.encode(m, t.src)
+	t.src.SetPlane(0, nil, 0)
+	runtime.KeepAlive(pix)
+	return err
+}
+
+// writeFrame encodes f's pixels where they are, through swscale alone but for unpremultiplying BGRA and RGBA into a track with alpha.
+func (t *videoTrack) writeFrame(m *ffmpeg.Muxer, f Frame) error {
+	if f.Width != t.w || f.Height != t.h {
+		return fmt.Errorf("mediafile: a frame of %dx%d in a %dx%d video", f.Width, f.Height, t.w, t.h)
+	}
+	switch f.Format {
+	case BGRA, BGRX, RGBA:
+		stride := f.Stride
+		if stride == 0 {
+			stride = t.w * 4
+		}
+		if stride < t.w*4 || len(f.Data) < stride*(t.h-1)+t.w*4 {
+			return fmt.Errorf("mediafile: a %s frame of %d bytes with rows of %d; a %dx%d frame needs rows of at least %d bytes", f.Format, len(f.Data), stride, t.w, t.h, t.w*4)
+		}
+		pix := f.Data
+		if t.alpha && f.Format != BGRX {
+			pix, stride = t.convert(pix, stride, unpremultiply), t.w*4
+		}
+		t.src.SetGeometry(t.w, t.h, t.formats[f.Format])
+		t.src.SetPlane(0, unsafe.Pointer(&pix[0]), stride)
+		err := t.encode(m, t.src)
+		t.src.SetPlane(0, nil, 0)
+		runtime.KeepAlive(pix)
+		return err
+	case NV12:
+		stride, uv, uvStride := f.Stride, f.UV, f.UVStride
+		if stride == 0 {
+			stride = t.w
+		}
+		if uvStride == 0 {
+			uvStride = stride
+		}
+		if uv == nil && stride >= t.w && len(f.Data) >= stride*t.h {
+			uv = f.Data[stride*t.h:]
+		}
+		if stride < t.w || len(f.Data) < stride*(t.h-1)+t.w || uvStride < t.w || len(uv) < uvStride*(t.h/2-1)+t.w {
+			return fmt.Errorf("mediafile: an NV12 frame of %d and %d bytes with rows of %d and %d is too small for %dx%d", len(f.Data), len(uv), stride, uvStride, t.w, t.h)
+		}
+		t.yuv.SetGeometry(t.w, t.h, t.formats[NV12])
+		t.yuv.SetPlane(0, unsafe.Pointer(&f.Data[0]), stride)
+		t.yuv.SetPlane(1, unsafe.Pointer(&uv[0]), uvStride)
+		err := t.encode(m, t.yuv)
+		t.yuv.SetPlane(0, nil, 0)
+		t.yuv.SetPlane(1, nil, 0)
+		runtime.KeepAlive(f.Data)
+		runtime.KeepAlive(uv)
+		return err
+	}
+	return fmt.Errorf("mediafile: unknown pixel format %q; use bgra, bgrx, rgba or nv12", f.Format)
+}
+
+// encode converts src into the encoder's pixel format and encodes it as the next frame.
+func (t *videoTrack) encode(m *ffmpeg.Muxer, src *ffmpeg.Frame) error {
 	if err := t.frame.MakeWritable(); err != nil {
 		return err
 	}
-	t.src.SetGeometry(t.w, t.h, t.rgba)
-	t.src.SetPlane(0, unsafe.Pointer(&pix[0]), stride)
-	err = t.scaler.Convert(t.frame, t.src)
-	t.src.SetPlane(0, nil, 0)
-	runtime.KeepAlive(pix)
-	if err != nil {
+	if err := t.scaler.Convert(t.frame, src); err != nil {
 		return err
 	}
 	t.frame.SetPTS(pts)
@@ -281,7 +344,7 @@ func (t *videoTrack) flush(m *ffmpeg.Muxer) error {
 
 func (t *videoTrack) close() {
 	t.scaler.Close()
-	for _, f := range []**ffmpeg.Frame{&t.frame, &t.src} {
+	for _, f := range []**ffmpeg.Frame{&t.frame, &t.src, &t.yuv} {
 		if *f != nil {
 			(*f).Free()
 			*f = nil

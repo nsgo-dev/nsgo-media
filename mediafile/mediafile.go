@@ -77,6 +77,36 @@ type VideoStream struct {
 	Encoder string
 }
 
+// PixelFormat is the layout of a Frame's pixels.
+type PixelFormat string
+
+// Pixel formats WriteFrame takes, each handed to swscale as it is.
+const (
+	// BGRA is 4 bytes a pixel, B, G, R and A, with premultiplied alpha as *image.RGBA has it.
+	BGRA PixelFormat = "bgra"
+	// BGRX is 4 bytes a pixel, B, G, R and a byte that is ignored, as screen capture often gives it; the picture is opaque.
+	BGRX PixelFormat = "bgrx"
+	// RGBA is 4 bytes a pixel, R, G, B and A, with premultiplied alpha as *image.RGBA has it.
+	RGBA PixelFormat = "rgba"
+	// NV12 is 4:2:0 YUV in BT.709's limited range: a plane of Y and a plane of interleaved U and V at half the width and height. The picture is opaque.
+	NV12 PixelFormat = "nv12"
+)
+
+// Frame is a picture in memory for WriteFrame, read in place without converting it in Go.
+type Frame struct {
+	Format PixelFormat
+	// Width and Height are the picture's size in pixels, the video's.
+	Width, Height int
+	// Data holds the pixels, or NV12's Y plane, followed by its UV plane when UV is nil.
+	Data []byte
+	// Stride is the bytes from one row of Data to the next, at least a row's; 0 is Width*4, or Width for NV12. Padded rows, as capture APIs give them, need no copy.
+	Stride int
+	// UV, for NV12, is the UV plane when it is not in Data after Height rows of Y.
+	UV []byte
+	// UVStride is the bytes from one row of the UV plane to the next; 0 is Stride.
+	UVStride int
+}
+
 // AudioConfig is what CreateAudio writes.
 type AudioConfig struct {
 	// Container is M4A, ADTS or MP3; empty takes it from the path's

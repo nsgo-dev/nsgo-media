@@ -19,11 +19,7 @@ import (
 // Close or Abort.
 var ErrClosed = errors.New("mediafile: the writer is closed")
 
-// VideoWriter writes a video file. Its frames and samples go in through
-// WriteVideo and WriteAudio, which are safe to call from more than one
-// goroutine but are ordered as they are called. The file is written beside
-// its path under a temporary name, and Close moves it to the path when it
-// is finished; Abort removes it, so no unfinished file is left at the path.
+// VideoWriter writes a video file. Its frames and samples go in through WriteVideo or WriteFrame and WriteAudio, which are safe to call from more than one goroutine but are ordered as they are called. The file is written beside its path under a temporary name, and Close moves it to the path when it is finished; Abort removes it, so no unfinished file is left at the path.
 type VideoWriter struct {
 	mu        sync.Mutex
 	path, tmp string
@@ -197,6 +193,17 @@ func (w *VideoWriter) WriteVideoAt(img image.Image, t time.Duration) error {
 		return err
 	}
 	w.err = w.video.write(w.mux, img, pts)
+	return w.err
+}
+
+// WriteFrame encodes the next frame from f's pixels in place, with no conversion in Go: swscale reads its rows at their stride straight into the encoder's pixel format. A track with Alpha unpremultiplies BGRA and RGBA in Go first, as WriteVideo does an *image.RGBA. WriteFrame keeps nothing of f once it returns. A frame of another size or a buffer too small for it fails the file, as WriteVideo's does.
+func (w *VideoWriter) WriteFrame(f Frame) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.usable(); err != nil {
+		return err
+	}
+	w.err = w.video.writeFrame(w.mux, f)
 	return w.err
 }
 
