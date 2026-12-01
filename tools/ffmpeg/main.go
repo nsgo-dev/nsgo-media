@@ -13,6 +13,7 @@
 //	go run ./tools/ffmpeg -target macos_arm64    # one target
 //	go run ./tools/ffmpeg -layout internal/ffmpeg/layout.go  # regenerate the binding's struct layouts
 //	go run ./tools/ffmpeg -natives internal/ffmpeg/library   # the release's files and the manifest declaring them
+//	go run ./tools/ffmpeg -check internal/ffmpeg/library     # whether the release holds them, as the manifest declares
 package main
 
 import (
@@ -36,8 +37,18 @@ func main() {
 	jobs := flag.Int("jobs", runtime.NumCPU(), "parallel compile jobs")
 	layout := flag.String("layout", "", "instead of building, write the binding's struct layouts from FFmpeg's headers to this Go file")
 	natives := flag.String("natives", "", "instead of building, write the release's files from the archives built into -out, and the manifest declaring them with their notices into this package directory")
+	tag := flag.Bool("tag", false, "instead of building, print the tag of the release the manifest declares the libraries in")
+	check := flag.String("check", "", "instead of building, check that the release holds every file -natives writes, with the SHA-256s of this package directory's manifest; prints published, missing, incomplete or mismatch, and fails unless published")
 	flag.Parse()
 
+	if *tag {
+		fmt.Println(releaseTag)
+		return
+	}
+	if *check != "" {
+		runCheck(*check)
+		return
+	}
 	if *natives != "" {
 		if err := writeNatives(*out, *natives); err != nil {
 			fail(err)

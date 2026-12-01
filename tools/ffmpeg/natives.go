@@ -19,7 +19,10 @@ import (
 // for another target, go out under a new tag.
 const releaseTag = "ffmpeg-" + FFmpegVersion + "-4"
 
-const releaseURL = "https://github.com/nsgo-dev/nsgo-media/releases/download/" + releaseTag + "/"
+// releaseRepo is the repository releaseTag is a release of.
+const releaseRepo = "nsgo-dev/nsgo-media"
+
+const releaseURL = "https://github.com/" + releaseRepo + "/releases/download/" + releaseTag + "/"
 
 // nativeTargets are the targets of NSGo's native-library manifest, version
 // 2, in its order, and whether tools/ffmpeg builds libraries for them; NSGo
