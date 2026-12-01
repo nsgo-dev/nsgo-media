@@ -105,7 +105,7 @@ func newVideoTrack(m *ffmpeg.Muxer, v VideoStream) (*videoTrack, error) {
 	if v.Encoder != "" {
 		specs = slices.DeleteFunc(specs, func(s videoSpec) bool { return s.name != v.Encoder })
 		if len(specs) == 0 {
-			return nil, fmt.Errorf("mediafile: %s is no %s encoder on this platform", v.Encoder, v.Codec)
+			return nil, fmt.Errorf("%w for %s: %s is not one of its encoders on this platform", ErrNoEncoder, v.Codec, v.Encoder)
 		}
 	}
 	t := &videoTrack{w: v.Width, h: v.Height, alpha: v.Alpha, tb: tb, step: step, last: -1}
@@ -124,7 +124,7 @@ func newVideoTrack(m *ffmpeg.Muxer, v VideoStream) (*videoTrack, error) {
 		break
 	}
 	if t.enc == nil {
-		return nil, fmt.Errorf("mediafile: no %s encoder opened: %s", v.Codec, strings.Join(errs, "; "))
+		return nil, fmt.Errorf("%w for %s: %s", ErrNoEncoder, v.Codec, strings.Join(errs, "; "))
 	}
 	var err error
 	if t.stream, err = m.AddStream(t.enc, t.spec.tag); err != nil {
@@ -390,7 +390,7 @@ type audioTrack struct {
 func newAudioTrack(m *ffmpeg.Muxer, container string, a AudioStream) (*audioTrack, error) {
 	name, perChannel := audioCodec(container)
 	if !ffmpeg.HasEncoder(name) {
-		return nil, fmt.Errorf("mediafile: the FFmpeg libraries have no %s encoder", name)
+		return nil, fmt.Errorf("%w: the FFmpeg libraries have no %s encoder", ErrNoEncoder, name)
 	}
 	t := &audioTrack{channels: a.Channels, rate: a.SampleRate, format: -1}
 	if rates := ffmpeg.EncoderSampleRates(name); rates != nil && !slices.Contains(rates, t.rate) {

@@ -9,7 +9,6 @@ import (
 	"math/rand/v2"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -75,7 +74,7 @@ func writeNumbered(t *testing.T, path string, v VideoStream, frames int) {
 	v.RateNum = 30
 	vw, err := CreateVideo(path, VideoConfig{Video: v})
 	if err != nil {
-		if strings.Contains(err.Error(), "no hevc encoder opened") {
+		if errors.Is(err, ErrNoEncoder) {
 			t.Skip(err)
 		}
 		t.Fatal(err)

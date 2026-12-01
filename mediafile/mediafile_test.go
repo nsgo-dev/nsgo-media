@@ -233,7 +233,7 @@ func testCombo(t *testing.T, c combo) {
 	}
 	vw, err := CreateVideo(path, cfg)
 	if err != nil {
-		if c.codec == HEVC && strings.Contains(err.Error(), "no hevc encoder opened") {
+		if c.codec == HEVC && errors.Is(err, ErrNoEncoder) {
 			t.Skip(err)
 		}
 		t.Fatal(err)
