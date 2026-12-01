@@ -17,7 +17,7 @@ import (
 // and iOS frameworks are published under, which nsgo-natives.yaml downloads
 // them from. Its assets never change: libraries built again, or published
 // for another target, go out under a new tag.
-const releaseTag = "ffmpeg-" + FFmpegVersion + "-4"
+const releaseTag = "ffmpeg-" + FFmpegVersion + "-5"
 
 // releaseRepo is the repository releaseTag is a release of.
 const releaseRepo = "nsgo-dev/nsgo-media"
@@ -32,21 +32,20 @@ var nativeTargets = []struct {
 	built bool
 }{
 	{"macos_arm64", true}, {"macos_x64", true},
-	{"windows_arm64", false}, {"windows_x64", true},
-	{"linux_arm64", false}, {"linux_x64", true},
+	{"windows_arm64", true}, {"windows_x64", true},
+	{"linux_arm64", true}, {"linux_x64", true},
 	{"ios", true}, {"ios_simulator", true},
 	{"tvos", false}, {"tvos_simulator", false},
 }
 
 // linuxPackages are the manifest's linux entries: the Debian and Arch
-// packages an app's Linux packages depend on. On linux_x64 the libraries
-// load libva for VAAPI; on linux_arm64, which bundles none, the binding
-// loads the system's FFmpeg 9, whose majors internal/ffmpeg names.
+// packages an app's Linux packages depend on: the libraries load libva
+// for VAAPI.
 const linuxPackages = `linux:
   linux_arm64:
     depends:
-      deb: [libavutil61, libswresample7, libswscale10, libavcodec63, libavformat63, libavfilter12]
-      arch: ["ffmpeg>=2:9"]
+      deb: [libva2, libva-drm2]
+      arch: [libva]
   linux_x64:
     depends:
       deb: [libva2, libva-drm2]
@@ -85,7 +84,7 @@ func archiveNotices(target string) map[string]string {
 	switch target {
 	case "windows_x64":
 		m["COPYING.libvpl"] = libvplNotice
-	case "linux_x64":
+	case "linux_x64", "linux_arm64":
 		m["COPYING.openh264"] = openh264Notice
 	}
 	return m
@@ -210,7 +209,7 @@ func libraryNotices(target, lib string) []string {
 		switch target {
 		case "windows_x64":
 			licenses = append(licenses, libvplNotice)
-		case "linux_x64":
+		case "linux_x64", "linux_arm64":
 			licenses = append(licenses, openh264Notice)
 		}
 	}

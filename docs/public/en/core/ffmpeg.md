@@ -18,8 +18,8 @@ go run ./tools/ffmpeg -target linux_x64  # one target
 | --- | --- | --- |
 | `macos_arm64`, `macos_x64` | VideoToolbox | macOS 11 |
 | `ios`, `ios_simulator` (arm64) | VideoToolbox | iOS 15 |
-| `windows_x64` | D3D11VA, DXVA2 | Windows 10 |
-| `linux_x64` | VAAPI | glibc 2.34, `libva.so.2` and `libva-drm.so.2` |
+| `windows_x64`, `windows_arm64` | D3D11VA, DXVA2 | Windows 10 |
+| `linux_x64`, `linux_arm64` | VAAPI | glibc 2.34, `libva.so.2` and `libva-drm.so.2` |
 
 Only LGPL 2.1 parts are configured: every demuxer, parser and decoder, the file protocol, the audio filters rate changes use, the spdif muxer for passthrough, the MOV, MP4, M4A, WebM, ADTS and MP3 muxers, and the encoders `codec` and `mediafile` use: each platform's H.264 and HEVC hardware encoders (and OpenH264 on Linux), ProRes, AAC, VP9 and Opus through libvpx and libopus (BSD), and MP3 through LAME (LGPL), linked into libavcodec. There are no GPL encoders such as x264, other muxers, devices or network protocols; HTTP(S) is read in Go, so no TLS library is linked. libxml2 (MIT) is linked into libavformat for DASH.
 
@@ -38,10 +38,10 @@ On iOS they load only from frameworks: in `NSGO_MEDIA_FFMPEG`, which simulator t
 
 ## Packaging an app
 
-The libraries and iOS frameworks are published as a release of the repository, [`ffmpeg-9.0.2-4`](https://github.com/nsgo-dev/nsgo-media/releases/tag/ffmpeg-9.0.2-4), and the core declares them for NSGo's tool. `nsgo build` downloads them, checks their SHA-256 and puts them into a macOS app's `Contents/Frameworks`, joining both architectures for `macos_universal`, beside a Windows or Linux executable, or into an iOS app's `Frameworks`. It signs them with the app, so its disk image, installers, IPA and notarization hold them, and puts their notices into the app's `THIRD_PARTY_NOTICES.txt`, which `core.ThirdPartyNotices()` returns. There is no step after it.
+The libraries and iOS frameworks are published as a release of the repository, [`ffmpeg-9.0.2-5`](https://github.com/nsgo-dev/nsgo-media/releases/tag/ffmpeg-9.0.2-5), and the core declares them for NSGo's tool. `nsgo build` downloads them, checks their SHA-256 and puts them into a macOS app's `Contents/Frameworks`, joining both architectures for `macos_universal`, beside a Windows or Linux executable, or into an iOS app's `Frameworks`. It signs them with the app, so its disk image, installers, IPA and notarization hold them, and puts their notices into the app's `THIRD_PARTY_NOTICES.txt`, which `core.ThirdPartyNotices()` returns. There is no step after it.
 
 - `nsgo dev`, `nsgo build -run`, and `nsgo test` with a `-target`, put them in too, on iOS as on desktops. To run with libraries you built, name their directory, such as an unpacked archive of `dist/ffmpeg`, with `NSGO_MEDIA_FFMPEG`, which comes first.
-- Your app's Debian and Arch packages depend on what the core loads from the system: libva and PulseAudio's client library on `linux_x64`, and on `linux_arm64`, where nothing is bundled, the system's FFmpeg 9 too. Your `nsgo.yaml` needs none of them.
+- Your app's Debian and Arch packages depend on what the core loads from the system: libva and PulseAudio's client library. Your `nsgo.yaml` needs none of them.
 - NSGo's license policy warns of their LGPL as copyleft. If your app sets `licenses.copyleft: error`, add `github.com/nsgo-dev/nsgo-media` to `licenses.allow`.
 
 ## What an app that ships them owes

@@ -28,12 +28,20 @@ var targets = []target{
 		"--enable-amf", "--enable-encoder=h264_amf,hevc_amf",
 		"--enable-mediafoundation", "--enable-encoder=h264_mf,hevc_mf",
 	}},
-	// glibc 2.34 is Ubuntu 22.04's, Debian 12's and RHEL 9's floor.
-	{name: "linux_x64", os: "linux", arch: "x86_64", zig: "x86_64-linux-gnu.2.34", flags: []string{
-		"--target-os=linux", "--enable-pthreads", "--enable-vaapi", "--enable-zlib",
-		"--enable-encoder=h264_vaapi,hevc_vaapi",
-		"--enable-libopenh264", "--enable-encoder=libopenh264",
+	// Windows on ARM has no NVIDIA, Intel or AMD encoder, so NVENC, QSV and AMF are x64's alone; D3D11VA, DXVA2 and Media Foundation are the same.
+	{name: "windows_arm64", os: "windows", arch: "arm64", zig: "aarch64-windows-gnu", flags: []string{
+		"--target-os=mingw32", "--enable-w32threads", "--enable-d3d11va", "--enable-dxva2", "--enable-zlib",
+		"--enable-mediafoundation", "--enable-encoder=h264_mf,hevc_mf",
 	}},
+	// glibc 2.34 is Ubuntu 22.04's, Debian 12's and RHEL 9's floor.
+	{name: "linux_x64", os: "linux", arch: "x86_64", zig: "x86_64-linux-gnu.2.34", flags: linuxFlags},
+	{name: "linux_arm64", os: "linux", arch: "arm64", zig: "aarch64-linux-gnu.2.34", flags: linuxFlags},
+}
+
+var linuxFlags = []string{
+	"--target-os=linux", "--enable-pthreads", "--enable-vaapi", "--enable-zlib",
+	"--enable-encoder=h264_vaapi,hevc_vaapi",
+	"--enable-libopenh264", "--enable-encoder=libopenh264",
 }
 
 var allTargets = func() []string {
@@ -59,6 +67,14 @@ const (
 	macOSMin = "11.0"
 	iOSMin   = "15.0"
 )
+
+// gnuArch is t's CPU as GNU triples and Debian's multiarch paths name it: aarch64 or x86_64.
+func (t target) gnuArch() string {
+	if t.arch == "arm64" {
+		return "aarch64"
+	}
+	return t.arch
+}
 
 // ios tells an iOS target, whose libraries are frameworks.
 func (t target) ios() bool { return t.sdk == "iphoneos" || t.sdk == "iphonesimulator" }

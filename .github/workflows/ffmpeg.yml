@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [macos_arm64, macos_x64, ios, ios_simulator, windows_x64, linux_x64]
+        target: [macos_arm64, macos_x64, ios, ios_simulator, windows_x64, windows_arm64, linux_x64, linux_arm64]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,9 +79,48 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The ARM64 libraries are cross-compiled, so they are loaded and played on ARM64 runners before anything is published: the binding's tests and mediafile's decode and encode with them, and the demo plays a file headless.
+  test:
+    name: Test ${{ matrix.target }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows_arm64
+            runner: windows-11-arm
+          - target: linux_arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: dist/ffmpeg
+      - name: Unpack the libraries
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP ffmpeg-libs
+          Expand-Archive -Path (Get-Item dist/ffmpeg/ffmpeg-*-${{ matrix.target }}.zip).FullName -DestinationPath $dir
+          "NSGO_MEDIA_FFMPEG=$dir" >> $env:GITHUB_ENV
+      # The Linux libraries link libva, which the app's packages depend on.
+      - name: Install libva
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libva2 libva-drm2
+      - name: Test
+        shell: bash
+        run: go test ./internal/ffmpeg/... ./mediafile/... ./examples/demo/...
+
   publish:
     name: Publish
-    needs: [state, build]
+    needs: [state, build, test]
     # A run on another branch builds as a check but publishes nothing, as a release's tag points at main.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
