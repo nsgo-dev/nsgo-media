@@ -43,7 +43,7 @@ Configured with:
   --enable-encoder=libopenh264
   --pkg-config=$WORK/host/bin/nsgo-media-ffmpeg -as pkg-config
   --x86asmexe=$WORK/host/bin/nasm
-  --nm=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/nm
+  --nm=/Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/nm
   --enable-cross-compile
   --cc=$WORK/host/bin/nsgo-media-ffmpeg -as cc
   --ar=$WORK/host/bin/nsgo-media-ffmpeg -as ar

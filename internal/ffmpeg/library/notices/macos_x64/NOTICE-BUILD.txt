@@ -42,8 +42,8 @@ Configured with:
   --install-name-dir=@rpath
   --pkg-config=$WORK/host/bin/nsgo-media-ffmpeg -as pkg-config
   --x86asmexe=$WORK/host/bin/nasm
-  --nm=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/nm
-  --cc=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -arch x86_64 -target x86_64-apple-macos11.0 -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk
+  --nm=/Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/nm
+  --cc=/Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -arch x86_64 -target x86_64-apple-macos11.0 -isysroot /Applications/Xcode_26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk
   --enable-cross-compile
   --extra-cflags=-I$WORK/deps/macos_x64/lame/include
   --extra-ldflags=-Wl,-rpath,@loader_path -L$WORK/deps/macos_x64/lame/lib
