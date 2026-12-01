@@ -56,3 +56,12 @@ Frames show a little before their time (`lead`, half a frame at most 8 ms). When
 | MacBook (Apple M1 Max), macOS | `h264_videotoolbox` (hw) | 6.29 ms | 6.28 ms | 6.43 ms | 6.02 – 6.44 ms |
 | Windows 11 PC (Core Ultra 9 285K, RTX 5080) | `h264_nvenc` (hw) | 1.82 ms | 1.73 ms | 2.34 ms | 0.52 – 3.82 ms |
 | Ryzen 9 6900HX, Radeon 680M, Omarchy | `h264_vaapi` (hw) | 6.52 ms | 6.36 ms | 7.84 ms | 4.52 – 9.80 ms |
+
+## Writing video files (`mediafile`)
+
+`BenchmarkWrite1080p` in `mediafile` writes a 1920×1080 BGRA frame with padded rows, as screen capture gives it, to an MP4 on the platform's first H.264 encoder, and reports the process's CPU time a frame, the encoder's threads included. `WriteFrame` hands the rows to swscale as they are; swapping B and R into an `*image.RGBA` for `WriteVideo` costs a pass over the frame in Go on top (2026-12-01, `h264_videotoolbox`, under load):
+
+| Machine | `WriteVideo`, swizzled | `WriteFrame`, BGRA |
+| --- | --- | --- |
+| MacBook Pro (Apple M4 Pro), macOS | 6.2 ms | 3.7 ms |
+| Ryzen 9 3900X, macOS | 11.8 ms | 7.9 ms |
