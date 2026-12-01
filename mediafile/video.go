@@ -16,9 +16,11 @@ import (
 	"github.com/nsgo-dev/nsgo-media/internal/ffmpeg"
 )
 
-// ErrClosed is what a VideoWriter's or AudioWriter's methods return after
-// Close or Abort.
+// ErrClosed is what a VideoWriter's or AudioWriter's methods return after Close or Abort.
 var ErrClosed = errors.New("mediafile: the writer is closed")
+
+// ErrNoEncoder is wrapped by the error CreateVideo and CreateAudio return when none of the codec's encoders opened on this machine: none is in the FFmpeg libraries, none takes the stream's settings, or the one VideoStream.Encoder names is not among them. The message still says why each failed. A caller falls back to another codec on errors.Is(err, ErrNoEncoder) and treats every other error as the file's.
+var ErrNoEncoder = errors.New("mediafile: no encoder opened")
 
 // VideoWriter writes a video file. Its frames and samples go in through WriteVideo or WriteFrame and WriteAudio, which are safe to call from more than one goroutine but are ordered as they are called. The file is written beside its path under a temporary name, and Close moves it to the path when it is finished; Abort removes it, so no unfinished file is left at the path.
 type VideoWriter struct {

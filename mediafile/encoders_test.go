@@ -1,6 +1,7 @@
 package mediafile
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,6 +54,9 @@ func TestEncoders(t *testing.T) {
 				if (at >= 0) != (err == nil) {
 					t.Errorf("%s listed %v, but CreateVideo with it gave %v", name, at >= 0, err)
 				}
+				if err != nil && !errors.Is(err, ErrNoEncoder) {
+					t.Errorf("%s did not open with %v, which is not ErrNoEncoder", name, err)
+				}
 				if err == nil {
 					// The listed kind is the one CreateVideo opened: hardware when its hardware attempt did.
 					if at >= 0 && vw.video.spec.hardware != got[at].Hardware {
@@ -103,5 +107,22 @@ func TestEncodersWithoutVAAPI(t *testing.T) {
 	}
 	if want := []EncoderInfo{{Name: "libopenh264"}}; !slices.Equal(h264, want) {
 		t.Errorf("Encoders(h264) = %+v, want %+v", h264, want)
+	}
+}
+
+// TestErrNoEncoder checks that only an encoder that does not open gives ErrNoEncoder.
+func TestErrNoEncoder(t *testing.T) {
+	dir := t.TempDir()
+	_, err := CreateVideo(filepath.Join(dir, "a.mp4"), VideoConfig{Video: VideoStream{Codec: H264, Encoder: "no_such_encoder", Width: 256, Height: 256, RateNum: 30}})
+	if !errors.Is(err, ErrNoEncoder) {
+		t.Errorf("an encoder this platform does not have gave %v, want ErrNoEncoder", err)
+	}
+	_, err = CreateVideo(filepath.Join(dir, "b.mp4"), VideoConfig{Video: VideoStream{Codec: H264, Width: 255, Height: 256, RateNum: 30}})
+	if err == nil || errors.Is(err, ErrNoEncoder) {
+		t.Errorf("an odd width gave %v, want an error other than ErrNoEncoder", err)
+	}
+	_, err = CreateVideo(filepath.Join(t.TempDir(), "missing", "c.mp4"), VideoConfig{Video: VideoStream{Codec: H264, Width: 256, Height: 256, RateNum: 30}})
+	if err == nil || errors.Is(err, ErrNoEncoder) {
+		t.Errorf("a folder that does not exist gave %v, want an error other than ErrNoEncoder", err)
 	}
 }
