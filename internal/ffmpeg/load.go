@@ -213,6 +213,7 @@ var (
 	avPacketAlloc           func() *Packet
 	avPacketFree            func(p **Packet)
 	avPacketUnref           func(p *Packet)
+	avPacketMoveRef         func(dst, src *Packet)
 	avNewPacket             func(p *Packet, size int32) int32
 	avPacketSideDataGet     func(sd ptr, nb int32, typ int32) ptr
 	avPacketGetSideData     func(p *Packet, typ int32, size *uintptr) ptr
@@ -325,6 +326,7 @@ var symbols = []sym{
 	{"avcodec", "av_packet_alloc", &avPacketAlloc},
 	{"avcodec", "av_packet_free", &avPacketFree},
 	{"avcodec", "av_packet_unref", &avPacketUnref},
+	{"avcodec", "av_packet_move_ref", &avPacketMoveRef},
 	{"avcodec", "av_new_packet", &avNewPacket},
 	{"avcodec", "av_packet_side_data_get", &avPacketSideDataGet},
 	{"avcodec", "av_packet_get_side_data", &avPacketGetSideData},

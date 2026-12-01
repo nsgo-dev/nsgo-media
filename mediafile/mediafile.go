@@ -13,6 +13,8 @@
 // It needs no window, and each reader decodes on its caller's goroutine.
 //
 // CreateAudio writes audio alone: AAC in M4A or ADTS, or MP3.
+//
+// Trim cuts a span of a video file into MP4 or MOV without re-encoding, frame-exact for players that follow edit lists.
 package mediafile
 
 // Containers CreateVideo writes.

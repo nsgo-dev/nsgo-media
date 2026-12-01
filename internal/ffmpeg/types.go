@@ -53,6 +53,7 @@ const (
 	DiscardAll     = 48
 
 	pktFlagKey             = 1
+	pktFlagDiscard         = 4 // AV_PKT_FLAG_DISCARD
 	frameFlagKey           = 1 << 1
 	pktDataDisplay         = 5  // AV_PKT_DATA_DISPLAYMATRIX
 	pktDataBlockAdditional = 15 // AV_PKT_DATA_MATROSKA_BLOCKADDITIONAL
@@ -370,6 +371,19 @@ func (p *Packet) BlockAdditional(id uint64) []byte {
 // SetDuration sets the packet's duration in its time base.
 func (p *Packet) SetDuration(d int64) { *(*int64)(at(p.ptr(), offAVPacketDuration)) = d }
 func (p *Packet) Key() bool           { return i32(p.ptr(), offAVPacketFlags)&pktFlagKey != 0 }
+
+// SetDiscard marks the packet as one to decode but not to show, or clears that mark; a muxer writing an edit list leaves such packets at the end out of it.
+func (p *Packet) SetDiscard(discard bool) {
+	f := (*int32)(at(p.ptr(), offAVPacketFlags))
+	if discard {
+		*f |= pktFlagDiscard
+	} else {
+		*f &^= pktFlagDiscard
+	}
+}
+
+// MoveTo moves the packet's data and properties to dst, leaving it empty.
+func (p *Packet) MoveTo(dst *Packet) { avPacketMoveRef(dst, p) }
 
 // Data is the packet's bytes, valid until it is unreferenced.
 func (p *Packet) Data() []byte {
