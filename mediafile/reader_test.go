@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"io"
 	"math/rand/v2"
 	"path/filepath"
 	"slices"
@@ -204,6 +205,42 @@ func TestReadsExactFrames(t *testing.T) {
 			if img, _, _ = r.Frame(0); !bytes.Equal(pixels(img), seq[0]) {
 				t.Error("changing a picture changed the next")
 			}
+
+			// Next goes on from the picture Frame returned.
+			if _, _, err := r.Frame(frameTime(100)); err != nil {
+				t.Fatal(err)
+			}
+			img, start, err := r.Next()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(pixels(img), seq[101]) || !near(start, frameTime(101), time.Millisecond) {
+				t.Errorf("Next after frame 100 gave frame %d at %v, want 101", number(img), start)
+			}
+
+			// Next alone, on a reader of its own, gives every frame once in order with its time and the same pixels, then io.EOF.
+			n, err := OpenVideo(path, ReadConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer n.Close()
+			for i := range frames {
+				img, start, err := n.Next()
+				if err != nil {
+					t.Fatalf("Next for frame %d: %v", i, err)
+				}
+				if !near(start, frameTime(i), time.Millisecond) {
+					t.Fatalf("Next gave a frame at %v, want %v", start, frameTime(i))
+				}
+				if !bytes.Equal(pixels(img), seq[i]) {
+					t.Fatalf("Next gave frame %d, want %d's pixels", number(img), i)
+				}
+			}
+			for range 2 {
+				if _, _, err := n.Next(); err != io.EOF {
+					t.Fatalf("Next after the last: %v, want io.EOF", err)
+				}
+			}
 		})
 	}
 }
@@ -251,6 +288,26 @@ func TestHardwareMatchesSoftware(t *testing.T) {
 				}
 				if !bytes.Equal(pixels(a), pixels(b)) {
 					t.Fatalf("frame %d on %s differs from software's", i, hw.Hardware())
+				}
+			}
+			// In order through Next, from the first.
+			if _, _, err := hw.Frame(0); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := sw.Frame(0); err != nil {
+				t.Fatal(err)
+			}
+			for i := 1; i < len(ts); i++ {
+				a, at, err := hw.Next()
+				if err != nil {
+					t.Fatal(err)
+				}
+				b, _, err := sw.Next()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if at != ts[i] || !bytes.Equal(pixels(a), pixels(b)) {
+					t.Fatalf("Next's frame %d at %v on %s differs from software's", i, at, hw.Hardware())
 				}
 			}
 			if hw.Hardware() == "" {
@@ -342,6 +399,117 @@ func TestReadsVariableRate(t *testing.T) {
 		if start != want(at) || !bytes.Equal(pixels(img), seq[start]) {
 			t.Fatalf("at %v the frame of %v, want %v's pixels", at, start, want(at))
 		}
+	}
+
+	// Next from the start gives each picture's time once.
+	n, err := OpenVideo(path, ReadConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	var got []time.Duration
+	for {
+		img, start, err := n.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want, ok := seq[start]; ok && !bytes.Equal(pixels(img), want) {
+			t.Fatalf("Next's frame of %v differs from Frame's", start)
+		}
+		got = append(got, start)
+	}
+	if !slices.Equal(got, ts) {
+		t.Errorf("Next gave the frames of %v, want %v", got, ts)
+	}
+}
+
+func TestReadsAtMaxWidth(t *testing.T) {
+	mustLoad(t)
+	const w, h, frames = 3840, 2160, 8
+	path := filepath.Join(t.TempDir(), "4k.mp4")
+	writeNumbered(t, path, VideoStream{Width: w, Height: h}, frames)
+	r, err := OpenVideo(path, ReadConfig{MaxWidth: 640})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if info := r.Info(); info.Width != 640 || info.Height != 360 {
+		t.Errorf("info %dx%d, want 640x360", info.Width, info.Height)
+	}
+	check := func(how string, img image.Image) {
+		t.Helper()
+		if b := img.Bounds(); b.Dx() != 640 || b.Dy() != 360 {
+			t.Fatalf("%s gave a %v picture, want 640x360", how, b)
+		}
+		c := img.(*image.RGBA).RGBAAt(320, 240)
+		if !near(time.Duration(c.R), time.Duration(fill.R), 6) || !near(time.Duration(c.G), time.Duration(fill.G), 6) || !near(time.Duration(c.B), time.Duration(fill.B), 6) {
+			t.Fatalf("%s gave %v, want %v", how, c, fill)
+		}
+	}
+	seq := make([][]byte, frames)
+	for i := range frames {
+		img, start, err := r.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !near(start, frameTime(i), time.Millisecond) {
+			t.Fatalf("Next gave a frame at %v, want %v", start, frameTime(i))
+		}
+		check("Next", img)
+		seq[i] = pixels(img)
+	}
+	if _, _, err := r.Next(); err != io.EOF {
+		t.Errorf("Next after the last: %v, want io.EOF", err)
+	}
+	for _, i := range []int{3, 0, frames - 1} {
+		img, _, err := r.Frame(frameTime(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		check("Frame", img)
+		if !bytes.Equal(pixels(img), seq[i]) {
+			t.Errorf("Frame's frame %d differs from Next's", i)
+		}
+	}
+
+	// A wider maximum keeps the size.
+	wide, err := OpenVideo(path, ReadConfig{MaxWidth: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wide.Close()
+	if info := wide.Info(); info.Width != w || info.Height != h {
+		t.Errorf("under a wider maximum info %dx%d, want %dx%d", info.Width, info.Height, w, h)
+	}
+	img, _, err := wide.Frame(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := img.Bounds(); b.Dx() != w || b.Dy() != h {
+		t.Errorf("under a wider maximum a %v picture, want %dx%d", b, w, h)
+	}
+
+	// The width is the upright picture's.
+	rot, err := OpenVideo(filepath.Join(testdata(), "rotated.mp4"), ReadConfig{MaxWidth: 32})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rot.Close()
+	if info := rot.Info(); info.Width != 32 || info.Height != 48 {
+		t.Errorf("turned info %dx%d, want 32x48", info.Width, info.Height)
+	}
+	if img, _, err = rot.Next(); err != nil {
+		t.Fatal(err)
+	}
+	if b := img.Bounds(); b.Dx() != 32 || b.Dy() != 48 {
+		t.Errorf("a turned %v picture, want 32x48", b)
+	}
+
+	if _, err := OpenVideo(path, ReadConfig{MaxWidth: -1}); err == nil {
+		t.Error("a negative maximum width opened")
 	}
 }
 
