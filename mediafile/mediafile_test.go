@@ -409,6 +409,53 @@ func TestAbortLeavesNoFile(t *testing.T) {
 	}
 }
 
+func TestSizeGrowsToTheFileSize(t *testing.T) {
+	mustLoad(t)
+	for _, file := range []string{"a.mp4", "a.mov", "a.webm"} {
+		t.Run(file, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), file)
+			vw, err := CreateVideo(path, VideoConfig{
+				Video: VideoStream{Width: 320, Height: 240, RateNum: 30},
+				Audio: &AudioStream{SampleRate: 48000, Channels: 2},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// WebM's muxer holds each cluster until the next keyframe, 2 s apart, so this writes a few before Close.
+			const frames = 240
+			start := vw.Size()
+			last := start
+			for i := range frames {
+				if err := vw.WriteVideo(frame(i, 320, 240, false)); err != nil {
+					t.Fatal(err)
+				}
+				if err := vw.WriteAudio(tone(1600, 48000, 2)); err != nil {
+					t.Fatal(err)
+				}
+				size := vw.Size()
+				if size < last {
+					t.Fatalf("Size fell from %d to %d at frame %d", last, size, i)
+				}
+				last = size
+			}
+			if last <= start {
+				t.Errorf("Size stayed %d through %d frames", start, frames)
+			}
+			if err := vw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			fi, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := vw.Size(); got != fi.Size() {
+				t.Errorf("Size after Close is %d, the file %d", got, fi.Size())
+			}
+			t.Logf("Size %d after the header, %d before Close, %d after", start, last, fi.Size())
+		})
+	}
+}
+
 func TestCreateVideoRefuses(t *testing.T) {
 	mustLoad(t)
 	dir := t.TempDir()

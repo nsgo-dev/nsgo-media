@@ -10,6 +10,7 @@ import (
 const (
 	avioFlagWrite   = 2    // AVIO_FLAG_WRITE
 	fmtGlobalHeader = 0x40 // AVFMT_GLOBALHEADER
+	seekCur         = 1    // SEEK_CUR
 )
 
 // Muxer writes encoded streams into a file through one of FFmpeg's
@@ -109,6 +110,14 @@ func (m *Muxer) Write(stream int, p *Packet) error {
 	}
 	*(*int32)(at(q, offAVPacketStreamIndex)) = int32(stream)
 	return check(avInterleavedWriteFrame(m.ctx, p))
+}
+
+// Pos is the position the muxer writes at in the file, counting what its AVIOContext buffers but not what the muxer itself holds, as avio_tell gives it; 0 once closed.
+func (m *Muxer) Pos() int64 {
+	if m.pb == nil {
+		return 0
+	}
+	return avioSeek(m.pb, 0, seekCur)
 }
 
 // Finish writes what the muxer holds and the file's trailer.
