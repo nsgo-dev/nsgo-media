@@ -34,10 +34,10 @@ jobs:
         id: check
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        # -check fails unless the release is published as the manifest says; a missing or incomplete one is built below, a mismatch or an API error stops here.
+        # -check fails unless the release is published as the manifest says; a missing or incomplete one is built below, a mismatch or an API error stops here. GITHUB_ACTIONS=false keeps it from annotating the expected states as errors; a real failure still prints its message to the log.
         run: |
           tag=$(go run ./tools/ffmpeg -tag)
-          state=$(go run ./tools/ffmpeg -check internal/ffmpeg/library) || true
+          state=$(GITHUB_ACTIONS=false go run ./tools/ffmpeg -check internal/ffmpeg/library) || true
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "state=$state" >> "$GITHUB_OUTPUT"
           case "$state" in
@@ -85,12 +85,13 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # actions: write starts iOS packaging on the manifest's branch.
     permissions:
+      actions: write
       contents: write
       pull-requests: write
     env:
       TAG: ${{ needs.state.outputs.tag }}
-      STATE: ${{ needs.state.outputs.state }}
       GH_TOKEN: ${{ github.token }}
     steps:
       # The token stays in the checkout's config to push the manifest's branch below.
@@ -105,22 +106,35 @@ jobs:
           merge-multiple: true
       - name: Write the release's files and the manifest
         run: go run ./tools/ffmpeg -natives internal/ffmpeg/library
-      # An incomplete release is one no build finished publishing, so every file is uploaded again from this one build, which the manifest then declares; assets of other names are left alone.
+      # The release's state is read again against the manifest -natives just wrote, not taken from the state job, so a re-run of this job alone neither creates the release twice nor uploads over one that already holds this build. An incomplete release is one no build finished publishing, so every file is uploaded again from this one build, which the manifest then declares; assets of other names are left alone. A complete release with other SHA-256s is never overwritten.
       - name: Publish the release
         run: |
           version=${TAG#ffmpeg-}
           version=${version%-*}
-          if [ "$STATE" = missing ]; then
-            gh release create "$TAG" dist/ffmpeg/release/* --target "$GITHUB_SHA" --latest=false \
-              --title "FFmpeg $version libraries (${TAG##*-})" \
-              --notes "FFmpeg $version's LGPL shared libraries and iOS frameworks for every target, built by the FFmpeg libraries workflow from $GITHUB_SHA; their licenses, BUILD.txt, ffmpeg.patch and FFmpeg's and LAME's source are included."
-          else
-            gh release upload "$TAG" dist/ffmpeg/release/* --clobber
-          fi
+          title="FFmpeg $version libraries (${TAG##*-})"
+          notes="FFmpeg $version's LGPL shared libraries and iOS frameworks for every target, built by the FFmpeg libraries workflow from $GITHUB_SHA; their licenses, BUILD.txt, ffmpeg.patch and FFmpeg's and LAME's source are included."
+          state=$(GITHUB_ACTIONS=false go run ./tools/ffmpeg -check internal/ffmpeg/library) || true
+          case "$state" in
+            published)
+              echo "Release $TAG already holds this build." >> "$GITHUB_STEP_SUMMARY" ;;
+            missing)
+              # gh release create uploads into a draft and publishes it last, so one that broke off leaves a draft, which the tag lookup in -check does not find; that draft is finished instead of a second one being made.
+              if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+                gh release upload "$TAG" dist/ffmpeg/release/* --clobber
+                gh release edit "$TAG" --draft=false --latest=false --target "$GITHUB_SHA" --title "$title" --notes "$notes"
+              else
+                gh release create "$TAG" dist/ffmpeg/release/* --target "$GITHUB_SHA" --latest=false --title "$title" --notes "$notes"
+              fi ;;
+            incomplete)
+              gh release upload "$TAG" dist/ffmpeg/release/* --clobber ;;
+            *)
+              echo "::error title=Release $TAG::release $TAG is ${state:-unreadable} against this build's manifest; nothing was uploaded"
+              exit 1 ;;
+          esac
       # The manifest -natives just wrote must now match the release exactly.
       - name: Check the published release
         run: go run ./tools/ffmpeg -check internal/ffmpeg/library
-      # A pull request opened with GITHUB_TOKEN starts no workflows, so its checks run once someone pushes to it or closes and reopens it; when the repository does not let Actions open pull requests, the summary links to one instead.
+      # A push or pull request made with GITHUB_TOKEN starts no workflows, but a workflow_dispatch does, so iOS packaging is started on the branch by hand; its checks land on the branch's commit and show on the pull request. When the repository does not let Actions open pull requests, the summary links to one instead.
       - name: Open a pull request with the manifest
         run: |
           if [ -z "$(git status --porcelain internal/ffmpeg/library)" ]; then
@@ -134,6 +148,7 @@ jobs:
           git add internal/ffmpeg/library
           git commit -m "chore(ffmpeg): declare the libraries of release $TAG" -m "Written by go run ./tools/ffmpeg -natives from the build the FFmpeg libraries workflow published as $TAG (run $GITHUB_RUN_ID)."
           git push --force origin "$branch"
+          gh workflow run ios.yml --ref "$branch"
           if [ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
             echo "Updated the open pull request from $branch." >> "$GITHUB_STEP_SUMMARY"
           elif ! gh pr create --base main --head "$branch" --title "chore(ffmpeg): declare the libraries of release $TAG" \
