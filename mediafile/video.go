@@ -196,14 +196,14 @@ func (w *VideoWriter) WriteVideoAt(img image.Image, t time.Duration) error {
 	return w.err
 }
 
-// WriteFrame encodes the next frame from f's pixels in place, with no conversion in Go: swscale reads its rows at their stride straight into the encoder's pixel format. A track with Alpha unpremultiplies BGRA and RGBA in Go first, as WriteVideo does an *image.RGBA; without Alpha they show as if over black. WriteFrame keeps nothing of f once it returns. A frame of another size or a buffer too small for it fails the file, as WriteVideo's does.
+// WriteFrame encodes the next frame from f's pixels in place, one frame at the stream's rate after the last as WriteVideo does, with no conversion in Go: swscale reads its rows at their stride straight into the encoder's pixel format. A track with Alpha unpremultiplies BGRA and RGBA in Go first, as WriteVideo does an *image.RGBA; without Alpha they show as if over black. WriteFrame keeps nothing of f once it returns. A frame of another size or a buffer too small for it fails the file, as WriteVideo's does.
 func (w *VideoWriter) WriteFrame(f Frame) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err := w.usable(); err != nil {
 		return err
 	}
-	w.err = w.video.writeFrame(w.mux, f)
+	w.err = w.video.writeFrame(w.mux, f, w.video.next())
 	return w.err
 }
 
