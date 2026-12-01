@@ -207,7 +207,7 @@ func (t *videoTrack) writeFrame(m *ffmpeg.Muxer, f Frame) error {
 		if stride == 0 {
 			stride = t.w * 4
 		}
-		if stride < t.w*4 || len(f.Data) < stride*(t.h-1)+t.w*4 {
+		if !fits(len(f.Data), stride, t.h, t.w*4) {
 			return fmt.Errorf("mediafile: a %s frame of %d bytes with rows of %d; a %dx%d frame needs rows of at least %d bytes", f.Format, len(f.Data), stride, t.w, t.h, t.w*4)
 		}
 		pix := f.Data
@@ -228,10 +228,10 @@ func (t *videoTrack) writeFrame(m *ffmpeg.Muxer, f Frame) error {
 		if uvStride == 0 {
 			uvStride = stride
 		}
-		if uv == nil && stride >= t.w && len(f.Data) >= stride*t.h {
+		if uv == nil && fits(len(f.Data), stride, t.h, t.w) && len(f.Data)/stride >= t.h {
 			uv = f.Data[stride*t.h:]
 		}
-		if stride < t.w || len(f.Data) < stride*(t.h-1)+t.w || uvStride < t.w || len(uv) < uvStride*(t.h/2-1)+t.w {
+		if !fits(len(f.Data), stride, t.h, t.w) || !fits(len(uv), uvStride, t.h/2, t.w) {
 			return fmt.Errorf("mediafile: an NV12 frame of %d and %d bytes with rows of %d and %d is too small for %dx%d", len(f.Data), len(uv), stride, uvStride, t.w, t.h)
 		}
 		t.yuv.SetGeometry(t.w, t.h, t.formats[NV12])
@@ -245,6 +245,11 @@ func (t *videoTrack) writeFrame(m *ffmpeg.Muxer, f Frame) error {
 		return err
 	}
 	return fmt.Errorf("mediafile: unknown pixel format %q; use bgra, bgrx, rgba or nv12", f.Format)
+}
+
+// fits reports n bytes holding rows rows of row bytes each, stride bytes apart, with the stride within FFmpeg's int32 line size. It divides rather than multiplies, so a huge stride cannot overflow past the check and let swscale read outside the buffer.
+func fits(n, stride, rows, row int) bool {
+	return row > 0 && stride >= row && stride <= math.MaxInt32 && n >= row && (n-row)/stride >= rows-1
 }
 
 // encode converts src into the encoder's pixel format and encodes it as the next frame.
