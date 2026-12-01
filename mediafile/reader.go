@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"io"
 	"math"
 	"path/filepath"
 	"runtime"
@@ -17,7 +18,7 @@ import (
 	"github.com/nsgo-dev/nsgo-media/internal/ffmpeg"
 )
 
-// ErrReaderClosed is what a VideoReader's Frame returns after Close.
+// ErrReaderClosed is what a VideoReader's Frame and Next return after Close.
 var ErrReaderClosed = errors.New("mediafile: the video reader is closed")
 
 // ReadConfig is how OpenVideo decodes.
@@ -28,13 +29,15 @@ type ReadConfig struct {
 	// pictures are software decoding's; other codecs, and a device that
 	// fails, decode in software. False decodes everything in software.
 	Hardware bool
+	// MaxWidth, when above 0, scales pictures wider than it upright down to that width as they convert, keeping their aspect ratio; narrower ones keep their size. 0 keeps every picture's size.
+	MaxWidth int
 }
 
 // VideoInfo describes the video track a VideoReader reads.
 type VideoInfo struct {
 	// Codec is the codec's FFmpeg name, such as "h264" or "prores".
 	Codec string
-	// Width and Height are the size of Frame's pictures, turned upright.
+	// Width and Height are the size of Frame's pictures, turned upright and scaled to ReadConfig's MaxWidth.
 	Width, Height int
 	// Rotation is the clockwise turn in degrees, 0, 90, 180 or 270, the
 	// file asks the picture to be shown at, which Frame has applied.
@@ -62,6 +65,7 @@ type VideoReader struct {
 	start    int64 // the stream's first timestamp, time 0
 	info     VideoInfo
 	hardware bool // the codec may decode on hardware
+	maxWidth int
 	dec      *ffmpeg.Decoder
 	alpha    *ffmpeg.Decoder // VP9's alpha pictures, from WebM's BlockAdditional
 	alphas   []*ffmpeg.Frame // alpha pictures decoded before their colour ones
@@ -71,8 +75,10 @@ type VideoReader struct {
 	// after it, nil after the last. first reports cur the stream's first.
 	cur, next *picture
 	first     bool
-	draining  bool
-	lastPTS   int64
+	// given reports cur returned by Frame or Next, so Next goes on to the one after it.
+	given    bool
+	draining bool
+	lastPTS  int64
 	// intra reports every picture decoded so far a keyframe, so seeking
 	// costs no more than decoding the next.
 	intra   bool
@@ -81,6 +87,8 @@ type VideoReader struct {
 	buf     unsafe.Pointer
 	bufSize int
 	pix     []byte // cur's pixels, upright
+	pixW    int    // pix's size, upright
+	pixH    int
 	pixOf   *picture
 	closed  bool
 }
@@ -109,6 +117,9 @@ const forward = 2 * time.Second
 // OpenVideo opens the video file at path, such as MP4, MOV, MKV or WebM,
 // to read its first video track's pictures.
 func OpenVideo(path string, cfg ReadConfig) (*VideoReader, error) {
+	if cfg.MaxWidth < 0 {
+		return nil, fmt.Errorf("mediafile: maximum width %d must not be negative", cfg.MaxWidth)
+	}
 	if err := ffmpeg.Load(); err != nil {
 		return nil, err
 	}
@@ -120,7 +131,7 @@ func OpenVideo(path string, cfg ReadConfig) (*VideoReader, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &VideoReader{in: in, intra: true}
+	r := &VideoReader{in: in, intra: true, maxWidth: cfg.MaxWidth}
 	for _, s := range in.Format.Streams() {
 		if r.stream == nil && s.Params().Type() == ffmpeg.MediaVideo && !s.AttachedPicture() {
 			r.stream = s
@@ -161,9 +172,7 @@ func OpenVideo(path string, cfg ReadConfig) (*VideoReader, error) {
 		Duration: duration,
 		Alpha:    vp9Alpha || alphaPixelFormat(ffmpeg.PixelFormatName(par.Format())),
 	}
-	if r.info.Rotation == 90 || r.info.Rotation == 270 {
-		r.info.Width, r.info.Height = r.info.Height, r.info.Width
-	}
+	r.info.Width, r.info.Height = r.size(r.info.Width, r.info.Height)
 	switch codec {
 	case "h264", "hevc", "av1":
 		r.hardware = cfg.Hardware
@@ -253,6 +262,18 @@ func (r *VideoReader) retry(do func() error) error {
 	return do()
 }
 
+// size is the upright size a w×h picture converts to: turned as the stream asks and no wider than maxWidth.
+func (r *VideoReader) size(w, h int) (int, int) {
+	if r.info.Rotation == 90 || r.info.Rotation == 270 {
+		w, h = h, w
+	}
+	if r.maxWidth > 0 && w > r.maxWidth {
+		h = max(int(math.Round(float64(h)*float64(r.maxWidth)/float64(w))), 1)
+		w = r.maxWidth
+	}
+	return w, h
+}
+
 // Info describes the video track.
 func (r *VideoReader) Info() VideoInfo { return r.info }
 
@@ -293,14 +314,48 @@ func (r *VideoReader) Frame(t time.Duration) (image.Image, time.Duration, error)
 	if err := r.retry(func() error { return r.show(target) }); err != nil {
 		return nil, 0, err
 	}
+	return r.image()
+}
+
+// Next returns the picture after the one Frame or Next last returned, or the first when neither has, and the time it starts at, so calling it alone visits every picture once in presentation order. After the last it returns io.EOF. The picture is as Frame gives it.
+func (r *VideoReader) Next() (image.Image, time.Duration, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil, 0, ErrReaderClosed
+	}
+	if r.cur == nil {
+		// A failed Frame or Next left no picture to go on from.
+		return nil, 0, errors.New("mediafile: the reader has no picture to go on from; call Frame")
+	}
+	if r.given {
+		if r.next == nil {
+			return nil, 0, io.EOF
+		}
+		pts, retried := r.next.pts, false
+		err := r.retry(func() error {
+			if retried {
+				// The software decoder starts again from the keyframe.
+				return r.seekTo(pts)
+			}
+			retried = true
+			return r.advance()
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	return r.image()
+}
+
+// image returns cur as a new upright picture and the time it starts at.
+func (r *VideoReader) image() (image.Image, time.Duration, error) {
 	pix, err := r.pixels()
 	if err != nil {
 		return nil, 0, err
 	}
-	w, h := r.cur.f.Width(), r.cur.f.Height()
-	if r.info.Rotation == 90 || r.info.Rotation == 270 {
-		w, h = h, w
-	}
+	r.given = true
+	w, h := r.pixW, r.pixH
 	at := r.tb.Duration(r.cur.pts - r.start)
 	pix = slices.Clone(pix)
 	if r.info.Alpha {
@@ -336,7 +391,7 @@ func (r *VideoReader) show(target int64) error {
 // advance makes next cur and decodes the one after it.
 func (r *VideoReader) advance() error {
 	r.cur.free()
-	r.cur, r.next, r.first = r.next, nil, false
+	r.cur, r.next, r.first, r.given = r.next, nil, false, false
 	next, err := r.decode()
 	r.next = next
 	return err
@@ -407,7 +462,7 @@ func (r *VideoReader) reset() {
 	r.alphas = r.alphas[:0]
 	r.cur.free()
 	r.next.free()
-	r.cur, r.next, r.first, r.pixOf = nil, nil, false, nil
+	r.cur, r.next, r.first, r.given, r.pixOf = nil, nil, false, false, nil
 	r.draining = false
 	r.lastPTS = ffmpeg.NoPTS
 }
@@ -619,7 +674,7 @@ func (r *VideoReader) download(hw *ffmpeg.Frame) (*ffmpeg.Frame, error) {
 	return p, nil
 }
 
-// pixels converts cur to RGBA, upright, once.
+// pixels converts cur to RGBA, upright and no wider than maxWidth, once.
 func (r *VideoReader) pixels() ([]byte, error) {
 	if r.pixOf == r.cur {
 		return r.pix, nil
@@ -640,7 +695,12 @@ func (r *VideoReader) pixels() ([]byte, error) {
 			src = r.wrap
 		}
 	}
-	n := w * h * 4
+	uw, uh := r.size(w, h)
+	sw, sh := uw, uh // the converted size before turning
+	if r.info.Rotation == 90 || r.info.Rotation == 270 {
+		sw, sh = uh, uw
+	}
+	n := sw * sh * 4
 	if n > r.bufSize {
 		if r.buf != nil {
 			ffmpeg.Free(r.buf)
@@ -651,7 +711,7 @@ func (r *VideoReader) pixels() ([]byte, error) {
 		}
 		r.bufSize = n
 	}
-	err := r.scaler.Scale(src, r.buf, w*4, w, h)
+	err := r.scaler.Scale(src, r.buf, sw*4, sw, sh)
 	for i := range 4 {
 		r.wrap.SetPlane(i, nil, 0)
 	}
@@ -666,9 +726,9 @@ func (r *VideoReader) pixels() ([]byte, error) {
 	if r.info.Rotation == 0 {
 		copy(r.pix, raw)
 	} else {
-		rotate(r.pix, raw, w, h, r.info.Rotation)
+		rotate(r.pix, raw, sw, sh, r.info.Rotation)
 	}
-	r.pixOf = r.cur
+	r.pixW, r.pixH, r.pixOf = uw, uh, r.cur
 	return r.pix, nil
 }
 
@@ -714,7 +774,7 @@ func rotate(dst, src []byte, w, h, deg int) {
 	}
 }
 
-// Close frees the reader. Frame then returns ErrReaderClosed.
+// Close frees the reader. Frame and Next then return ErrReaderClosed.
 func (r *VideoReader) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
