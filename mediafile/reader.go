@@ -248,18 +248,27 @@ func (r *VideoReader) openDecoder() error {
 	return nil
 }
 
-// retry runs do, and when the hardware decoder fails it runs it again on
-// a software one.
+// retry runs do, and when the hardware decoder fails it runs it again on a software one. A failure drops the reader's pictures, so the next call seeks rather than going on from a picture whose successor never decoded, which Next would take for the last.
 func (r *VideoReader) retry(do func() error) error {
 	err := do()
-	if err == nil || r.dec.HWDevice == "" {
-		return err
+	if err != nil && r.dec.HWDevice != "" {
+		r.drop()
+		r.hardware = false
+		if err = r.openDecoder(); err == nil {
+			err = do()
+		}
 	}
-	r.hardware = false
-	if err := r.openDecoder(); err != nil {
-		return err
+	if err != nil {
+		r.drop()
 	}
-	return do()
+	return err
+}
+
+// drop frees the reader's pictures.
+func (r *VideoReader) drop() {
+	r.cur.free()
+	r.next.free()
+	r.cur, r.next, r.first, r.given, r.pixOf = nil, nil, false, false, nil
 }
 
 // size is the upright size a w×h picture converts to: turned as the stream asks and no wider than maxWidth.
@@ -317,7 +326,7 @@ func (r *VideoReader) Frame(t time.Duration) (image.Image, time.Duration, error)
 	return r.image()
 }
 
-// Next returns the picture after the one Frame or Next last returned, or the first when neither has, and the time it starts at, so calling it alone visits every picture once in presentation order. After the last it returns io.EOF. The picture is as Frame gives it.
+// Next returns the picture after the one Frame or Next last returned, or the first when neither has, and the time it starts at, so calling it alone visits every picture once in presentation order. After the last it returns io.EOF, and after a call that failed to decode it returns an error until Frame reads again. The picture is as Frame gives it.
 func (r *VideoReader) Next() (image.Image, time.Duration, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -460,9 +469,7 @@ func (r *VideoReader) reset() {
 		a.Free()
 	}
 	r.alphas = r.alphas[:0]
-	r.cur.free()
-	r.next.free()
-	r.cur, r.next, r.first, r.given, r.pixOf = nil, nil, false, false, nil
+	r.drop()
 	r.draining = false
 	r.lastPTS = ffmpeg.NoPTS
 }
