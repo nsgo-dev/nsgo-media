@@ -97,7 +97,6 @@ func newVideoTrack(m *ffmpeg.Muxer, v VideoStream) (*videoTrack, error) {
 	}
 	rate := ffmpeg.Rational{Num: int32(v.RateNum), Den: int32(den)}
 	tb, step := frameTimeBase(v.RateNum, den)
-	fps := rate.Float()
 	q := v.Quality
 	if q == 0 {
 		q = 80
@@ -116,17 +115,7 @@ func newVideoTrack(m *ffmpeg.Muxer, v VideoStream) (*videoTrack, error) {
 			errs = append(errs, s.name+": not in the libraries")
 			continue
 		}
-		bitrate := int64(v.Bitrate)
-		if bitrate == 0 && s.constQ == nil {
-			bitrate = estimateBitrate(v.Codec, q, v.Width, v.Height, fps)
-		}
-		opts, gq, br := s.encoderOptions(q, bitrate)
-		enc, err := ffmpeg.NewEncoder(ffmpeg.EncoderConfig{
-			Name: s.name, HWDevice: s.hwDevice, HWFormat: s.hwFormat, PixFmt: s.pixFmt,
-			Width: v.Width, Height: v.Height, Rate: rate, TimeBase: tb, BitRate: br, Quality: gq,
-			GOPSize: max(1, int(math.Round(2*fps))), ColorSpace: ffmpeg.ColorSpaceBT709,
-			File: true, BFrames: s.bFrames, GlobalHeader: m.GlobalHeader(), Options: opts,
-		})
+		enc, err := s.open(v, rate, q, m.GlobalHeader())
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", s.name, err))
 			continue
@@ -180,6 +169,23 @@ func (t *videoTrack) at(d time.Duration) (int64, error) {
 		return 0, fmt.Errorf("mediafile: a frame at %v is not after the last one, at %v", d, t.tb.Duration(t.last))
 	}
 	return pts, nil
+}
+
+// open opens s for v's track at rate and quality q, the parameter sets in the extradata when globalHeader is set.
+func (s videoSpec) open(v VideoStream, rate ffmpeg.Rational, q int, globalHeader bool) (*ffmpeg.Encoder, error) {
+	fps := rate.Float()
+	tb, _ := frameTimeBase(int(rate.Num), int(rate.Den))
+	bitrate := int64(v.Bitrate)
+	if bitrate == 0 && s.constQ == nil {
+		bitrate = estimateBitrate(v.Codec, q, v.Width, v.Height, fps)
+	}
+	opts, gq, br := s.encoderOptions(q, bitrate)
+	return ffmpeg.NewEncoder(ffmpeg.EncoderConfig{
+		Name: s.name, HWDevice: s.hwDevice, HWFormat: s.hwFormat, PixFmt: s.pixFmt,
+		Width: v.Width, Height: v.Height, Rate: rate, TimeBase: tb, BitRate: br, Quality: gq,
+		GOPSize: max(1, int(math.Round(2*fps))), ColorSpace: ffmpeg.ColorSpaceBT709,
+		File: true, BFrames: s.bFrames, GlobalHeader: globalHeader, Options: opts,
+	})
 }
 
 // write encodes img with the timestamp pts, lasting one frame at the stream's rate unless a later frame comes sooner.

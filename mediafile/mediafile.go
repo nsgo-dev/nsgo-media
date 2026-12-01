@@ -3,10 +3,7 @@
 // NSGo Media's FFmpeg libraries, so other modules encode and decode media
 // without binding FFmpeg themselves.
 //
-// CreateVideo writes MP4, MOV or WebM: H.264 or HEVC in MP4 and MOV,
-// ProRes and ProRes 4444 in MOV, VP9 in WebM, with an AAC track in MP4 and
-// MOV or an Opus one in WebM. Encoders are tuned for files, with B-frames
-// and lookahead, and the platform's hardware ones come first.
+// CreateVideo writes MP4, MOV or WebM: H.264 or HEVC in MP4 and MOV, ProRes and ProRes 4444 in MOV, VP9 in WebM, with an AAC track in MP4 and MOV or an Opus one in WebM. Encoders are tuned for files, with B-frames and lookahead, and the platform's hardware ones come first. Before a file is written, [Encoders] reports which of a codec's encoders open on this machine.
 //
 // OpenVideo reads the exact picture showing at a time, as RGBA, from any
 // file FFmpeg demuxes, with the alpha of ProRes 4444 and of VP9 in WebM.
