@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -448,6 +449,91 @@ func TestCreateVideoRefuses(t *testing.T) {
 	}
 	if left := leftovers(t, dir); len(left) != 0 {
 		t.Errorf("a failed file left %v", left)
+	}
+}
+
+func TestFrameTimeBase(t *testing.T) {
+	for _, c := range []struct {
+		num, den int
+		unit     int32
+		step     int64
+	}{
+		{30, 1, 90000, 3000},
+		{30000, 1001, 90000, 3003},
+		{24000, 1001, 72000, 3003},
+		{60000, 1001, 60000, 1001},
+		{60, 2, 90000, 3000},
+		{7, 1, 89999, 12857},
+		{240000, 1, 240000, 1},
+	} {
+		tb, step := frameTimeBase(c.num, c.den)
+		if tb != (ffmpeg.Rational{Num: 1, Den: c.unit}) || step != c.step {
+			t.Errorf("%d/%d: %d/%d with frames of %d, want 1/%d with frames of %d", c.num, c.den, tb.Num, tb.Den, step, c.unit, c.step)
+		}
+	}
+}
+
+// TestWriteVideoAt writes frames at irregular times and reads their timestamps back, within one unit of the file's.
+func TestWriteVideoAt(t *testing.T) {
+	mustLoad(t)
+	const w, h = 64, 64
+	at := []time.Duration{0, 10 * time.Millisecond, 45 * time.Millisecond, 46 * time.Millisecond, 300 * time.Millisecond, 1234567 * time.Microsecond, 1300 * time.Millisecond, 2900 * time.Millisecond, 3 * time.Second}
+	for _, c := range []struct{ file, codec string }{{"vfr.mp4", ""}, {"vfr.mov", ProRes}, {"vfr.webm", ""}} {
+		t.Run(c.file, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), c.file)
+			vw, err := CreateVideo(path, VideoConfig{Video: VideoStream{Codec: c.codec, Width: w, Height: h, RateNum: 30}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("encoder %s", vw.Encoder())
+			for i, d := range at {
+				if err := vw.WriteVideoAt(frame(i, w, h, false), d); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, d := range []time.Duration{-time.Millisecond, 2 * time.Second, 3 * time.Second, 3*time.Second + time.Microsecond} {
+				if err := vw.WriteVideoAt(frame(0, w, h, false), d); err == nil {
+					t.Errorf("a frame at %v after one at 3s was taken", d)
+				}
+			}
+			// The writer goes on after a refused time, and WriteVideo follows one frame at the stream's rate later.
+			if err := vw.WriteVideo(frame(0, w, h, false)); err != nil {
+				t.Fatal(err)
+			}
+			if err := vw.WriteVideoAt(frame(1, w, h, false), 3100*time.Millisecond); err != nil {
+				t.Fatal(err)
+			}
+			if err := vw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			want := append(slices.Clone(at), 3*time.Second+time.Second/30, 3100*time.Millisecond)
+
+			in, err := ffmpeg.Open(path, nil, new(atomic.Bool))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer in.Close()
+			video := in.Format.Streams()[0]
+			unit := video.TimeBase().Duration(1)
+			var got []time.Duration
+			pkt := ffmpeg.NewPacket()
+			defer pkt.Free()
+			for in.Format.ReadPacket(pkt) == nil {
+				if pkt.StreamIndex() == video.Index() {
+					got = append(got, video.TimeBase().Duration(pkt.PTS()))
+				}
+				pkt.Unref()
+			}
+			slices.Sort(got)
+			if len(got) != len(want) {
+				t.Fatalf("%d frames at %v, want %d at %v", len(got), got, len(want), want)
+			}
+			for i := range want {
+				if !near(got[i], want[i], unit) {
+					t.Errorf("frame %d at %v, want %v within %v", i, got[i], want[i], unit)
+				}
+			}
+		})
 	}
 }
 

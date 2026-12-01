@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 	"unsafe"
 
 	"github.com/nsgo-dev/nsgo-media/internal/ffmpeg"
@@ -72,7 +73,20 @@ type videoTrack struct {
 	w, h       int
 	alpha      bool
 	buf        []byte // frames converted to the alpha the encoder takes
-	pts        int64
+	tb         ffmpeg.Rational
+	step       int64 // one frame at the stream's rate, in tb
+	last       int64 // the last frame's timestamp, -1 before the first
+}
+
+// frameTimeBase is the unit of a video track's timestamps at the frame rate num/den, and step the units one frame lasts: a whole number of them, so frames at the rate keep exact times, and the finest such unit not finer than 1/90000 s, so frames given their own times keep them.
+func frameTimeBase(num, den int) (tb ffmpeg.Rational, step int64) {
+	a, b := num, den
+	for b != 0 {
+		a, b = b, a%b
+	}
+	num, den = num/a, den/a
+	per := max(1, 90000/num)
+	return ffmpeg.Rational{Num: 1, Den: int32(num * per)}, int64(den) * int64(per)
 }
 
 func newVideoTrack(m *ffmpeg.Muxer, v VideoStream) (*videoTrack, error) {
@@ -81,6 +95,7 @@ func newVideoTrack(m *ffmpeg.Muxer, v VideoStream) (*videoTrack, error) {
 		den = 1
 	}
 	rate := ffmpeg.Rational{Num: int32(v.RateNum), Den: int32(den)}
+	tb, step := frameTimeBase(v.RateNum, den)
 	fps := rate.Float()
 	q := v.Quality
 	if q == 0 {
@@ -93,7 +108,7 @@ func newVideoTrack(m *ffmpeg.Muxer, v VideoStream) (*videoTrack, error) {
 			return nil, fmt.Errorf("mediafile: %s is no %s encoder on this platform", v.Encoder, v.Codec)
 		}
 	}
-	t := &videoTrack{w: v.Width, h: v.Height, alpha: v.Alpha}
+	t := &videoTrack{w: v.Width, h: v.Height, alpha: v.Alpha, tb: tb, step: step, last: -1}
 	var errs []string
 	for _, s := range specs {
 		if !ffmpeg.HasEncoder(s.name) {
@@ -107,7 +122,7 @@ func newVideoTrack(m *ffmpeg.Muxer, v VideoStream) (*videoTrack, error) {
 		opts, gq, br := s.encoderOptions(q, bitrate)
 		enc, err := ffmpeg.NewEncoder(ffmpeg.EncoderConfig{
 			Name: s.name, HWDevice: s.hwDevice, HWFormat: s.hwFormat, PixFmt: s.pixFmt,
-			Width: v.Width, Height: v.Height, Rate: rate, BitRate: br, Quality: gq,
+			Width: v.Width, Height: v.Height, Rate: rate, TimeBase: tb, BitRate: br, Quality: gq,
 			GOPSize: max(1, int(math.Round(2*fps))), ColorSpace: ffmpeg.ColorSpaceBT709,
 			File: true, BFrames: s.bFrames, GlobalHeader: m.GlobalHeader(), Options: opts,
 		})
@@ -140,7 +155,28 @@ func newVideoTrack(m *ffmpeg.Muxer, v VideoStream) (*videoTrack, error) {
 	return t, nil
 }
 
-func (t *videoTrack) write(m *ffmpeg.Muxer, img image.Image) error {
+// next is the timestamp one frame at the stream's rate after the last frame's, 0 for the first frame.
+func (t *videoTrack) next() int64 {
+	if t.last < 0 {
+		return 0
+	}
+	return t.last + t.step
+}
+
+// at is the timestamp of a frame showing at d, rounded to the nearest unit, which must come after the last frame's.
+func (t *videoTrack) at(d time.Duration) (int64, error) {
+	if d < 0 {
+		return 0, fmt.Errorf("mediafile: a frame at %v, before the file's start", d)
+	}
+	pts := int64(math.Round(d.Seconds() * float64(t.tb.Den) / float64(t.tb.Num)))
+	if pts <= t.last {
+		return 0, fmt.Errorf("mediafile: a frame at %v is not after the last one, at %v", d, t.tb.Duration(t.last))
+	}
+	return pts, nil
+}
+
+// write encodes img with the timestamp pts, lasting one frame at the stream's rate unless a later frame comes sooner.
+func (t *videoTrack) write(m *ffmpeg.Muxer, img image.Image, pts int64) error {
 	pix, stride, err := t.pixels(img)
 	if err != nil {
 		return err
@@ -156,10 +192,10 @@ func (t *videoTrack) write(m *ffmpeg.Muxer, img image.Image) error {
 	if err != nil {
 		return err
 	}
-	t.frame.SetPTS(t.pts)
-	t.frame.SetDuration(1)
-	t.pts++
-	return send(m, t.enc, t.stream, t.pkt, t.frame, 1)
+	t.frame.SetPTS(pts)
+	t.frame.SetDuration(t.step)
+	t.last = pts
+	return send(m, t.enc, t.stream, t.pkt, t.frame, t.step)
 }
 
 // pixels are img's RGBA rows, straight alpha when the track keeps alpha
@@ -240,7 +276,7 @@ func unpremultiply(dst, src []byte) {
 }
 
 func (t *videoTrack) flush(m *ffmpeg.Muxer) error {
-	return send(m, t.enc, t.stream, t.pkt, nil, 1)
+	return send(m, t.enc, t.stream, t.pkt, nil, t.step)
 }
 
 func (t *videoTrack) close() {
