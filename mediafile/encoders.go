@@ -1,11 +1,72 @@
 package mediafile
 
 import (
+	"fmt"
 	"maps"
 	"math"
 	"runtime"
+	"slices"
 	"strconv"
+	"sync"
+
+	"github.com/nsgo-dev/nsgo-media/internal/ffmpeg"
 )
+
+// EncoderInfo is a video encoder that opens on this machine.
+type EncoderInfo struct {
+	// Name is FFmpeg's name for it, such as "hevc_videotoolbox", which VideoStream.Encoder takes.
+	Name string
+	// Hardware is set when it encodes on a GPU or media engine rather than in software.
+	Hardware bool
+}
+
+// probed holds what Encoders found for each codec, since opening a hardware encoder can take a device's start-up time.
+var probed struct {
+	sync.Mutex
+	codecs map[string][]EncoderInfo
+}
+
+// Encoders are the encoders of codec (H264, HEVC, ProRes, ProRes4444 or VP9) that open on this machine, in the order CreateVideo tries them, hardware first. Each was opened as CreateVideo would at a small size and closed; the first call for a codec does that, and later calls return what it found, so a device that comes or goes later is not seen. An empty list means CreateVideo cannot write the codec here, as HEVC on Linux without VAAPI.
+func Encoders(codec string) ([]EncoderInfo, error) {
+	switch codec {
+	case H264, HEVC, ProRes, ProRes4444, VP9:
+	default:
+		return nil, fmt.Errorf("mediafile: unknown codec %q; use h264, hevc, prores, prores4444 or vp9", codec)
+	}
+	if err := ffmpeg.Load(); err != nil {
+		return nil, err
+	}
+	probed.Lock()
+	defer probed.Unlock()
+	found, ok := probed.codecs[codec]
+	if !ok {
+		found = probeEncoders(codec)
+		if probed.codecs == nil {
+			probed.codecs = map[string][]EncoderInfo{}
+		}
+		probed.codecs[codec] = found
+	}
+	return slices.Clone(found), nil
+}
+
+// probeEncoders opens each of codec's encoders on this platform at 256x256 and 30 fps. An encoder tried in hardware and then in software, as VideoToolbox and Media Foundation are, is listed once, as hardware when that opened.
+func probeEncoders(codec string) []EncoderInfo {
+	v := VideoStream{Codec: codec, Width: 256, Height: 256}
+	rate := ffmpeg.Rational{Num: 30, Den: 1}
+	var found []EncoderInfo
+	for _, s := range videoEncoders(codec, false) {
+		if slices.ContainsFunc(found, func(e EncoderInfo) bool { return e.Name == s.name }) || !ffmpeg.HasEncoder(s.name) {
+			continue
+		}
+		enc, err := s.open(v, rate, 80, true)
+		if err != nil {
+			continue
+		}
+		enc.Close()
+		found = append(found, EncoderInfo{Name: s.name, Hardware: s.hardware})
+	}
+	return found
+}
 
 // videoSpec is one FFmpeg video encoder and how a file is encoded with it.
 type videoSpec struct {

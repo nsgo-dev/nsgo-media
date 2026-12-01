@@ -23,7 +23,7 @@ NSGo's `core.Video` hands a source to each platform's own player. Formats differ
 - **Streams**: HLS and DASH, on demand and live.
 - **Decoding**: VideoToolbox, D3D11VA and VAAPI, falling back to software.
 - **State**: playing, paused, buffering, ended and error states, position, buffered range and the chosen tracks, as NSGo signals.
-- **Video files**: the `mediafile` package writes MP4, MOV and WebM files from frames and PCM, with H.264, HEVC, ProRes, ProRes 4444 or VP9 and AAC or Opus, and M4A, AAC and MP3 files from PCM alone, reads the exact frame of a video file at any time, alpha included, trims a video file to the frame without re-encoding, and decodes audio files into PCM, for apps that render video, such as motion graphics.
+- **Video files**: the `mediafile` package writes MP4, MOV and WebM files from frames and PCM, with H.264, HEVC, ProRes, ProRes 4444 or VP9 and AAC or Opus, and M4A, AAC and MP3 files from PCM alone, reports which encoders open on the machine, reads the exact frame of a video file at any time, alpha included, trims a video file to the frame without re-encoding, and decodes audio files into PCM, for apps that render video, such as motion graphics.
 
 Several players can play at once, each with its own view.
 
