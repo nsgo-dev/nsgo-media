@@ -229,15 +229,17 @@ func TestWriteFrameRefuses(t *testing.T) {
 	mustLoad(t)
 	const w, h = 64, 48
 	for name, f := range map[string]Frame{
-		"another size":            {Format: BGRA, Width: 32, Height: h, Data: make([]byte, 32*h*4)},
-		"no format":               {Width: w, Height: h, Data: make([]byte, w*h*4)},
-		"an unknown format":       {Format: "yuv420p", Width: w, Height: h, Data: make([]byte, w*h*4)},
-		"no pixels":               {Format: BGRA, Width: w, Height: h},
-		"rows shorter than a row": {Format: BGRX, Width: w, Height: h, Data: make([]byte, w*h*4), Stride: w*4 - 4},
-		"a short last row":        {Format: RGBA, Width: w, Height: h, Data: make([]byte, w*h*4-1)},
-		"a short UV plane":        {Format: NV12, Width: w, Height: h, Data: make([]byte, w*h), UV: make([]byte, w*h/2-1)},
-		"a short NV12 buffer":     {Format: NV12, Width: w, Height: h, Data: make([]byte, w*h*3/2-1)},
-		"a narrow UV stride":      {Format: NV12, Width: w, Height: h, Data: make([]byte, w*h), UV: make([]byte, w*h/2), UVStride: w - 2},
+		"another size":               {Format: BGRA, Width: 32, Height: h, Data: make([]byte, 32*h*4)},
+		"no format":                  {Width: w, Height: h, Data: make([]byte, w*h*4)},
+		"an unknown format":          {Format: "yuv420p", Width: w, Height: h, Data: make([]byte, w*h*4)},
+		"no pixels":                  {Format: BGRA, Width: w, Height: h},
+		"rows shorter than a row":    {Format: BGRX, Width: w, Height: h, Data: make([]byte, w*h*4), Stride: w*4 - 4},
+		"a short last row":           {Format: RGBA, Width: w, Height: h, Data: make([]byte, w*h*4-1)},
+		"a short UV plane":           {Format: NV12, Width: w, Height: h, Data: make([]byte, w*h), UV: make([]byte, w*h/2-1)},
+		"a short NV12 buffer":        {Format: NV12, Width: w, Height: h, Data: make([]byte, w*h*3/2-1)},
+		"a narrow UV stride":         {Format: NV12, Width: w, Height: h, Data: make([]byte, w*h), UV: make([]byte, w*h/2), UVStride: w - 2},
+		"a stride that overflows":    {Format: BGRA, Width: w, Height: h, Data: make([]byte, w*h*4), Stride: math.MaxInt/4 + 1},
+		"a UV stride that overflows": {Format: NV12, Width: w, Height: h, Data: make([]byte, w*h), UV: make([]byte, w*h/2), UVStride: math.MaxInt/4 + 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
