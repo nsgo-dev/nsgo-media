@@ -21,6 +21,8 @@ jobs:
     name: FFmpeg release
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,15 +30,53 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # Fails with what to do when the release nsgo-natives.yaml declares is unpublished, incomplete or holds other SHA-256s, before the build would stop at a download.
+      # A pull request changes the manifest when it touches internal/ffmpeg/library, as the FFmpeg libraries workflow's manifest pull request and any new release tag do; only such a pull request answers for the release it declares.
+      - name: Does this change the manifest
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "manifest=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          if git diff --quiet FETCH_HEAD HEAD -- internal/ffmpeg/library; then
+            echo "manifest=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "manifest=true" >> "$GITHUB_OUTPUT"
+          fi
+      # Fails with what to do when the release nsgo-natives.yaml declares is unpublished, incomplete or holds other SHA-256s, before the build would stop at a download. A pull request that leaves the manifest as main has it did not cause that, so there the state is a warning and the simulator build is skipped instead of failing; main and a pull request that changes the manifest still fail.
       - name: Check the release nsgo-natives.yaml declares
+        id: check
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: go run ./tools/ffmpeg -check internal/ffmpeg/library
+          MANIFEST: ${{ steps.scope.outputs.manifest }}
+        run: |
+          set +e
+          out=$(GITHUB_ACTIONS=false go run ./tools/ffmpeg -check internal/ffmpeg/library 2>&1)
+          code=$?
+          set -e
+          echo "$out"
+          if [ "$code" -eq 0 ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          msg=$(echo "$out" | sed -n 's/^ffmpeg: //p' | sed -n 1p)
+          msg=${msg:-the release nsgo-natives.yaml declares is not ready}
+          if [ "$MANIFEST" = false ]; then
+            echo "::warning::$msg (this pull request does not change the manifest, so the simulator build is skipped)"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::error::$msg"
+          exit "$code"
 
   simulator:
     name: Simulator build
     needs: release
+    if: needs.release.outputs.ready == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
