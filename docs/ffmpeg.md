@@ -9,6 +9,7 @@ go run ./tools/ffmpeg                                    # every target into dis
 go run ./tools/ffmpeg -target linux_x64                  # one target
 go run ./tools/ffmpeg -layout internal/ffmpeg/layout.go  # regenerate the struct layouts
 go run ./tools/ffmpeg -natives internal/ffmpeg/library   # the release's files and the manifest
+go run ./tools/ffmpeg -check internal/ffmpeg/library     # whether the release holds them as the manifest declares
 ```
 
 It runs on macOS with Xcode and Go alone. Every download is pinned with its SHA-256 in `tools/ffmpeg/pinned.go` and kept in the work directory (`-work`, by default the user cache's `nsgo-media/ffmpeg`).
@@ -43,6 +44,16 @@ The libraries and iOS frameworks are published as a release of this repository, 
 - `dist/ffmpeg/release`, the release's assets: each desktop target's six libraries as `<target>-<file>` and each iOS target's six framework binaries as `<target>-<name>` (`ios-libavutil`), as NSGo's tool downloads libraries rather than archives and writes a framework's `Info.plist` itself, every archive, and FFmpeg's and LAME's release tarballs with `ffmpeg.patch`, the libraries' complete source.
 - The manifest, giving each library of `macos_arm64`, `macos_x64`, `windows_x64` and `linux_x64`, and each framework of `ios` and `ios_simulator`, its URL in the release, its SHA-256 and its notices, which it copies from the archives into `internal/ffmpeg/library/notices`: `COPYING.LGPLv2.1` and the target's `NOTICE-BUILD.txt` for every library, `COPYING.libxml2` and `NOTICE-ffmpeg.patch` for libavformat, `COPYING.libvpx`, `COPYING.opus` and `COPYING.lame` for libavcodec, `COPYING.libvpl` for Windows' libavcodec, and `COPYING.openh264` for Linux' libavcodec. NSGo's tool takes a file named `COPYING` for a license it must recognize and one named `NOTICE` for a notice beside it. `windows_arm64`, `linux_arm64`, `tvos` and `tvos_simulator` declare none.
 - The manifest's `linux`, the Debian and Arch packages an app's Linux packages depend on: libva on `linux_x64`, and on `linux_arm64`, which bundles nothing, the system's FFmpeg 9. `internal/audioout/nsgo-natives.yaml`, written by hand, adds PulseAudio's client library on both.
+
+The FFmpeg libraries workflow (`.github/workflows/ffmpeg.yml`) publishes them. It runs on a push to `main` that changes `tools/ffmpeg` or `internal/ffmpeg/library`, and by hand, and asks `-check` about release `releaseTag`:
+
+- Published with the manifest's SHA-256s: it stops.
+- Missing, or incomplete because a run broke off: it builds each target on a macOS runner, with the downloads cached by `pinned.go`, runs `-natives`, creates the release on `main`'s commit with `--latest=false` and the title `FFmpeg 9.0.2 libraries (<n>)`, or uploads every file again over an incomplete one, and checks it. When the manifest it wrote differs from `main`'s, it pushes it to the branch `ffmpeg/<tag>` and opens a pull request, whose checks start once someone pushes to it or reopens it, as a pull request Actions opens starts no workflows. Where the repository does not let Actions open pull requests, the run's summary links to one.
+- Complete but with other SHA-256s or another tag in the manifest: it fails, and never rebuilds, as nothing replaces a published release's assets.
+
+So a new release is `releaseTag` raised on `main` with whatever changed in the build; until the pull request is merged, the manifest names the previous release, which `-check` and the manifest's test report. Before `iOS packaging` builds, its `FFmpeg release` job runs `-check` and fails with what to do when the release is unpublished, incomplete or not the manifest's, instead of a download's 404. Run locally, `-check` reads `GITHUB_TOKEN` or `GH_TOKEN` when set.
+
+Publishing from a Mac is still possible, with a build of every target, `-natives` and then:
 
 ```sh
 gh release create ffmpeg-9.0.2-4 dist/ffmpeg/release/* --latest=false --title "FFmpeg 9.0.2 libraries (4)"

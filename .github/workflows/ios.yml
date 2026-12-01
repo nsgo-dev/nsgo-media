@@ -17,8 +17,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  release:
+    name: FFmpeg release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Fails with what to do when the release nsgo-natives.yaml declares is unpublished, incomplete or holds other SHA-256s, before the build would stop at a download.
+      - name: Check the release nsgo-natives.yaml declares
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: go run ./tools/ffmpeg -check internal/ffmpeg/library
+
   simulator:
     name: Simulator build
+    needs: release
     runs-on: macos-latest
     timeout-minutes: 30
     steps:

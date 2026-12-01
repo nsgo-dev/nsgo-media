@@ -1,0 +1,144 @@
+name: FFmpeg libraries
+
+# Publishes the FFmpeg libraries and iOS frameworks as release releaseTag (tools/ffmpeg/natives.go) when it is missing or incomplete, then pushes the manifest -natives wrote from that build to branch ffmpeg/<tag> and opens a pull request with it. A complete release is never rebuilt, as its assets never change: a new build goes out under a new releaseTag.
+on:
+  push:
+    branches: [main]
+    paths: ['tools/ffmpeg/**', 'internal/ffmpeg/library/**', .github/workflows/ffmpeg.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One publisher at a time, and never cancelled halfway through an upload.
+concurrency:
+  group: ffmpeg-libraries
+  cancel-in-progress: false
+
+jobs:
+  state:
+    name: Release state
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      state: ${{ steps.check.outputs.state }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Check the release
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        # -check fails unless the release is published as the manifest says; a missing or incomplete one is built below, a mismatch or an API error stops here.
+        run: |
+          tag=$(go run ./tools/ffmpeg -tag)
+          state=$(go run ./tools/ffmpeg -check internal/ffmpeg/library) || true
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          case "$state" in
+            published) echo "Release $tag is published as the manifest declares." >> "$GITHUB_STEP_SUMMARY" ;;
+            missing|incomplete) echo "Release $tag is $state; building it." >> "$GITHUB_STEP_SUMMARY" ;;
+            *) exit 1 ;;
+          esac
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: state
+    if: needs.state.outputs.state == 'missing' || needs.state.outputs.state == 'incomplete'
+    # Xcode's clang builds the Apple targets and a pinned Zig, which the tool downloads, cross-compiles Windows and Linux; the tool runs on macOS only.
+    runs-on: macos-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: true
+      matrix:
+        target: [macos_arm64, macos_x64, ios, ios_simulator, windows_x64, linux_x64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Only the downloads are cached: each is checked against its SHA-256 in pinned.go, while the dependencies built from them depend on build.go's flags too, so a release never takes a stale one.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ffmpeg-work/downloads
+          key: ffmpeg-downloads-${{ matrix.target }}-${{ hashFiles('tools/ffmpeg/pinned.go') }}
+      - name: Build
+        run: go run ./tools/ffmpeg -target "${{ matrix.target }}" -work "$RUNNER_TEMP/ffmpeg-work"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: dist/ffmpeg
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish
+    needs: [state, build]
+    # A run on another branch builds as a check but publishes nothing, as a release's tag points at main.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      TAG: ${{ needs.state.outputs.tag }}
+      STATE: ${{ needs.state.outputs.state }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # The token stays in the checkout's config to push the manifest's branch below.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ffmpeg-*
+          path: dist/ffmpeg
+          merge-multiple: true
+      - name: Write the release's files and the manifest
+        run: go run ./tools/ffmpeg -natives internal/ffmpeg/library
+      # An incomplete release is one no build finished publishing, so every file is uploaded again from this one build, which the manifest then declares; assets of other names are left alone.
+      - name: Publish the release
+        run: |
+          version=${TAG#ffmpeg-}
+          version=${version%-*}
+          if [ "$STATE" = missing ]; then
+            gh release create "$TAG" dist/ffmpeg/release/* --target "$GITHUB_SHA" --latest=false \
+              --title "FFmpeg $version libraries (${TAG##*-})" \
+              --notes "FFmpeg $version's LGPL shared libraries and iOS frameworks for every target, built by the FFmpeg libraries workflow from $GITHUB_SHA; their licenses, BUILD.txt, ffmpeg.patch and FFmpeg's and LAME's source are included."
+          else
+            gh release upload "$TAG" dist/ffmpeg/release/* --clobber
+          fi
+      # The manifest -natives just wrote must now match the release exactly.
+      - name: Check the published release
+        run: go run ./tools/ffmpeg -check internal/ffmpeg/library
+      # A pull request opened with GITHUB_TOKEN starts no workflows, so its checks run once someone pushes to it or closes and reopens it; when the repository does not let Actions open pull requests, the summary links to one instead.
+      - name: Open a pull request with the manifest
+        run: |
+          if [ -z "$(git status --porcelain internal/ffmpeg/library)" ]; then
+            echo "The manifest on $GITHUB_REF_NAME already declares this build." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          branch="ffmpeg/$TAG"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add internal/ffmpeg/library
+          git commit -m "chore(ffmpeg): declare the libraries of release $TAG" -m "Written by go run ./tools/ffmpeg -natives from the build the FFmpeg libraries workflow published as $TAG (run $GITHUB_RUN_ID)."
+          git push --force origin "$branch"
+          if [ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            echo "Updated the open pull request from $branch." >> "$GITHUB_STEP_SUMMARY"
+          elif ! gh pr create --base main --head "$branch" --title "chore(ffmpeg): declare the libraries of release $TAG" \
+            --body "Release $TAG was published by run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. This writes the manifest and notices from that build, so nsgo-natives.yaml declares the SHA-256s the release holds."; then
+            url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
+            echo "::warning title=Open the manifest pull request::Actions may not open pull requests here; open $url"
+            echo "Open the manifest pull request: $url" >> "$GITHUB_STEP_SUMMARY"
+          fi
