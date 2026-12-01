@@ -53,8 +53,9 @@ jobs:
     # Xcode's clang builds the Apple targets and a pinned Zig, which the tool downloads, cross-compiles Windows and Linux; the tool runs on macOS only.
     runs-on: macos-latest
     timeout-minutes: 180
+    # Each target builds for up to hours, so one target's failure leaves the others running; re-running failed jobs then builds only what failed, and publish waits for all of them.
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         target: [macos_arm64, macos_x64, ios, ios_simulator, windows_x64, linux_x64]
     steps:

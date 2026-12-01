@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // builder holds the work directory: downloads/ for pinned files, src/ for
@@ -460,39 +462,71 @@ func addFile(zw *zip.Writer, name, path string, mode os.FileMode) error {
 	return err
 }
 
-// fetch downloads d once and checks its SHA-256, returning its path.
+// fetchAttempts is how many times fetch tries a download that fails in a way that may pass, waiting fetchBackoff and then twice as long before each next try.
+const fetchAttempts = 5
+
+var fetchBackoff = 2 * time.Second
+
+// fetchClient bounds the connection, TLS handshake and response headers, which a stalled mirror hangs on, but not the body, as an archive of FFmpeg's sources takes minutes on a slow link.
+var fetchClient = &http.Client{Transport: &http.Transport{
+	Proxy:                 http.ProxyFromEnvironment,
+	DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	TLSHandshakeTimeout:   30 * time.Second,
+	ResponseHeaderTimeout: time.Minute,
+	ForceAttemptHTTP2:     true,
+}}
+
+// fetch downloads d once and checks its SHA-256, returning its path. A network error, a 5xx or 429 answer, or a body cut short is tried again, up to fetchAttempts times in all, as a release build on CI runs for hours and one mirror's hiccup should not end it; another answer or a SHA-256 other than the pinned one fails at once.
 func (b *builder) fetch(d download) (string, error) {
 	path := filepath.Join(b.work, "downloads", d.name)
 	if sum, err := fileSHA256(path); err == nil && sum == d.sha256 {
 		return path, nil
 	}
+	wait := fetchBackoff
+	for attempt := 1; ; attempt++ {
+		retry, err := b.fetchOnce(d, path)
+		if err == nil {
+			return path, nil
+		}
+		if !retry || attempt == fetchAttempts {
+			return "", err
+		}
+		fmt.Printf("fetching %s failed (%v); trying again in %s\n", d.url, err, wait)
+		time.Sleep(wait)
+		wait *= 2
+	}
+}
+
+// fetchOnce downloads d to path through a .part file and checks its SHA-256, reporting whether a failure may pass on another try.
+func (b *builder) fetchOnce(d download, path string) (retry bool, err error) {
 	fmt.Printf("fetching %s\n", d.url)
-	resp, err := http.Get(d.url)
+	resp, err := fetchClient.Get(d.url)
 	if err != nil {
-		return "", err
+		return true, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%s: %s", d.url, resp.Status)
+		return resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests, fmt.Errorf("%s: %s", d.url, resp.Status)
 	}
 	tmp := path + ".part"
 	f, err := os.Create(tmp)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	h := sha256.New()
 	if _, err := io.Copy(io.MultiWriter(f, h), resp.Body); err != nil {
 		f.Close()
-		return "", err
+		os.Remove(tmp)
+		return true, fmt.Errorf("%s: %w", d.url, err)
 	}
 	if err := f.Close(); err != nil {
-		return "", err
+		return false, err
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != d.sha256 {
 		os.Remove(tmp)
-		return "", fmt.Errorf("%s: SHA-256 is %s, pinned %s", d.name, got, d.sha256)
+		return false, fmt.Errorf("%s: SHA-256 is %s, pinned %s", d.name, got, d.sha256)
 	}
-	return path, os.Rename(tmp, path)
+	return false, os.Rename(tmp, path)
 }
 
 // unpack fetches and extracts an archive into src/, returning the
