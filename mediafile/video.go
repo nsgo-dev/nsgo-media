@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nsgo-dev/nsgo-media/internal/ffmpeg"
@@ -28,6 +29,7 @@ type VideoWriter struct {
 	audio     *audioTrack
 	err       error // the first error, after which nothing is written
 	closed    bool
+	size      atomic.Int64 // what Size reports, kept after each write so Size never waits for one
 }
 
 // CreateVideo starts writing the video file cfg describes at path.
@@ -82,6 +84,7 @@ func CreateVideo(path string, cfg VideoConfig) (*VideoWriter, error) {
 	if err := w.mux.Start(opts); err != nil {
 		return fail(err)
 	}
+	w.size.Store(w.mux.Pos())
 	return w, nil
 }
 
@@ -176,6 +179,7 @@ func (w *VideoWriter) WriteVideo(img image.Image) error {
 		return err
 	}
 	w.err = w.video.write(w.mux, img, w.video.next())
+	w.size.Store(w.mux.Pos())
 	return w.err
 }
 
@@ -193,6 +197,7 @@ func (w *VideoWriter) WriteVideoAt(img image.Image, t time.Duration) error {
 		return err
 	}
 	w.err = w.video.write(w.mux, img, pts)
+	w.size.Store(w.mux.Pos())
 	return w.err
 }
 
@@ -204,6 +209,7 @@ func (w *VideoWriter) WriteFrame(f Frame) error {
 		return err
 	}
 	w.err = w.video.writeFrame(w.mux, f, w.video.next())
+	w.size.Store(w.mux.Pos())
 	return w.err
 }
 
@@ -223,8 +229,12 @@ func (w *VideoWriter) WriteAudio(samples []float32) error {
 		return fmt.Errorf("mediafile: %d samples are not whole frames of %d channels", len(samples), w.audio.channels)
 	}
 	w.err = w.audio.write(w.mux, samples, false)
+	w.size.Store(w.mux.Pos())
 	return w.err
 }
+
+// Size is the number of bytes written to the file so far. It grows as the muxer writes, which in WebM is a cluster at a time, from one keyframe to the next, and after a successful Close it is the finished file's size. It never waits for a write in progress, and is safe to call from any goroutine.
+func (w *VideoWriter) Size() int64 { return w.size.Load() }
 
 func (w *VideoWriter) usable() error {
 	if w.closed {
@@ -255,6 +265,13 @@ func (w *VideoWriter) Close() error {
 	if cerr := w.release(); err == nil {
 		err = cerr
 	}
+	if err == nil {
+		// The trailer may rewrite the file, as MP4's faststart does, so its size is read from the file itself.
+		var fi os.FileInfo
+		if fi, err = os.Stat(w.tmp); err == nil {
+			w.size.Store(fi.Size())
+		}
+	}
 	return moveDone(w.tmp, w.path, err)
 }
 
@@ -280,6 +297,7 @@ func (w *VideoWriter) release() error {
 	}
 	var err error
 	if w.mux != nil {
+		w.size.Store(w.mux.Pos())
 		err = w.mux.Close()
 		w.mux = nil
 	}

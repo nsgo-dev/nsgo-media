@@ -234,6 +234,7 @@ var (
 	avioAllocContext        func(buf ptr, size int32, write int32, opaque uintptr, read, writeFn, seek uintptr) ptr
 	avioContextFree         func(c *ptr)
 	avioFlush               func(pb ptr)
+	avioSeek                func(pb ptr, offset int64, whence int32) int64
 	avGuessFormat           func(name string, filename, mime ptr) ptr
 	avformatAllocOutputCtx2 func(c **FormatContext, ofmt ptr, name, filename string) int32
 	avformatNewStream       func(c *FormatContext, codec ptr) *Stream
@@ -348,6 +349,7 @@ var symbols = []sym{
 	{"avformat", "avio_alloc_context", &avioAllocContext},
 	{"avformat", "avio_context_free", &avioContextFree},
 	{"avformat", "avio_flush", &avioFlush},
+	{"avformat", "avio_seek", &avioSeek},
 	{"avformat", "av_guess_format", &avGuessFormat},
 	{"avformat", "avformat_alloc_output_context2", &avformatAllocOutputCtx2},
 	{"avformat", "avformat_new_stream", &avformatNewStream},
