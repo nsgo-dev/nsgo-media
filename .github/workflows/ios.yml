@@ -30,29 +30,30 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # A pull request changes the manifest when it touches internal/ffmpeg/library, as the FFmpeg libraries workflow's manifest pull request and any new release tag do; only such a pull request answers for the release it declares.
-      - name: Does this change the manifest
+      # The check is strict where the run answers for the manifest: a pull request that touches internal/ffmpeg/library, as the FFmpeg libraries workflow's manifest pull request does, and a run by hand, which that workflow dispatches on its manifest branch. On main the release is the FFmpeg libraries workflow's to publish, and that workflow fails on its own when it cannot, so between a new release tag and its manifest pull request main only warns; a pull request that leaves the manifest as main has did not cause the state either.
+      - name: Does this run answer for the manifest
         id: scope
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
         run: |
-          if [ "$EVENT" != pull_request ]; then
-            echo "manifest=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          case "$EVENT" in
+            workflow_dispatch) echo "strict=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            pull_request) ;;
+            *) echo "strict=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
+          esac
           git fetch --no-tags --depth=1 origin "$BASE_REF"
           if git diff --quiet FETCH_HEAD HEAD -- internal/ffmpeg/library; then
-            echo "manifest=false" >> "$GITHUB_OUTPUT"
+            echo "strict=false" >> "$GITHUB_OUTPUT"
           else
-            echo "manifest=true" >> "$GITHUB_OUTPUT"
+            echo "strict=true" >> "$GITHUB_OUTPUT"
           fi
-      # Fails with what to do when the release nsgo-natives.yaml declares is unpublished, incomplete or holds other SHA-256s, before the build would stop at a download. A pull request that leaves the manifest as main has it did not cause that, so there the state is a warning and the simulator build is skipped instead of failing; main and a pull request that changes the manifest still fail.
+      # Fails with what to do when the release nsgo-natives.yaml declares is unpublished, incomplete or holds other SHA-256s, before the build would stop at a download; where the run does not answer for the manifest, the state is a warning and the simulator build is skipped.
       - name: Check the release nsgo-natives.yaml declares
         id: check
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          MANIFEST: ${{ steps.scope.outputs.manifest }}
+          STRICT: ${{ steps.scope.outputs.strict }}
         run: |
           set +e
           out=$(GITHUB_ACTIONS=false go run ./tools/ffmpeg -check internal/ffmpeg/library 2>&1)
@@ -65,8 +66,8 @@ jobs:
           fi
           msg=$(echo "$out" | sed -n 's/^ffmpeg: //p' | sed -n 1p)
           msg=${msg:-the release nsgo-natives.yaml declares is not ready}
-          if [ "$MANIFEST" = false ]; then
-            echo "::warning::$msg (this pull request does not change the manifest, so the simulator build is skipped)"
+          if [ "$STRICT" = false ]; then
+            echo "::warning::$msg (the FFmpeg libraries workflow publishes it and its manifest pull request brings the manifest in; until then the simulator build is skipped)"
             echo "ready=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
