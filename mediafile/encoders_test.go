@@ -44,17 +44,21 @@ func TestEncoders(t *testing.T) {
 				}
 			}
 			for _, name := range names {
-				listed := slices.ContainsFunc(got, func(e EncoderInfo) bool { return e.Name == name })
+				at := slices.IndexFunc(got, func(e EncoderInfo) bool { return e.Name == name })
 				container := "a.mov"
 				if codec == VP9 {
 					container = "a.webm"
 				}
 				vw, err := CreateVideo(filepath.Join(t.TempDir(), container), VideoConfig{Video: VideoStream{Codec: codec, Encoder: name, Width: 256, Height: 256, RateNum: 30}})
-				if err == nil {
-					vw.Abort()
+				if (at >= 0) != (err == nil) {
+					t.Errorf("%s listed %v, but CreateVideo with it gave %v", name, at >= 0, err)
 				}
-				if listed != (err == nil) {
-					t.Errorf("%s listed %v, but CreateVideo with it gave %v", name, listed, err)
+				if err == nil {
+					// The listed kind is the one CreateVideo opened: hardware when its hardware attempt did.
+					if at >= 0 && vw.video.spec.hardware != got[at].Hardware {
+						t.Errorf("%s listed with Hardware %v, but CreateVideo opened it with Hardware %v", name, got[at].Hardware, vw.video.spec.hardware)
+					}
+					vw.Abort()
 				}
 			}
 			again, err := Encoders(codec)
