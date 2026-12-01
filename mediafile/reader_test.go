@@ -80,6 +80,7 @@ func writeNumbered(t *testing.T, path string, v VideoStream, frames int) {
 		}
 		t.Fatal(err)
 	}
+	abortOnFailure(t, vw)
 	for i := range frames {
 		if err := vw.WriteVideo(numbered(i, v.Width, v.Height, v.Alpha)); err != nil {
 			t.Fatal(err)

@@ -238,6 +238,7 @@ func testCombo(t *testing.T, c combo) {
 		}
 		t.Fatal(err)
 	}
+	abortOnFailure(t, vw)
 	t.Logf("encoder %s (hardware %v)", vw.Encoder(), vw.Hardware())
 	duration := time.Duration(float64(frames) * float64(den) / float64(c.rateNum) * float64(time.Second))
 	var sent int
@@ -342,6 +343,7 @@ func TestEachEncoder(t *testing.T) {
 				if err != nil {
 					t.Skip(err)
 				}
+				abortOnFailure(t, vw)
 				for i := range frames {
 					if err := vw.WriteVideo(frame(i, w, h, false)); err != nil {
 						t.Fatal(err)
@@ -363,6 +365,11 @@ func TestEachEncoder(t *testing.T) {
 }
 
 // leftovers are the files in dir.
+// abortOnFailure aborts vw when the test ends without closing it, as when a write fails, so the file is closed before t.TempDir removes it: Windows keeps an open file from being removed.
+func abortOnFailure(t *testing.T, vw *VideoWriter) {
+	t.Cleanup(func() { vw.Abort() })
+}
+
 func leftovers(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
