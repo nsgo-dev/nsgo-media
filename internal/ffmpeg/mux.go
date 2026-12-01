@@ -64,6 +64,23 @@ func (m *Muxer) AddStream(e *Encoder, tag string) (int, error) {
 	return st.Index(), nil
 }
 
+// AddCopy adds a stream whose packets are copied from another file's stream of par and time base tb, without encoding, and returns its index. keepTag keeps par's codec tag, which suits a muxer of the same family as the source's; otherwise the muxer chooses its own.
+func (m *Muxer) AddCopy(par *CodecParameters, tb Rational, keepTag bool) (int, error) {
+	st := avformatNewStream(m.ctx, nil)
+	if st == nil {
+		return 0, errors.New("ffmpeg: out of memory")
+	}
+	if err := check(avcodecParametersCopy(st.Params(), par)); err != nil {
+		return 0, err
+	}
+	if !keepTag {
+		*(*uint32)(at(st.Params().p(), offAVCodecParametersCodecTag)) = 0
+	}
+	*(*Rational)(at(st.p(), offAVStreamTimeBase)) = tb
+	m.encTB = append(m.encTB, tb)
+	return st.Index(), nil
+}
+
 // Start writes the file's header with the muxer's options, such as
 // "movflags".
 func (m *Muxer) Start(options map[string]string) error {
@@ -139,3 +156,6 @@ func rescale(ts int64, src, dst Rational) int64 {
 	}
 	return int64(q)
 }
+
+// Rescale is ts from src's units in dst's, rounded to the nearest; NoPTS stays.
+func Rescale(ts int64, src, dst Rational) int64 { return rescale(ts, src, dst) }
