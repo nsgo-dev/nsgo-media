@@ -190,14 +190,14 @@ func (t *videoTrack) write(m *ffmpeg.Muxer, img image.Image, pts int64) error {
 	}
 	t.src.SetGeometry(t.w, t.h, t.formats[RGBA])
 	t.src.SetPlane(0, unsafe.Pointer(&pix[0]), stride)
-	err = t.encode(m, t.src)
+	err = t.encode(m, t.src, pts)
 	t.src.SetPlane(0, nil, 0)
 	runtime.KeepAlive(pix)
 	return err
 }
 
-// writeFrame encodes f's pixels where they are, through swscale alone but for unpremultiplying BGRA and RGBA into a track with alpha.
-func (t *videoTrack) writeFrame(m *ffmpeg.Muxer, f Frame) error {
+// writeFrame encodes f's pixels where they are, with the timestamp pts, through swscale alone but for unpremultiplying BGRA and RGBA into a track with alpha.
+func (t *videoTrack) writeFrame(m *ffmpeg.Muxer, f Frame, pts int64) error {
 	if f.Width != t.w || f.Height != t.h {
 		return fmt.Errorf("mediafile: a frame of %dx%d in a %dx%d video", f.Width, f.Height, t.w, t.h)
 	}
@@ -216,7 +216,7 @@ func (t *videoTrack) writeFrame(m *ffmpeg.Muxer, f Frame) error {
 		}
 		t.src.SetGeometry(t.w, t.h, t.formats[f.Format])
 		t.src.SetPlane(0, unsafe.Pointer(&pix[0]), stride)
-		err := t.encode(m, t.src)
+		err := t.encode(m, t.src, pts)
 		t.src.SetPlane(0, nil, 0)
 		runtime.KeepAlive(pix)
 		return err
@@ -237,7 +237,7 @@ func (t *videoTrack) writeFrame(m *ffmpeg.Muxer, f Frame) error {
 		t.yuv.SetGeometry(t.w, t.h, t.formats[NV12])
 		t.yuv.SetPlane(0, unsafe.Pointer(&f.Data[0]), stride)
 		t.yuv.SetPlane(1, unsafe.Pointer(&uv[0]), uvStride)
-		err := t.encode(m, t.yuv)
+		err := t.encode(m, t.yuv, pts)
 		t.yuv.SetPlane(0, nil, 0)
 		t.yuv.SetPlane(1, nil, 0)
 		runtime.KeepAlive(f.Data)
@@ -252,8 +252,8 @@ func fits(n, stride, rows, row int) bool {
 	return row > 0 && stride >= row && stride <= math.MaxInt32 && n >= row && (n-row)/stride >= rows-1
 }
 
-// encode converts src into the encoder's pixel format and encodes it as the next frame.
-func (t *videoTrack) encode(m *ffmpeg.Muxer, src *ffmpeg.Frame) error {
+// encode converts src into the encoder's pixel format and encodes it with the timestamp pts.
+func (t *videoTrack) encode(m *ffmpeg.Muxer, src *ffmpeg.Frame, pts int64) error {
 	if err := t.frame.MakeWritable(); err != nil {
 		return err
 	}
