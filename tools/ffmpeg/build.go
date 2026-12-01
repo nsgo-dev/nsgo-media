@@ -1015,11 +1015,12 @@ func (b *builder) buildOpenH264(t target) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	env := append(os.Environ(), "ZIG_GLOBAL_CACHE_DIR="+filepath.Join(b.work, "zig-cache"))
+	// The tool stands in for the compilers, as on arm64 OpenH264 passes -march=armv8-a, which Zig does not take.
+	env := append(os.Environ(), "ZIG_GLOBAL_CACHE_DIR="+filepath.Join(b.work, "zig-cache"), "NSGO_MEDIA_ZIG="+b.zig, "NSGO_MEDIA_ZIG_TARGET="+t.zig)
 	args := []string{"-f", filepath.Join(src, "Makefile"), fmt.Sprintf("-j%d", b.jobs),
 		"OS=linux", "ARCH=" + t.arch, "USE_ASM=Yes",
-		"CC=" + b.zig + " cc -target " + t.zig,
-		"CXX=" + b.zig + " c++ -target " + t.zig,
+		"CC=" + b.tool + " -as cc",
+		"CXX=" + b.tool + " -as c++",
 		"AR=" + b.zig + " ar",
 		"AR_OPTS=rcs $@",
 		"libopenh264.a",

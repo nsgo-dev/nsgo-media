@@ -10,11 +10,11 @@ import (
 )
 
 // wrapper runs the tool as one of the programs FFmpeg's configure and
-// Makefile call for a Zig target: cc, ar, ranlib or pkg-config.
+// Makefile call for a Zig target: cc, c++, ar, ranlib or pkg-config.
 func wrapper(mode string, args []string) int {
 	switch mode {
-	case "cc":
-		return execZig(append([]string{"cc", "-target", os.Getenv("NSGO_MEDIA_ZIG_TARGET")}, ccArgs(os.Getenv("NSGO_MEDIA_ZIG_TARGET"), args)...))
+	case "cc", "c++":
+		return execZig(append([]string{mode, "-target", os.Getenv("NSGO_MEDIA_ZIG_TARGET")}, ccArgs(os.Getenv("NSGO_MEDIA_ZIG_TARGET"), args)...))
 	case "ar", "ranlib":
 		return execZig(append([]string{mode}, args...))
 	case "pkg-config":
@@ -43,6 +43,8 @@ func ccArgs(triple string, args []string) []string {
 		case a == "-Wl,--pic-executable,-e,mainCRTStartup":
 			out = append(out, "-Wl,-e,mainCRTStartup")
 		case strings.HasPrefix(a, "-Wl,--image-base,"):
+		case a == "-march=armv8-a" && strings.HasPrefix(triple, "aarch64"):
+			// AArch64's baseline, which OpenH264 asks for and Zig takes for an unknown CPU.
 		default:
 			if a == "-shared" {
 				shared = true
