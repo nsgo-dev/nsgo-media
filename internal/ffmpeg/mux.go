@@ -17,7 +17,7 @@ const (
 type Muxer struct {
 	ctx     *FormatContext
 	pb      unsafe.Pointer
-	encTB   []Rational // each stream's encoder time base
+	encTB   []Rational // the time base of each stream's packets as Write gets them: its encoder's, or its source's for a copy
 	started bool
 }
 
@@ -97,8 +97,7 @@ func (m *Muxer) Start(options map[string]string) error {
 	return nil
 }
 
-// Write muxes p, a packet of stream's encoder, interleaving it with the
-// other streams' by time. It takes p's data, leaving p empty.
+// Write muxes p, a packet of stream's encoder or, for a stream AddCopy added, of its source, interleaving it with the other streams' by time. It takes p's data, leaving p empty.
 func (m *Muxer) Write(stream int, p *Packet) error {
 	src, dst := m.encTB[stream], m.ctx.Streams()[stream].TimeBase()
 	q := p.ptr()
