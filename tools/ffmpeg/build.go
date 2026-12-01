@@ -222,8 +222,9 @@ func (b *builder) configureArgs(t target) ([]string, []string, error) {
 	env = append(env, codecs...)
 	extraCflags := []string{"-I" + filepath.Join(zlib, "include"), cflags}
 	extraLdflags := []string{"-L" + filepath.Join(zlib, "lib"), ldflags}
-	switch t.os {
-	case "windows":
+	switch {
+	case t.os == "windows" && t.arch == "x86_64":
+		// NVENC, AMF and QSV are x64's alone: Windows on ARM has no such GPU.
 		nv, err := b.unpackNvCodecHeaders()
 		if err != nil {
 			return nil, nil, err
@@ -239,8 +240,8 @@ func (b *builder) configureArgs(t target) ([]string, []string, error) {
 			return nil, nil, err
 		}
 		env = append(env, libvplEnv(vpl)...)
-	case "linux":
-		root, err := b.unpackLibva()
+	case t.os == "linux":
+		root, err := b.unpackLibva(t)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -335,8 +336,8 @@ func (b *builder) pack(t target, dir string, args []string) (string, error) {
 		return "", err
 	}
 	fmt.Fprintf(&extraNotes, "\nlibavcodec links LAME's MP3 encoder statically, unchanged, under the LGPL 2.0 or later in COPYING.lame; its source, %s, ships beside FFmpeg's.\nSource: %s\nSHA-256: %s\n", lameSource.name, lameSource.url, lameSource.sha256)
-	switch t.os {
-	case "windows":
+	switch {
+	case t.os == "windows" && t.arch == "x86_64":
 		vplSrc := filepath.Join(b.work, "src", strings.TrimSuffix(libvplSource.name, ".tar.gz"))
 		if err := addFile(zw, "COPYING.libvpl", filepath.Join(vplSrc, "LICENSE"), 0o644); err != nil {
 			return "", err
@@ -344,7 +345,7 @@ func (b *builder) pack(t target, dir string, args []string) (string, error) {
 		fmt.Fprintf(&extraNotes, "\nlibavcodec links libvpl statically, under the MIT license in COPYING.libvpl.\nSource: %s\nSHA-256: %s\n", libvplSource.url, libvplSource.sha256)
 		fmt.Fprintf(&extraNotes, "\nBuilt with nv-codec-headers (MIT, dynamic driver load).\nSource: %s\nSHA-256: %s\n", nvCodecHeadersSource.url, nvCodecHeadersSource.sha256)
 		fmt.Fprintf(&extraNotes, "\nBuilt with AMF headers (MIT, dynamic driver load).\nSource: %s\nSHA-256: %s\n", amfHeadersSource.url, amfHeadersSource.sha256)
-	case "linux":
+	case t.os == "linux":
 		ohSrc := filepath.Join(b.work, "src", strings.TrimSuffix(openh264Source.name, ".tar.gz"))
 		if err := addFile(zw, "COPYING.openh264", filepath.Join(ohSrc, "LICENSE"), 0o644); err != nil {
 			return "", err
@@ -787,8 +788,12 @@ func libvpxTarget(t target) string {
 		return "arm64-linux-gcc"
 	case t.os == "darwin":
 		return "x86_64-darwin20-gcc"
+	case t.os == "windows" && t.arch == "arm64":
+		return "arm64-win64-gcc"
 	case t.os == "windows":
 		return "x86_64-win64-gcc"
+	case t.arch == "arm64":
+		return "arm64-linux-gcc"
 	}
 	return "x86_64-linux-gcc"
 }
@@ -859,9 +864,9 @@ func libxml2Host(t target) string {
 	case "darwin":
 		return t.arch + "-apple-darwin"
 	case "windows":
-		return "x86_64-w64-mingw32"
+		return t.gnuArch() + "-w64-mingw32"
 	}
-	return "x86_64-linux-gnu"
+	return t.gnuArch() + "-linux-gnu"
 }
 
 // libxml2Env is what the pkg-config wrapper answers for libxml-2.0 from
@@ -880,16 +885,16 @@ func libxml2Env(t target, dir string) []string {
 	return []string{"NSGO_MEDIA_LIBXML2_CFLAGS=" + cflags, "NSGO_MEDIA_LIBXML2_LIBS=" + libs}
 }
 
-// unpackLibva extracts the libva packages into a root of their files.
-func (b *builder) unpackLibva() (string, error) {
-	root := filepath.Join(b.work, "deps", "libva")
+// unpackLibva extracts t's libva packages into a root of their files.
+func (b *builder) unpackLibva(t target) (string, error) {
+	root := filepath.Join(b.work, "deps", t.name, "libva")
 	if _, err := os.Stat(filepath.Join(root, "usr", "include", "va", "va.h")); err == nil {
 		return root, nil
 	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return "", err
 	}
-	for _, d := range libvaPackages {
+	for _, d := range libvaPackages[t.arch] {
 		path, err := b.fetch(d)
 		if err != nil {
 			return "", err
@@ -987,7 +992,7 @@ func libvplEnv(dir string) []string {
 	return []string{"NSGO_MEDIA_VPL_CFLAGS=" + cflags, "NSGO_MEDIA_VPL_LIBS=" + libs}
 }
 
-// buildOpenH264 compiles OpenH264 into a static library for Linux x64.
+// buildOpenH264 compiles OpenH264 into a static library for Linux, with nasm's x86 assembly on x64 and the compiler's NEON assembly on arm64.
 func (b *builder) buildOpenH264(t target) (string, error) {
 	src, err := b.unpack(openh264Source, strings.TrimSuffix(openh264Source.name, ".tar.gz"))
 	if err != nil {
@@ -1011,14 +1016,18 @@ func (b *builder) buildOpenH264(t target) (string, error) {
 		return "", err
 	}
 	env := append(os.Environ(), "ZIG_GLOBAL_CACHE_DIR="+filepath.Join(b.work, "zig-cache"))
-	if err := run(dir, env, "make", "-f", filepath.Join(src, "Makefile"), fmt.Sprintf("-j%d", b.jobs),
-		"OS=linux", "ARCH=x86_64", "USE_ASM=Yes", "ASM="+b.nasm,
-		"CC="+b.zig+" cc -target "+t.zig,
-		"CXX="+b.zig+" c++ -target "+t.zig,
-		"AR="+b.zig+" ar",
+	args := []string{"-f", filepath.Join(src, "Makefile"), fmt.Sprintf("-j%d", b.jobs),
+		"OS=linux", "ARCH=" + t.arch, "USE_ASM=Yes",
+		"CC=" + b.zig + " cc -target " + t.zig,
+		"CXX=" + b.zig + " c++ -target " + t.zig,
+		"AR=" + b.zig + " ar",
 		"AR_OPTS=rcs $@",
 		"libopenh264.a",
-	); err != nil {
+	}
+	if t.arch == "x86_64" {
+		args = append(args, "ASM="+b.nasm)
+	}
+	if err := run(dir, env, "make", args...); err != nil {
 		return "", fmt.Errorf("openh264 make: %w", err)
 	}
 	if err := copyFile(filepath.Join(dir, "libopenh264.a"), lib); err != nil {

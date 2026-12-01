@@ -18,8 +18,8 @@ go run ./tools/ffmpeg -target linux_x64  # 只构建一个目标
 | --- | --- | --- |
 | `macos_arm64`、`macos_x64` | VideoToolbox | macOS 11 |
 | `ios`、`ios_simulator`（arm64） | VideoToolbox | iOS 15 |
-| `windows_x64` | D3D11VA、DXVA2 | Windows 10 |
-| `linux_x64` | VAAPI | glibc 2.34、`libva.so.2` 和 `libva-drm.so.2` |
+| `windows_x64`、`windows_arm64` | D3D11VA、DXVA2 | Windows 10 |
+| `linux_x64`、`linux_arm64` | VAAPI | glibc 2.34、`libva.so.2` 和 `libva-drm.so.2` |
 
 只配置 LGPL 2.1 的部分：所有解复用器、解析器和解码器，文件协议，变速用到的音频滤镜，直通用的 spdif 复用器，MOV、MP4、M4A、WebM、ADTS 和 MP3 复用器，以及 `codec` 和 `mediafile` 用到的编码器：各平台的 H.264 和 HEVC 硬件编码器（Linux 上还有 OpenH264）、ProRes、AAC，通过 libvpx 和 libopus（BSD）链接进 libavcodec 的 VP9 和 Opus，以及通过 LAME（LGPL）链接进去的 MP3。没有 x264 这类 GPL 编码器、其他复用器、设备和网络协议；HTTP(S) 在 Go 中读取，所以不链接 TLS 库。libxml2（MIT）链接进 libavformat，用于 DASH。
 
@@ -38,10 +38,10 @@ go run ./tools/ffmpeg -target linux_x64  # 只构建一个目标
 
 ## 打包应用
 
-这些库和 iOS 框架作为存储库的 Release [`ffmpeg-9.0.2-4`](https://github.com/nsgo-dev/nsgo-media/releases/tag/ffmpeg-9.0.2-4) 发布，内核向 NSGo 的工具声明了它们。`nsgo build` 会下载它们、校验 SHA-256，放进 macOS 应用的 `Contents/Frameworks`（`macos_universal` 会合并两种架构）、Windows 或 Linux 可执行文件旁边，或 iOS 应用的 `Frameworks`。它们和应用一起签名，所以磁盘映像、安装包、IPA 和公证都包含它们；它们的声明会写进应用的 `THIRD_PARTY_NOTICES.txt`，`core.ThirdPartyNotices()` 返回的就是它。之后不需要别的步骤。
+这些库和 iOS 框架作为存储库的 Release [`ffmpeg-9.0.2-5`](https://github.com/nsgo-dev/nsgo-media/releases/tag/ffmpeg-9.0.2-5) 发布，内核向 NSGo 的工具声明了它们。`nsgo build` 会下载它们、校验 SHA-256，放进 macOS 应用的 `Contents/Frameworks`（`macos_universal` 会合并两种架构）、Windows 或 Linux 可执行文件旁边，或 iOS 应用的 `Frameworks`。它们和应用一起签名，所以磁盘映像、安装包、IPA 和公证都包含它们；它们的声明会写进应用的 `THIRD_PARTY_NOTICES.txt`，`core.ThirdPartyNotices()` 返回的就是它。之后不需要别的步骤。
 
 - `nsgo dev`、`nsgo build -run` 以及带 `-target` 的 `nsgo test` 也会放入它们，iOS 和桌面一样。要用自己构建的库运行，用 `NSGO_MEDIA_FFMPEG` 指定它们的目录（比如解压后的 `dist/ffmpeg` 归档），它最优先。
-- 应用的 Debian 和 Arch 包会依赖内核从系统加载的包：`linux_x64` 上是 libva 和 PulseAudio 的客户端库，`linux_arm64` 上不打包任何库，还会依赖系统的 FFmpeg 9。你的 `nsgo.yaml` 不需要写这些。
+- 应用的 Debian 和 Arch 包会依赖内核从系统加载的包：libva 和 PulseAudio 的客户端库。你的 `nsgo.yaml` 不需要写这些。
 - NSGo 的许可证策略会把它们的 LGPL 当作 copyleft 给出警告。如果你的应用设了 `licenses.copyleft: error`，把 `github.com/nsgo-dev/nsgo-media` 加进 `licenses.allow`。
 
 ## 分发它们的应用要承担的义务

@@ -25,7 +25,7 @@ func TestWriteNatives(t *testing.T) {
 		switch tg.name {
 		case "windows_x64":
 			files["COPYING.libvpl"] = "vpl-mit"
-		case "linux_x64":
+		case "linux_x64", "linux_arm64":
 			files["COPYING.openh264"] = "openh264-bsd"
 		}
 		for _, lib := range libraries {
@@ -60,8 +60,10 @@ func TestWriteNatives(t *testing.T) {
 	sum := sha256.Sum256([]byte("avformat windows_x64"))
 	iosSum := sha256.Sum256([]byte("avcodec ios_simulator"))
 	avcodec := sha256.Sum256([]byte("avcodec linux_x64"))
+	armCodec := sha256.Sum256([]byte("avcodec linux_arm64"))
+	winArm := sha256.Sum256([]byte("avcodec windows_arm64"))
 	for _, want := range []string{
-		"version: 2\n", "  windows_arm64: []\n", "  linux_arm64: []\n", "  tvos: []\n", "  tvos_simulator: []\n",
+		"version: 2\n", "  windows_arm64:\n    - name: avutil-61.dll\n", "  linux_arm64:\n    - name: libavutil.so.61\n", "  tvos: []\n", "  tvos_simulator: []\n",
 		"    - name: libavcodec.framework\n      url: " + releaseURL + "ios_simulator-libavcodec\n      sha256: \"" + hex.EncodeToString(iosSum[:]) + "\"\n" +
 			"      licenses: [notices/COPYING.LGPLv2.1, notices/ios_simulator/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame]\n",
 		"\nlinux:\n  linux_arm64:\n", "      deb: [libva2, libva-drm2]\n",
@@ -71,6 +73,12 @@ func TestWriteNatives(t *testing.T) {
 		"licenses: [notices/COPYING.LGPLv2.1, notices/linux_x64/NOTICE-BUILD.txt]\n",
 		"    - name: libavcodec.so.61\n      url: " + releaseURL + "linux_x64-libavcodec.so.61\n      sha256: \"" + hex.EncodeToString(avcodec[:]) + "\"\n" +
 			"      licenses: [notices/COPYING.LGPLv2.1, notices/linux_x64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame, notices/COPYING.openh264]\n",
+		"    - name: libavcodec.so.61\n      url: " + releaseURL + "linux_arm64-libavcodec.so.61\n      sha256: \"" + hex.EncodeToString(armCodec[:]) + "\"\n" +
+			"      licenses: [notices/COPYING.LGPLv2.1, notices/linux_arm64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame, notices/COPYING.openh264]\n",
+		// Windows on ARM links no libvpl.
+		"    - name: avcodec-61.dll\n      url: " + releaseURL + "windows_arm64-avcodec-61.dll\n      sha256: \"" + hex.EncodeToString(winArm[:]) + "\"\n" +
+			"      licenses: [notices/COPYING.LGPLv2.1, notices/windows_arm64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame]\n",
+		"  linux_arm64:\n    depends:\n      deb: [libva2, libva-drm2]\n      arch: [libva]\n",
 	} {
 		if !strings.Contains(string(manifest), want) {
 			t.Errorf("the manifest lacks %q:\n%s", want, manifest)

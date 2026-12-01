@@ -91,7 +91,9 @@ func pkgConfig(root string, args []string) int {
 			pkgs = append(pkgs, a)
 		}
 	}
-	lib := filepath.Join(root, "usr", "lib", "x86_64-linux-gnu")
+	// Debian's multiarch directory is the Zig target's CPU: x86_64 or aarch64.
+	cpu, _, _ := strings.Cut(os.Getenv("NSGO_MEDIA_ZIG_TARGET"), "-")
+	lib := filepath.Join(root, "usr", "lib", cpu+"-linux-gnu")
 	var flags []string
 	version := "1.17.0"
 	for _, p := range pkgs {

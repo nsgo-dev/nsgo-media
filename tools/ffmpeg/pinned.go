@@ -41,8 +41,8 @@ var (
 		sha256: "98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821",
 	}
 	// libva's headers and libraries are what Linux' libraries link VAAPI
-	// against; at run time the system's libva.so.2 is loaded.
-	libvaPackages = []download{
+	// against, by FFmpeg's arch; at run time the system's libva.so.2 is loaded.
+	libvaPackages = map[string][]download{"x86_64": {
 		{
 			name:   "libva-dev_2.17.0-1_amd64.deb",
 			url:    "https://deb.debian.org/debian/pool/main/libv/libva/libva-dev_2.17.0-1_amd64.deb",
@@ -58,7 +58,23 @@ var (
 			url:    "https://deb.debian.org/debian/pool/main/libv/libva/libva-drm2_2.17.0-1_amd64.deb",
 			sha256: "dc0a0cadbdc001df3d89855d8054aacb332a731f98c7741ce580492b0e01e605",
 		},
-	}
+	}, "arm64": {
+		{
+			name:   "libva-dev_2.17.0-1_arm64.deb",
+			url:    "https://deb.debian.org/debian/pool/main/libv/libva/libva-dev_2.17.0-1_arm64.deb",
+			sha256: "b19b4b761a3291da54d7687287359a7147964246ade283939fc8a6e76fb6dc79",
+		},
+		{
+			name:   "libva2_2.17.0-1_arm64.deb",
+			url:    "https://deb.debian.org/debian/pool/main/libv/libva/libva2_2.17.0-1_arm64.deb",
+			sha256: "b737136a783067f8f202115ed820d955aea16b95a6f06c406cc4305f99d20d3e",
+		},
+		{
+			name:   "libva-drm2_2.17.0-1_arm64.deb",
+			url:    "https://deb.debian.org/debian/pool/main/libv/libva/libva-drm2_2.17.0-1_arm64.deb",
+			sha256: "dd1c3981a81171f3886f14b56e2c13cb879111109e5b1e3e786c26641ab2cc2f",
+		},
+	}}
 	// nv-codec-headers are FFmpeg's MIT headers for dynamically loading
 	// NVIDIA's NVENC driver on Windows.
 	nvCodecHeadersSource = download{
