@@ -87,6 +87,8 @@ type videoSpec struct {
 	noRate bool
 	// tag is the codec tag in MP4 and MOV, such as "hvc1".
 	tag string
+	// probe has open encode a frame before it counts the encoder as open, for encoders that open but refuse frames.
+	probe bool
 }
 
 // crf maps quality q (1–100) to a CRF-like scale whose best is 0 and
@@ -205,14 +207,15 @@ func hardwareEncoders(codec string) []videoSpec {
 				},
 				rateOptions: map[string]string{"rc": "vbr_peak"},
 			},
+			// Media Foundation opens transforms that refuse every frame: on Windows on ARM, the HEVC Video Extension's software encoder opens and then fails ProcessInput on the first frame with E_FAIL. So a frame is encoded before it counts as open, and CreateVideo goes on to the next encoder or ErrNoEncoder.
 			{
-				name: prefix + "mf", hardware: true, pixFmt: "nv12",
+				name: prefix + "mf", hardware: true, pixFmt: "nv12", probe: true,
 				options:     map[string]string{"hw_encoding": "1"},
 				constQ:      mfQuality,
 				rateOptions: map[string]string{"rate_control": "u_vbr"},
 			},
 			{
-				name: prefix + "mf", pixFmt: "nv12",
+				name: prefix + "mf", pixFmt: "nv12", probe: true,
 				options:     map[string]string{"hw_encoding": "0"},
 				constQ:      mfQuality,
 				rateOptions: map[string]string{"rate_control": "u_vbr"},

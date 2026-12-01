@@ -180,12 +180,50 @@ func (s videoSpec) open(v VideoStream, rate ffmpeg.Rational, q int, globalHeader
 		bitrate = estimateBitrate(v.Codec, q, v.Width, v.Height, fps)
 	}
 	opts, gq, br := s.encoderOptions(q, bitrate)
-	return ffmpeg.NewEncoder(ffmpeg.EncoderConfig{
+	cfg := ffmpeg.EncoderConfig{
 		Name: s.name, HWDevice: s.hwDevice, HWFormat: s.hwFormat, PixFmt: s.pixFmt,
 		Width: v.Width, Height: v.Height, Rate: rate, TimeBase: tb, BitRate: br, Quality: gq,
 		GOPSize: max(1, int(math.Round(2*fps))), ColorSpace: ffmpeg.ColorSpaceBT709,
 		File: true, BFrames: s.bFrames, GlobalHeader: globalHeader, Options: opts,
-	})
+	}
+	enc, err := ffmpeg.NewEncoder(cfg)
+	if err != nil || !s.probe {
+		return enc, err
+	}
+	// The probe frame went into this encoder, so the file gets a fresh one.
+	err = probeFrame(enc, v.Width, v.Height, ffmpeg.PixelFormat(s.pixFmt))
+	enc.Close()
+	if err != nil {
+		return nil, fmt.Errorf("the first frame failed: %w", err)
+	}
+	return ffmpeg.NewEncoder(cfg)
+}
+
+// probeFrame encodes a frame of w×h in pixFmt with enc, failing when the encoder refuses it. A packet need not come out yet, as the frame may stay in a lookahead.
+func probeFrame(enc *ffmpeg.Encoder, w, h int, pixFmt int32) error {
+	f, pkt := ffmpeg.NewFrame(), ffmpeg.NewPacket()
+	if f != nil {
+		defer f.Free()
+	}
+	if pkt != nil {
+		defer pkt.Free()
+	}
+	if f == nil || pkt == nil {
+		return errors.New("mediafile: out of memory")
+	}
+	if err := f.AllocBuffer(w, h, pixFmt); err != nil {
+		return err
+	}
+	f.SetPTS(0)
+	if err := enc.Send(f); err != nil && !ffmpeg.IsAgain(err) {
+		return err
+	}
+	// Encoders built on receive_packet, as Media Foundation's, take the frame in only here.
+	if err := enc.Receive(pkt); err != nil && !ffmpeg.IsAgain(err) {
+		return err
+	}
+	pkt.Unref()
+	return nil
 }
 
 // write encodes img with the timestamp pts, lasting one frame at the stream's rate unless a later frame comes sooner.
