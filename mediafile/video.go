@@ -256,11 +256,42 @@ func (w *VideoWriter) Close() error {
 	}
 	err := w.err
 	if err == nil {
-		err = w.video.flush(w.mux)
+		err = w.drain()
 	}
-	if err == nil && w.audio != nil {
-		err = w.audio.write(w.mux, nil, true)
+	return w.finish(err)
+}
+
+// ClosePartial finishes the file as Close does, but after a write failed it keeps the frames written before the failure, as a screen recorder keeps a take when the GPU resets partway through it: it drains what the encoders still give, ignoring their errors, writes the trailer and moves the file to its path. It returns nil when the file is at its path, and removes the file and returns the error when no video packet reached it or the trailer cannot be written, as when the disk is full. The write's error is not returned again; the caller has had it from the write. With no failed write, ClosePartial is Close.
+func (w *VideoWriter) ClosePartial() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return ErrClosed
 	}
+	if w.err == nil {
+		return w.finish(w.drain())
+	}
+	// The encoder that failed may give nothing more, or fail again; the packets already muxed stand either way.
+	w.drain()
+	if w.mux.Packets(w.video.stream) == 0 {
+		return w.finish(fmt.Errorf("mediafile: no video was written before the write failed: %w", w.err))
+	}
+	return w.finish(nil)
+}
+
+// drain encodes what the encoders still hold and muxes it.
+func (w *VideoWriter) drain() error {
+	if err := w.video.flush(w.mux); err != nil {
+		return err
+	}
+	if w.audio != nil {
+		return w.audio.write(w.mux, nil, true)
+	}
+	return nil
+}
+
+// finish writes the trailer when err is nil, frees the tracks and moves the file to its path, or removes it when err or finishing fails, returning that error.
+func (w *VideoWriter) finish(err error) error {
 	if err == nil {
 		err = w.mux.Finish()
 	}

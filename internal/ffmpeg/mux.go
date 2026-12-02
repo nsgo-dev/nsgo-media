@@ -19,6 +19,7 @@ type Muxer struct {
 	ctx     *FormatContext
 	pb      unsafe.Pointer
 	encTB   []Rational // the time base of each stream's packets as Write gets them: its encoder's, or its source's for a copy
+	packets []int      // the packets Write has muxed of each stream
 	started bool
 }
 
@@ -62,6 +63,7 @@ func (m *Muxer) AddStream(e *Encoder, tag string) (int, error) {
 	}
 	*(*Rational)(at(st.p(), offAVStreamTimeBase)) = e.TimeBase()
 	m.encTB = append(m.encTB, e.TimeBase())
+	m.packets = append(m.packets, 0)
 	return st.Index(), nil
 }
 
@@ -79,6 +81,7 @@ func (m *Muxer) AddCopy(par *CodecParameters, tb Rational, keepTag bool) (int, e
 	}
 	*(*Rational)(at(st.p(), offAVStreamTimeBase)) = tb
 	m.encTB = append(m.encTB, tb)
+	m.packets = append(m.packets, 0)
 	return st.Index(), nil
 }
 
@@ -109,8 +112,15 @@ func (m *Muxer) Write(stream int, p *Packet) error {
 		*(*int64)(at(q, offAVPacketDuration)) = rescale(d, src, dst)
 	}
 	*(*int32)(at(q, offAVPacketStreamIndex)) = int32(stream)
-	return check(avInterleavedWriteFrame(m.ctx, p))
+	if err := check(avInterleavedWriteFrame(m.ctx, p)); err != nil {
+		return err
+	}
+	m.packets[stream]++
+	return nil
 }
+
+// Packets is the number of stream's packets Write has muxed.
+func (m *Muxer) Packets(stream int) int { return m.packets[stream] }
 
 // Pos is the position the muxer writes at in the file, counting what its AVIOContext buffers but not what the muxer itself holds, as avio_tell gives it; 0 once closed.
 func (m *Muxer) Pos() int64 {
