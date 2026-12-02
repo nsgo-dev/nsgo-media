@@ -1,0 +1,37 @@
+component name="Navigation/Plugin bar" width=fill preview=1128 backdrop="bg-white"
+box class="h-[52px] flex-row items-center gap-4 border-b border-black/5 bg-white/70 px-5 backdrop-blur-xl" glass=regular note="The top bar of the plugin chosen in the sidebar, floating over its page so a page's backdrop runs under it: its name, its pages, searching it, its account and its settings. Dragging empty space moves the window."
+  text "Demo" name=title class="text-[15px] font-semibold text-zinc-900"
+  box class="flex-row items-center gap-1" note="Home and Search for every plugin, Following for one with following, then the manifest's navigation entries in its order."
+    box name=home class="group h-7 flex-row items-center gap-1.5 rounded-md px-2.5 hover:bg-black/[0.04] selected:bg-black/[0.07]"
+      text "Home" class="text-[13px] font-medium text-zinc-500 group-selected:text-zinc-900"
+    end
+    box name=following class="group h-7 flex-row items-center gap-1.5 rounded-md px-2.5 hover:bg-black/[0.04] selected:bg-black/[0.07]" note="The shows the viewer follows on the plugin's account; the badge counts those with new episodes."
+      text "Following" class="text-[13px] font-medium text-zinc-500 group-selected:text-zinc-900"
+      text "3" name=following-badge class="rounded-full bg-[#E8553A] px-1.5 text-[10px] font-semibold text-white"
+    end
+    box name=popular class="group h-7 flex-row items-center gap-1.5 rounded-md px-2.5 hover:bg-black/[0.04] selected:bg-black/[0.07]" note="A navigation entry of the plugin's manifest, with its own label."
+      text "Popular" name=popular-label class="text-[13px] font-medium text-zinc-500 group-selected:text-zinc-900"
+    end
+    box name=favorites class="group h-7 flex-row items-center gap-1.5 rounded-md px-2.5 hover:bg-black/[0.04] selected:bg-black/[0.07]"
+      text "Favorites" name=favorites-label class="text-[13px] font-medium text-zinc-500 group-selected:text-zinc-900"
+    end
+  end
+  box class="flex-1"
+  end
+  box name=search class="group h-8 w-[220px] flex-row items-center gap-2 rounded-lg border border-zinc-200/90 bg-white px-2.5 hover:border-zinc-300 selected:border-[#E8553A]/60 selected:ring-2 selected:ring-[#FF6B4A]/15" note="Opens the plugin's search page, its field focused; ⌘K or Ctrl K does too."
+    icon search class="size-3.5 text-zinc-400 group-selected:text-[#E8553A]"
+    text "Search Demo" name=search-label class="flex-1 truncate text-xs text-zinc-400"
+    text "⌘K" class="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-400"
+  end
+  box name=account class="size-8 items-center justify-center rounded-full hover:bg-black/[0.04]" note="The plugin's account: its avatar when signed in, which opens a menu with Sign Out; a sign-in arrow when it has signIn and nobody is signed in; absent without account exports."
+    image "Signed-in viewer's avatar" name=avatar src="assets/thumbs/avatar1.jpg" class="size-6 rounded-full"
+    icon log-in name=sign-in class="hidden size-4 text-zinc-500"
+  end
+  box name=options class="size-8 items-center justify-center rounded-lg hover:bg-black/[0.06]" note="Opens the plugin's settings page."
+    icon sliders-horizontal class="size-4 text-zinc-500"
+  end
+end
+variant signed-out avatar.class="hidden" sign-in.class="flex"
+variant no-account account.class="hidden"
+variant no-following following.class="hidden"
+variant no-navigation popular.class="hidden" favorites.class="hidden"

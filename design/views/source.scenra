@@ -1,0 +1,45 @@
+design demo in="main#content" name="Main/Plugin"
+box class="flex-1"
+  box class="flex-1" outlet=page note="The plugin's page chosen in its bar, or one opened from it, such as a video, an uploader or a search. It runs under the bar: a page's backdrop shows through it, and other pages start below it."
+    use home class="flex-1"
+  end
+  use plugin-header class="absolute top-0 right-0 left-0" home.tap="open home" following.tap="open following" popular.tap="open browse" favorites.tap="open browse#signin" search.tap="open search" options.tap="open plugin"
+end
+
+design local name="Plugin · Local Files"
+box class="flex-1" note="A plugin without account exports, following or navigation entries: Home and Search alone."
+  box class="flex-1 gap-7 overflow-hidden px-7 pt-[72px] pb-5"
+    box class="gap-3"
+      use section-header title="Movies" variant=no-more
+      box class="flex-row gap-5"
+        use video-card variant=watched image.src="assets/thumbs/city.jpg" title="night-drive-2026-10-03.mkv" subtitle="Movies" duration="1:12:05" card.tap="open player#local"
+        use video-card image.src="assets/thumbs/mountains.jpg" title="alps-timelapse-raw.mov" subtitle="Movies" duration="06:42" card.tap="open player#local"
+        use video-card image.src="assets/thumbs/ocean.jpg" title="coast-flyover-4k.mp4" subtitle="Movies" duration="09:31" card.tap="open player#local"
+      end
+    end
+    box class="gap-3"
+      use section-header title="Folders" variant=no-more
+      box class="flex-row gap-5"
+        use link-card icon=folder title="Clips"
+        use link-card icon=folder title="Concerts"
+      end
+    end
+  end
+  use plugin-header variant="no-account no-following no-navigation" title="Local Files" search-label="Search Local Files" home.state=selected class="absolute top-0 right-0 left-0" options.tap="open plugin#builtin"
+end
+
+design orbit name="Plugin · Signed out"
+box class="flex-1" note="A plugin with sign-in whose viewer is signed out: its account shows a sign-in arrow, which opens the plugin's sign-in."
+  box class="flex-1 gap-7 overflow-hidden px-7 pt-[72px] pb-5"
+    box class="gap-3"
+      use section-header title="Popular this week" variant=no-more
+      box class="flex-row gap-5"
+        use video-card image.src="assets/thumbs/ocean.jpg" title="Turquoise coast from above, 4K drone footage" subtitle="Blue Hours · 2 days ago" duration="9:31"
+        use video-card image.src="assets/thumbs/nebula.jpg" title="What we know about the Carina Nebula" subtitle="Deep Field · 1 week ago" duration="42:55"
+        use video-card image.src="assets/thumbs/piano.jpg" title="Late-night piano: twelve quiet pieces" subtitle="Felt Keys · 2 weeks ago" duration="52:10"
+        use video-card image.src="assets/thumbs/forest.jpg" title="Rain over the northern woods" subtitle="Morning Trails · 3 weeks ago" duration="28:15"
+      end
+    end
+  end
+  use plugin-header variant="signed-out no-following no-navigation" title="Orbit" search-label="Search Orbit" home.state=selected class="absolute top-0 right-0 left-0" account.tap="open sign-in"
+end

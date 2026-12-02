@@ -1,0 +1,32 @@
+component name="Content/Backdrop" width=fill preview=1128
+box name=hero class="h-[468px] overflow-hidden bg-zinc-900" note="A video's picture filling the top of the page, under the plugin's bar, with its title and what to play over it."
+  image "Alpine lake at sunrise" name=image src="assets/thumbs/mountains.jpg" class="absolute inset-0 size-full"
+  box name=shade class="absolute inset-0 bg-linear-to-r from-black/80 via-black/35 to-black/0"
+  end
+  box class="absolute right-0 bottom-0 left-0 h-16 bg-linear-to-t from-white to-white/0" note="Fades the picture into the page below."
+  end
+  box name=back class="absolute top-[68px] left-7 size-9 items-center justify-center rounded-full border border-white/25 bg-black/25 backdrop-blur-xl hover:bg-black/40" note="Returns to the previous page."
+    icon chevron-left class="size-5 text-white"
+  end
+  box class="absolute bottom-20 left-7 w-[580px] gap-3"
+    text "Sunrise over an alpine lake, four hours of calm" name=title class="line-clamp-2 text-[32px] leading-tight font-bold text-white"
+    slot byline class="flex-row items-center gap-3"
+      text "Nov 21, 2026 · 4:02:18" name=meta class="text-[13px] text-white/75"
+    end
+    text "A slow, uncut morning at a lake high in the Alps: the light comes over the ridge, the mist lifts off the water and the first hikers pass." name=description class="line-clamp-2 text-[13px] leading-relaxed text-white/80"
+    slot actions class="flex-row items-center gap-2 pt-2"
+    end
+  end
+  box name=dots class="absolute right-7 bottom-20 hidden flex-row items-center gap-1.5" note="The featured videos, turning every eight seconds; pressing a dot shows its video."
+    box class="h-1.5 w-5 rounded-full bg-white"
+    end
+    box class="size-1.5 rounded-full bg-white/45"
+    end
+    box class="size-1.5 rounded-full bg-white/45"
+    end
+    box class="size-1.5 rounded-full bg-white/45"
+    end
+  end
+end
+variant featured back.class="hidden" dots.class="flex"
+variant loading image.class="hidden" shade.class="hidden" hero.class="bg-zinc-100" title.class="h-9 w-3/4 rounded-lg bg-zinc-200 text-transparent" meta.class="h-4 w-40 rounded bg-zinc-200 text-transparent" description.class="rounded bg-zinc-200/70 text-transparent"

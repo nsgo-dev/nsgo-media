@@ -1,0 +1,10 @@
+component name="Sidebar/Button" backdrop="bg-zinc-100/90"
+box name=item class="group h-11 w-[72px] items-center justify-center"
+  box class="size-9 items-center justify-center rounded-lg group-hover:bg-black/[0.06] group-selected:bg-black/[0.08]"
+    icon settings name=icon class="size-[18px] text-zinc-500 group-selected:text-zinc-900"
+    box name=dot class="absolute top-1.5 right-1.5 hidden size-2 rounded-full bg-[#E8553A] ring-2 ring-zinc-100"
+    end
+  end
+end
+variant selected state=selected
+variant dotted dot.class="flex"
