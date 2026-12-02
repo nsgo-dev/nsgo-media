@@ -49,8 +49,8 @@ statuses:
 
 - `permissions.network` 列出 `fetch` 能访问的全部主机，应用也只从这些主机获取你给出的图片、流和字幕。`*.example.com` 匹配它的子域名。
 - `settings` 显示在应用的设置里，代码用 `host.settings.get` 读取。
-- `icon` 是文件夹里的一个 SVG 文件，以白色画在 `color` 上，在其他插件的内容中标出你的视频、作者和剧集；不填时按 `id` 选一个。
-- `navigation` 列出你自己的页面，每个用它的 `id` 打开 `browse`：**发现** 显示第一个，只看你的视频时还会列出其他的。
+- `icon` 是文件夹里的一个 SVG 文件，以白色画在 `color` 上，作为你的插件在侧栏里的图标；不填时按 `id` 选一个。
+- `navigation` 列出你自己的页面，每个在你的插件的顶栏里用它的 `id` 打开 `browse`。
 - `statuses` 是关注的剧集可以有的状态；导出 `follow` 的插件至少要列一个。
 - 不认识的字段会被拒绝。`minAppVersion` 比应用新时也会拒绝，并提示更新应用。
 

@@ -316,13 +316,13 @@ func (sh *shell) setEnabled(p *plugin.Plugin, on bool) {
 // closePages closes the pages of p, but for its own page in the
 // settings unless all.
 func (sh *shell) closePages(p *plugin.Plugin, all bool) {
-	sh.stack.Update(func(s []route) []route {
+	sh.forget(p)
+	sh.eachStack(func(s []route) []route {
 		kept := slices.DeleteFunc(slices.Clone(s), func(r route) bool {
 			return r.plugin == p && (all || r.kind != routePlugin)
 		})
 		if len(kept) == 0 {
-			sh.opened++
-			kept = []route{{n: sh.opened, kind: routeHome}}
+			return s[:1]
 		}
 		return kept
 	})
@@ -623,7 +623,7 @@ func (sh *shell) removeDialog(cx *core.Scope) core.Node {
 			}
 		}
 		if r := rm.refused; r != nil {
-			sh.stack.Update(func(s []route) []route {
+			sh.eachStack(func(s []route) []route {
 				return slices.DeleteFunc(slices.Clone(s), func(x route) bool { return x.refused == r })
 			})
 			sh.refused.Update(func(rs []*refusal) []*refusal {

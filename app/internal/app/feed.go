@@ -11,9 +11,8 @@ import (
 	"github.com/nsgo-dev/nsgo-media/app/locales"
 )
 
-// A merged page asks each of its plugins for its pages, a pager each, and
-// shows their answers together: their sections of one title as one, and
-// each card marked with its plugin.
+// A page of sections asks its plugin for its pages through a pager, and
+// shows the sections they answer.
 
 // pager loads a plugin's pages of T one after another, each at the cursor
 // the one before answered.
@@ -117,8 +116,14 @@ func (ps pagers[T]) any(f func(*pager[T]) bool) bool {
 // feed shows what pagers answered as body lays it out: their loading
 // and failures, with the next pages on request or once scrolled to the
 // end. empty says whether they answered nothing, and nothing is what
-// shows then, nil for nothing.
-func feed[T any](cx *core.Scope, sh *shell, ps pagers[T], loading core.Node, empty func() bool, nothing func(*core.Scope) core.Node, body func(*core.Scope) core.Node) core.Node {
+// shows then, nil for nothing. top, when set, goes first across the
+// whole width, as a backdrop running under the plugin's bar, and the
+// states without it start below that bar.
+func feed[T any](cx *core.Scope, sh *shell, ps pagers[T], loading core.Node, empty func() bool, nothing func(*core.Scope) core.Node, body func(*core.Scope) core.Node, top func(*core.Scope) core.Node) core.Node {
+	if top != nil {
+		inner := nothing
+		nothing = func(cx *core.Scope) core.Node { return belowBar(inner(cx)) }
+	}
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		started := ps.any(func(pg *pager[T]) bool { return pg.started() })
 		waiting := ps.any(func(pg *pager[T]) bool { return !pg.started() && pg.failed.Get() == nil })
@@ -128,17 +133,66 @@ func feed[T any](cx *core.Scope, sh *shell, ps pagers[T], loading core.Node, emp
 		case !started && !waiting:
 			// Every plugin failed: the first one's failure says what to do.
 			pg := ps[0]
-			return sh.failure(cx, pg.p, pg.failed.Get(), func() {
+			failed := sh.failure(cx, pg.p, pg.failed.Get(), func() {
 				for _, pg := range ps {
 					pg.fetch("")
 				}
 			})
+			if top != nil {
+				return belowBar(failed)
+			}
+			return failed
 		case !started:
 			return loading
 		case !waiting && empty() && !ps.any(func(pg *pager[T]) bool { return pg.failed.Get() != nil }):
 			return nothing(cx)
 		}
-		return ui.ScrollView{
+		content := []core.Node{
+			core.Dynamic(body),
+			core.Dynamic(func(cx *core.Scope) core.Node {
+				var nodes []core.Node
+				for _, pg := range ps {
+					if pg.failed.Get() == nil {
+						continue
+					}
+					cursor := ""
+					if pg.started() {
+						cursor = core.Untracked(cx, pg.cursor)
+					}
+					err, p := pg.failed.Get(), pg.p
+					text, action := locales.CouldNotAnswerShort(cx, p.Name()), retryButton(cx, func() { pg.fetch(cursor) })
+					switch {
+					case errors.Is(err, plugin.ErrSignIn):
+						text = locales.SignInTo(cx, p.Name())
+						action = ui.Button{TestID: "banner-sign-in", Text: locales.SignIn(cx), Variant: ui.ButtonOutline, Busy: sh.account(p).busy.Get, OnPress: func() { sh.signIn(p) }}
+					case errors.Is(err, plugin.ErrSetup):
+						text = locales.NeedsSetup(cx, p.Name())
+						action = ui.Button{TestID: "banner-settings", Text: locales.OpenSettings(cx), Variant: ui.ButtonOutline, OnPress: func() { sh.openPlugin(p) }}
+					}
+					nodes = append(nodes, core.View{TestID: "more-failed", Class: "flex-row items-center justify-center gap-3 rounded-xl bg-error-soft px-4 py-3", Children: []core.Node{
+						core.Text{Content: text, Class: "text-[13px] text-error-ink", Style: core.Style{FlexShrink: 1}},
+						action,
+					}})
+				}
+				return core.Group(nodes)
+			}),
+			core.Show{
+				When: func() bool { return ps.any(func(pg *pager[T]) bool { return pg.loading.Get() }) },
+				Then: func(*core.Scope) core.Node { return skeletonCards(5) },
+			},
+			core.Show{
+				When: func() bool {
+					return !ps.any(func(pg *pager[T]) bool { return pg.loading.Get() || pg.failed.Get() != nil }) &&
+						ps.any(func(pg *pager[T]) bool { return pg.cursor() != "" })
+				},
+				Then: func(cx *core.Scope) core.Node {
+					return core.View{Class: "items-center pt-2", Children: []core.Node{
+						ui.Button{TestID: "load-more", Text: locales.LoadMore(cx), Variant: ui.ButtonOutline, OnPress: func() { ps.more(cx) }},
+					}}
+				},
+			},
+		}
+		scroll := ui.ScrollView{
 			TestID:       "sections",
 			Style:        core.Style{FlexGrow: 1, FlexShrink: 1},
 			ContentStyle: core.Style{Padding: core.Symmetric(20, 28), Gap: 28},
@@ -147,54 +201,23 @@ func feed[T any](cx *core.Scope, sh *shell, ps pagers[T], loading core.Node, emp
 					ps.more(cx)
 				}
 			},
-			Children: []core.Node{
-				core.Dynamic(body),
-				core.Dynamic(func(cx *core.Scope) core.Node {
-					var nodes []core.Node
-					for _, pg := range ps {
-						if pg.failed.Get() == nil {
-							continue
-						}
-						cursor := ""
-						if pg.started() {
-							cursor = core.Untracked(cx, pg.cursor)
-						}
-						err, p := pg.failed.Get(), pg.p
-						text, action := locales.CouldNotAnswerShort(cx, p.Name()), retryButton(cx, func() { pg.fetch(cursor) })
-						switch {
-						case errors.Is(err, plugin.ErrSignIn):
-							text = locales.SignInTo(cx, p.Name())
-							action = ui.Button{TestID: "banner-sign-in", Text: locales.SignIn(cx), Variant: ui.ButtonOutline, Busy: sh.account(p).busy.Get, OnPress: func() { sh.signIn(p) }}
-						case errors.Is(err, plugin.ErrSetup):
-							text = locales.NeedsSetup(cx, p.Name())
-							action = ui.Button{TestID: "banner-settings", Text: locales.OpenSettings(cx), Variant: ui.ButtonOutline, OnPress: func() { sh.openPlugin(p) }}
-						}
-						nodes = append(nodes, core.View{TestID: "more-failed", Class: "flex-row items-center justify-center gap-3 rounded-xl bg-error-soft px-4 py-3", Children: []core.Node{
-							sh.badge(p, badgeSmall),
-							core.Text{Content: text, Class: "text-[13px] text-error-ink", Style: core.Style{FlexShrink: 1}},
-							action,
-						}})
-					}
-					return core.Group(nodes)
-				}),
-				core.Show{
-					When: func() bool { return ps.any(func(pg *pager[T]) bool { return pg.loading.Get() }) },
-					Then: func(*core.Scope) core.Node { return skeletonCards(5) },
-				},
-				core.Show{
-					When: func() bool {
-						return !ps.any(func(pg *pager[T]) bool { return pg.loading.Get() || pg.failed.Get() != nil }) &&
-							ps.any(func(pg *pager[T]) bool { return pg.cursor() != "" })
-					},
-					Then: func(cx *core.Scope) core.Node {
-						return core.View{Class: "items-center pt-2", Children: []core.Node{
-							ui.Button{TestID: "load-more", Text: locales.LoadMore(cx), Variant: ui.ButtonOutline, OnPress: func() { ps.more(cx) }},
-						}}
-					},
-				},
-			},
+			Children: content,
 		}
+		if top != nil {
+			scroll.ContentStyle = core.Style{Padding: core.Edges{Bottom: 20}, Gap: 28}
+			scroll.Children = []core.Node{
+				top(cx),
+				core.View{Style: core.Style{Padding: core.Edges{Left: 28, Right: 28}, Gap: 28}, Children: content},
+			}
+		}
+		return scroll
 	})
+}
+
+// belowBar starts a page's state below the plugin's bar, on a page whose
+// backdrop runs under it.
+func belowBar(n core.Node) core.Node {
+	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, Padding: core.Edges{Top: pluginBarHeight}}, Children: []core.Node{n}}
 }
 
 // entry is an item of a plugin's.
@@ -310,7 +333,9 @@ func emptyPages(ps pagers[*plugin.Page]) bool {
 
 // sectionsPage shows the sections of the plugins' pages load answers,
 // merged; head goes before them, such as continuing what was watched.
-func (sh *shell) sectionsPage(cx *core.Scope, plugins []*plugin.Plugin, kind pageKind, load func(p *plugin.Plugin, ctx context.Context, cursor string) (*plugin.Page, error), head func(*core.Scope) []section, nothing func(*core.Scope) core.Node) core.Node {
+// A plugin's own page, opened as n, takes its title; top, when set, is
+// the page's backdrop, as feed's.
+func (sh *shell) sectionsPage(cx *core.Scope, plugins []*plugin.Plugin, kind pageKind, load func(p *plugin.Plugin, ctx context.Context, cursor string) (*plugin.Page, error), head func(*core.Scope) []section, nothing func(*core.Scope) core.Node, n int, top func(*core.Scope, pagers[*plugin.Page]) core.Node) core.Node {
 	var ps pagers[*plugin.Page]
 	for _, p := range plugins {
 		ps = append(ps, newPager(cx, p, func(ctx context.Context, cursor string) (*plugin.Page, error) { return load(p, ctx, cursor) },
@@ -321,7 +346,7 @@ func (sh *shell) sectionsPage(cx *core.Scope, plugins []*plugin.Plugin, kind pag
 		// A plugin's own page takes its title.
 		cx.Effect(func() {
 			if pages := ps[0].pages.Get(); len(pages) > 0 {
-				cx.Untrack(func() { sh.retitle(pages[0].Title) })
+				cx.Untrack(func() { sh.retitle(n, pages[0].Title) })
 			}
 		})
 	}
@@ -334,7 +359,11 @@ func (sh *shell) sectionsPage(cx *core.Scope, plugins []*plugin.Plugin, kind pag
 	empty := func() bool {
 		return emptyPages(ps) && len(core.Untracked(cx, func() []section { return extra(cx) })) == 0
 	}
+	var backdrop func(*core.Scope) core.Node
+	if top != nil {
+		backdrop = func(cx *core.Scope) core.Node { return top(cx, ps) }
+	}
 	return feed(cx, sh, ps, pageLoading(kind), empty, nothing, func(cx *core.Scope) core.Node {
 		return sh.sectionsView(cx, append(extra(cx), merge(ps)...))
-	})
+	}, backdrop)
 }

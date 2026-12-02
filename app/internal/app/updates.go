@@ -170,7 +170,7 @@ func (sh *shell) replacePlugin(old, p *plugin.Plugin) {
 		}
 		return ps
 	})
-	sh.stack.Update(func(s []route) []route {
+	sh.eachStack(func(s []route) []route {
 		s = slices.Clone(s)
 		for i, r := range s {
 			if r.plugin == old {

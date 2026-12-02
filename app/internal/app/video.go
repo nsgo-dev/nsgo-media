@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -16,9 +15,10 @@ import (
 	"github.com/nsgo-dev/nsgo-media/app/locales"
 )
 
-// videoPage shows a video's details, its parts and related videos, and
-// plays its parts.
-func (sh *shell) videoPage(cx *core.Scope, p *plugin.Plugin, id string) core.Node {
+// videoPage shows a video's details under its picture, its parts and
+// related videos, and plays its parts.
+func (sh *shell) videoPage(cx *core.Scope, r route) core.Node {
+	p, id := r.plugin, r.id
 	video := core.NewSignal[*plugin.Video](cx, nil)
 	failed := core.NewSignalFunc[error](cx, nil, nil)
 	ctx := cx.Context()
@@ -29,7 +29,7 @@ func (sh *shell) videoPage(cx *core.Scope, p *plugin.Plugin, id string) core.Nod
 				failed.Set(err)
 				return
 			}
-			sh.retitle(v.Title)
+			sh.retitle(r.n, v.Title)
 			video.Set(v)
 		})
 	}
@@ -40,39 +40,35 @@ func (sh *shell) videoPage(cx *core.Scope, p *plugin.Plugin, id string) core.Nod
 	})
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		if err := failed.Get(); err != nil {
+			var shown core.Node
 			if errors.Is(err, plugin.ErrUnavailable) {
-				return state(stateQuiet, lucide.VideoOff, errorText(cx, err), locales.CannotBePlayed(cx, p.Name()),
+				shown = state(stateQuiet, lucide.VideoOff, errorText(cx, err), locales.CannotBePlayed(cx, p.Name()),
 					ui.Button{TestID: "unavailable-back", Text: locales.Back(cx), Variant: ui.ButtonOutline, OnPress: sh.back})
+			} else {
+				shown = sh.failure(cx, p, err, load)
 			}
-			return sh.failure(cx, p, err, load)
+			return belowBar(core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{
+				sh.subpageBar(cx, func() string { return r.title }),
+				shown,
+			}})
 		}
 		v := video.Get()
 		if v == nil {
-			return videoLoading()
+			return videoLoading(cx, sh.back)
 		}
 		return sh.videoDetails(cx, p, v)
 	})
 }
 
 // videoLoading stands in for a video's page while it loads.
-func videoLoading() core.Node {
+func videoLoading(cx *core.Scope, back func()) core.Node {
 	parts := []core.Node{}
 	for range 3 {
 		parts = append(parts, core.View{Class: "h-14 w-[290px] rounded-xl bg-chip"})
 	}
-	return core.View{TestID: "page-loading", Class: "flex-1 gap-7 overflow-hidden px-7 py-6", Children: []core.Node{
-		core.View{Class: "flex-row gap-7", Children: []core.Node{
-			core.View{Class: "h-[225px] w-[400px] rounded-2xl bg-skeleton"},
-			core.View{Class: "flex-1 gap-3 py-1", Children: []core.Node{
-				core.View{Class: "h-6 w-4/5 rounded-md bg-skeleton"},
-				core.View{Class: "h-6 w-1/2 rounded-md bg-skeleton"},
-				core.View{Class: "h-7 w-48 rounded-full bg-chip"},
-				core.View{Class: "h-10 w-40 rounded-xl bg-skeleton"},
-				core.View{Class: "h-3 w-full rounded bg-chip"},
-				core.View{Class: "h-3 w-11/12 rounded bg-chip"},
-			}},
-		}},
-		core.View{Class: "flex-row gap-3", Children: parts},
+	return core.View{TestID: "page-loading", Class: "flex-1 gap-7 overflow-hidden", Children: []core.Node{
+		backdropLoading(cx, back),
+		core.View{Class: "flex-row gap-3 px-7", Children: parts},
 	}}
 }
 
@@ -102,42 +98,7 @@ func (sh *shell) resumeOf(p *plugin.Plugin, v *plugin.Video) (resume, bool) {
 }
 
 func (sh *shell) videoDetails(cx *core.Scope, p *plugin.Plugin, v *plugin.Video) core.Node {
-	// play plays v as Play does: where it was left, or the part the
-	// plugin names.
-	play := func() {
-		if n := nextEpisode(v); n >= 0 {
-			sh.play(p, v, n, 0, false)
-			return
-		}
-		if v.Part == "" {
-			if r, ok := sh.resumeOf(p, v); ok {
-				sh.play(p, v, r.part, r.at, false)
-				return
-			}
-		}
-		sh.play(p, v, firstPart(v), 0, false)
-	}
-	picture := core.View{
-		TestID: "video-picture", Role: core.RoleButton, Label: locales.Play(cx), OnPress: func(core.PressEvent) { play() },
-		Class: "h-[225px] w-[400px] overflow-hidden rounded-2xl bg-well shadow-lg",
-		Children: []core.Node{
-			sh.cover(cx, v.Image, "absolute inset-0"),
-			core.View{Class: "absolute top-2.5 left-2.5", Children: []core.Node{sh.badge(p, badgeCover)}},
-			core.View{Class: "absolute inset-0 items-center justify-center bg-black/10", Children: []core.Node{
-				core.View{Class: "size-16 items-center justify-center rounded-full bg-white/85 shadow-xl", Children: []core.Node{
-					core.Icon{SVG: lucide.Play(), Class: "ml-1 size-7 text-zinc-900"},
-				}},
-			}},
-			bar("h-1", func() float64 {
-				r, ok := sh.resumeOf(p, v)
-				if !ok || v.Parts[r.part].Duration <= 0 {
-					return 0
-				}
-				return r.at.Seconds() / v.Parts[r.part].Duration
-			}),
-		},
-	}
-
+	play := func() { sh.playVideo(p, v) }
 	var meta []string
 	if v.Published != nil {
 		meta = append(meta, i18n.FormatDate(i18n.Language(cx), v.Published.Local(), i18n.DateOptions{Date: i18n.MediumStyle}))
@@ -151,28 +112,17 @@ func (sh *shell) videoDetails(cx *core.Scope, p *plugin.Plugin, v *plugin.Video)
 	case len(v.Parts) > 1:
 		meta = append(meta, locales.PartsCount(cx, len(v.Parts)))
 	}
-	line := []core.Node{}
+	var lead []core.Node
 	if v.Uploader != nil {
 		up := *v.Uploader
-		line = append(line, core.View{
+		lead = append(lead, core.View{
 			TestID: "uploader", Role: core.RoleButton, Label: up.Title, OnPress: func(core.PressEvent) { sh.openItem(p, up) },
-			Class: "flex-row items-center gap-2 rounded-full bg-chip py-1 pr-3 pl-1 hover:bg-well",
+			Class: "flex-row items-center gap-2 rounded-full border border-white/20 bg-white/15 py-1 pr-3 pl-1 backdrop-blur-xl hover:bg-white/25",
 			Children: []core.Node{
-				sh.cover(cx, up.Image, "size-6 rounded-full bg-well"),
-				core.Text{Content: up.Title, MaxLines: 1, Class: "text-[13px] font-medium text-foreground"},
+				sh.cover(cx, up.Image, "size-6 rounded-full bg-white/20"),
+				core.Text{Content: up.Title, MaxLines: 1, Class: "text-[13px] font-medium text-white"},
 			},
 		})
-	}
-	line = append(line, core.View{
-		TestID: "video-source",
-		Class:  "flex-row items-center gap-1.5 rounded-full border border-border bg-background py-0.5 pr-2.5 pl-1",
-		Children: []core.Node{
-			sh.badge(p, badgeSmall),
-			core.Text{Content: p.Name(), MaxLines: 1, Class: "text-xs font-medium text-muted-foreground"},
-		},
-	})
-	if len(meta) > 0 {
-		line = append(line, core.Text{Content: strings.Join(meta, " · "), Class: "text-[13px] text-muted-foreground"})
 	}
 
 	actions := core.Dynamic(func(cx *core.Scope) core.Node {
@@ -189,12 +139,10 @@ func (sh *shell) videoDetails(cx *core.Scope, p *plugin.Plugin, v *plugin.Video)
 		if next >= 0 {
 			label = locales.WatchEpisode(cx, next+1)
 		}
-		buttons := []core.Node{ui.Button{TestID: "play-video", Text: label, Size: ui.SizeLarge, OnPress: play}}
+		buttons := []core.Node{heroButton("play-video", label, lucide.Play, true, nil, play)}
 		if resumable && v.Part == "" && next < 0 {
-			buttons = append(buttons, ui.Button{
-				TestID: "play-from-start", Text: locales.PlayFromStart(cx), Icon: lucide.RotateCcw, Variant: ui.ButtonOutline, Size: ui.SizeLarge,
-				OnPress: func() { sh.play(p, v, r.part, 0, true) },
-			})
+			buttons = append(buttons, heroButton("play-from-start", locales.PlayFromStart(cx), lucide.RotateCcw, false, nil,
+				func() { sh.play(p, v, r.part, 0, true) }))
 		}
 		return core.View{Class: "flex-row items-center gap-2", Children: buttons}
 	})
@@ -204,34 +152,37 @@ func (sh *shell) videoDetails(cx *core.Scope, p *plugin.Plugin, v *plugin.Video)
 	}
 
 	info := []core.Node{
-		core.Text{Content: v.Title, MaxLines: 2, Class: "text-[22px] leading-tight font-bold text-foreground"},
+		backdropTitle("page-title", v.Title),
+		backdropLine(lead, meta),
 	}
-	if len(line) > 0 {
-		info = append(info, core.View{Class: "flex-row flex-wrap items-center gap-3", Children: line})
-	}
-	info = append(info, core.View{Class: "flex-row items-center gap-2 pt-1", Children: row})
 	if v.Description != "" {
 		expanded := core.NewSignal(cx, false)
 		info = append(info,
 			core.Dynamic(func(cx *core.Scope) core.Node {
-				return core.Text{TestID: "description", Content: v.Description, Selectable: core.SelectableOn, MaxLines: clamp(expanded.Get()),
-					Class: "pt-1 text-[13px] leading-relaxed text-muted-foreground"}
+				lines := 2
+				if expanded.Get() {
+					lines = 0
+				}
+				return core.Text{TestID: "description", Content: v.Description, Selectable: core.SelectableOn, MaxLines: lines,
+					Class: "text-[13px] leading-relaxed text-white/80"}
 			}),
 			core.Show{
-				When: func() bool { return !expanded.Get() && len(v.Description) > 160 },
+				When: func() bool { return !expanded.Get() && len(v.Description) > 120 },
 				Then: func(cx *core.Scope) core.Node {
-					return core.Text{TestID: "description-more", Content: locales.More(cx), Class: "text-[13px] font-medium text-accent",
+					return core.Text{TestID: "description-more", Content: locales.More(cx), Class: "text-[13px] font-medium text-white",
 						Role: core.RoleButton, OnPress: func(core.PressEvent) { expanded.Set(true) }}
 				},
 			},
 		)
 	}
-	children := []core.Node{
-		core.View{Class: "flex-row gap-7", Children: []core.Node{
-			picture,
-			core.View{Class: "flex-1 gap-3 py-1", Style: core.Style{FlexShrink: 1}, Children: info},
-		}},
+	info = append(info, core.View{Class: "flex-row flex-wrap items-center gap-2 pt-2", Children: row})
+	picture := core.View{
+		TestID: "video-picture", Role: core.RoleButton, Label: locales.Play(cx), OnPress: func(core.PressEvent) { play() },
+		Class:    "absolute inset-0",
+		Children: []core.Node{sh.cover(cx, v.Image, "absolute inset-0")},
 	}
+	children := []core.Node{sh.backdrop(cx, picture, sh.back, info)}
+	var below []core.Node
 	if len(v.Parts) > 1 {
 		var parts []core.Node
 		for i, pt := range v.Parts {
@@ -241,7 +192,7 @@ func (sh *shell) videoDetails(cx *core.Scope, p *plugin.Plugin, v *plugin.Video)
 		if v.Show != nil {
 			title = locales.Episodes(cx)
 		}
-		children = append(children, core.View{Class: "gap-3", Children: []core.Node{
+		below = append(below, core.View{Class: "gap-3", Children: []core.Node{
 			sectionHeader(cx, title, "", nil),
 			core.View{Class: "flex-row flex-wrap gap-3", Children: parts},
 		}})
@@ -251,12 +202,15 @@ func (sh *shell) videoDetails(cx *core.Scope, p *plugin.Plugin, v *plugin.Video)
 		for _, it := range v.Related {
 			s.items = append(s.items, entry{p: p, it: it})
 		}
-		children = append(children, sh.section(cx, s))
+		below = append(below, sh.section(cx, s))
+	}
+	if len(below) > 0 {
+		children = append(children, core.View{Style: core.Style{Padding: core.Edges{Left: 28, Right: 28}, Gap: 28}, Children: below})
 	}
 	return ui.ScrollView{
 		TestID:       "video-page",
 		Style:        core.Style{FlexGrow: 1, FlexShrink: 1},
-		ContentStyle: core.Style{Padding: core.Symmetric(24, 28), Gap: 28},
+		ContentStyle: core.Style{Padding: core.Edges{Bottom: 24}, Gap: 8},
 		Children:     children,
 	}
 }

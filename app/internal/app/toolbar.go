@@ -2,115 +2,244 @@ package app
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
+	"github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/nsgo-dev/nsgo-media/app/internal/plugin"
 	"github.com/nsgo-dev/nsgo-media/app/locales"
 )
 
-// toolbarHeight is the unified toolbar's, which the system's window
+// pluginBarHeight is the plugin bar's, which the system's window
 // buttons center in.
-const toolbarHeight = 52
+const pluginBarHeight = 52
 
-// tabs are the toolbar's pages, each a page of every enabled plugin.
-var tabs = []struct {
-	kind   routeKind
-	id     string
-	icon   func() *core.SVG
-	label  func(*core.Scope) string
-	export string
-}{
-	{routeHome, "home", lucide.House, locales.Home, plugin.ExportHome},
-	{routeFollowing, "following", lucide.Tv, locales.Following, plugin.ExportFollowing},
-	{routeDiscover, "discover", lucide.Compass, locales.Discover, plugin.ExportBrowse},
-	{routeOpen, "open", lucide.FolderOpen, locales.OpenPage, ""},
-}
+// railWidth is the sidebar's, unless the system's window buttons need
+// more.
+const railWidth = 72
 
-// toolbar is the main window's only bar: the system's window buttons,
-// the pages of every enabled plugin together, search across them and the
-// settings, moving the window as the title bar it replaces does.
-func (sh *shell) toolbar(cx *core.Scope) core.Node {
+// rail is the window's narrow sidebar: the system's window buttons, an
+// icon for each enabled plugin, which shows its pages beside it, Open
+// and, at the bottom, the settings. It moves the window as the title bar
+// it replaces does.
+func (sh *shell) rail(cx *core.Scope) core.Node {
 	if desktop.IsAvailable(cx) {
-		desktop.SetTitleBar(cx, desktop.TitleBarHidden, toolbarHeight)
-	}
-	var items []core.Node
-	for _, t := range tabs {
-		children := []core.Node{
-			core.Icon{SVG: t.icon(), Class: "size-3.5 text-muted-foreground group-selected:text-accent"},
-			core.Text{ContentFunc: func() string { return t.label(cx) }, Class: "text-[13px] font-medium text-muted-foreground group-selected:text-foreground"},
+		desktop.SetTitleBar(cx, desktop.TitleBarHidden, pluginBarHeight)
+		if cx.Env().OS() == core.OSMacOS {
+			// The traffic lights center in the sidebar.
+			desktop.SetWindowControls(cx, desktop.WindowControls{TrafficLights: core.Point{X: 12, Y: 18}})
 		}
-		if t.kind == routeFollowing {
-			children = append(children, core.Show{
-				When: func() bool { return sh.fresh() > 0 },
-				Then: func(cx *core.Scope) core.Node {
-					return core.View{TestID: "following-badge", Class: "rounded-full bg-accent px-1.5", Children: []core.Node{
-						core.Text{ContentFunc: func() string { return strconv.Itoa(sh.fresh()) }, Class: "text-[10px] font-semibold text-white"},
-					}}
-				},
-			})
-		}
-		items = append(items, core.View{
-			TestID: "nav-" + t.id, Role: core.RoleTab, LabelFunc: func() string { return t.label(cx) },
-			Selected: func() bool { return sh.stack.Get()[0].kind == t.kind },
-			OnPress:  func(core.PressEvent) { sh.choose(route{kind: t.kind}) },
-			Desktop:  core.DesktopViewProps{WindowDrag: core.WindowDragOff},
-			Class:    "group h-7 flex-row items-center gap-1.5 rounded-md px-2.5 hover:bg-background/60 selected:bg-background selected:shadow-sm",
-			Children: children,
-		})
-	}
-	search := core.View{
-		TestID: "nav-search", Role: core.RoleButton, LabelFunc: func() string { return locales.SearchAll(cx) },
-		Selected: func() bool { return sh.stack.Get()[0].kind == routeSearch },
-		OnPress:  func(core.PressEvent) { sh.startSearch() },
-		Desktop:  core.DesktopViewProps{WindowDrag: core.WindowDragOff},
-		Class:    "group h-8 w-[240px] flex-row items-center gap-2 rounded-lg border border-border bg-background px-2.5 selected:border-accent/60",
-		Children: []core.Node{
-			core.Icon{SVG: lucide.Search(), Class: "size-3.5 text-faint-ink group-selected:text-accent"},
-			core.Text{ContentFunc: func() string { return locales.SearchAll(cx) }, MaxLines: 1, Class: "flex-1 text-xs text-faint-ink"},
-			core.Text{Content: shortcutLabel(cx), Class: "rounded bg-chip px-1.5 py-0.5 text-[10px] font-medium text-faint-ink"},
-		},
 	}
 	cx.OnKey("mod+k", sh.startSearch)
-	settings := core.View{
-		TestID: "nav-settings", Role: core.RoleTab, LabelFunc: func() string { return locales.Settings(cx) },
-		Selected: func() bool { return sh.stack.Get()[0].kind == routeSettings },
-		OnPress:  func(core.PressEvent) { sh.choose(route{kind: routeSettings}) },
-		Desktop:  core.DesktopViewProps{WindowDrag: core.WindowDragOff},
-		Class:    "group size-8 items-center justify-center rounded-lg hover:bg-well selected:bg-well",
+	plugins := core.Each(sh.active, func(p *plugin.Plugin) *plugin.Plugin { return p }, func(cx *core.Scope, item func() *plugin.Plugin, _ func() int) core.Node {
+		return sh.railItem(cx, item())
+	})
+	return core.View{
+		TestID:  "rail",
+		Role:    core.RoleTabList,
+		Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOn},
+		Class:   "shrink-0 items-center border-r border-border bg-chip/90 pb-3",
+		StyleFunc: func() core.Style {
+			w := core.Points(railWidth)
+			if desktop.IsAvailable(cx) {
+				w = max(w, desktop.TitleBar(cx).Left+4)
+			}
+			return core.Style{Width: core.Pt(w)}
+		},
 		Children: []core.Node{
-			core.Icon{SVG: lucide.Settings(), Class: "size-4 text-muted-foreground group-selected:text-foreground"},
+			core.View{Class: "h-[52px] w-full"},
+			core.View{Class: "w-full gap-1 pt-1", Children: []core.Node{plugins}},
+			core.Show{When: func() bool { return len(sh.active()) > 0 }, Then: func(*core.Scope) core.Node {
+				return core.View{Class: "my-2 h-px w-8 bg-border"}
+			}},
+			sh.railButton(cx, "rail-open", areaOpen, lucide.FolderOpen, locales.OpenPage, nil),
+			core.View{Class: "flex-1"},
+			sh.railButton(cx, "rail-settings", areaSettings, lucide.Settings, locales.Settings, func() bool { return len(sh.updates.Get()) > 0 }),
+		},
+	}
+}
+
+// railItem is a plugin's icon in the sidebar, marked while its pages
+// show, with how many followed shows have new episodes.
+func (sh *shell) railItem(cx *core.Scope, p *plugin.Plugin) core.Node {
+	key, id := areaOf(p), p.Manifest.ID
+	item := core.View{
+		TestID: "rail-" + id, Role: core.RoleTab, Label: p.Name(),
+		Selected: func() bool { return sh.area.Get() == key },
+		OnPress:  func(core.PressEvent) { sh.show(key) },
+		Desktop:  core.DesktopViewProps{WindowDrag: core.WindowDragOff},
+		Class:    "group h-12 w-full items-center justify-center",
+		Children: []core.Node{
+			core.View{Class: "absolute top-3.5 left-0 hidden h-5 w-1 rounded-r-full bg-foreground group-selected:flex"},
+			sh.badge(p, "size-10 rounded-xl opacity-80 shadow-sm group-hover:opacity-100 group-selected:opacity-100 group-selected:shadow-md", "size-5", "text-base"),
 			core.Show{
-				When: func() bool { return len(sh.updates.Get()) > 0 },
-				Then: func(*core.Scope) core.Node {
-					return core.View{TestID: "updates-badge", Class: "absolute top-1.5 right-1.5 size-2 rounded-full bg-accent"}
+				When: func() bool { return sh.news.Get()[p] > 0 },
+				Then: func(cx *core.Scope) core.Node {
+					return core.View{TestID: "rail-badge-" + id, Class: "absolute top-0.5 right-2.5 h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-chip bg-accent px-1", Children: []core.Node{
+						core.Text{ContentFunc: func() string { return strconv.Itoa(sh.news.Get()[p]) }, Class: "text-[10px] font-semibold text-white"},
+					}}
 				},
 			},
 		},
 	}
-	return core.View{
-		TestID:  "toolbar",
-		Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOn},
-		Class:   "h-[52px] flex-row items-center gap-3 border-b border-border bg-chip/90 px-4",
-		StyleFunc: func() core.Style {
-			if !desktop.IsAvailable(cx) {
-				return core.Style{}
-			}
-			bar := desktop.TitleBar(cx)
-			return core.Style{Padding: core.Edges{Left: max(bar.Left+4, 16), Right: max(bar.Right+4, 16)}}
-		},
-		Children: []core.Node{
-			core.View{TestID: "tabs", Role: core.RoleTabList, Class: "flex-row items-center gap-1 rounded-lg bg-well/60 p-0.5", Children: items},
-			core.View{Class: "flex-1"},
-			search,
-			settings,
-		},
+	return ui.Tooltip{Text: p.Name(), Placement: core.PlaceRight, Trigger: item, Style: core.Style{Width: core.Pct(100)}}
+}
+
+// railButton shows an area of the app's own, such as the settings, with
+// a dot while dot says so.
+func (sh *shell) railButton(cx *core.Scope, testID, key string, icon func() *core.SVG, label func(*core.Scope) string, dot func() bool) core.Node {
+	children := []core.Node{core.Icon{SVG: icon(), Class: "size-[18px] text-muted-foreground group-selected:text-foreground"}}
+	if dot != nil {
+		children = append(children, core.Show{When: dot, Then: func(*core.Scope) core.Node {
+			return core.View{TestID: "updates-badge", Class: "absolute top-1.5 right-1.5 size-2 rounded-full bg-accent"}
+		}})
 	}
+	button := core.View{
+		TestID: testID, Role: core.RoleTab, LabelFunc: func() string { return label(cx) },
+		Selected: func() bool { return sh.area.Get() == key },
+		OnPress:  func(core.PressEvent) { sh.show(key) },
+		Desktop:  core.DesktopViewProps{WindowDrag: core.WindowDragOff},
+		Class:    "group h-11 w-full items-center justify-center",
+		Children: []core.Node{core.View{
+			Class:    "size-9 items-center justify-center rounded-lg group-hover:bg-foreground/[0.06] group-selected:bg-foreground/[0.08]",
+			Children: children,
+		}},
+	}
+	return ui.Tooltip{TextFunc: func() string { return label(cx) }, Placement: core.PlaceRight, Trigger: button, Style: core.Style{Width: core.Pct(100)}}
+}
+
+// pluginBar is the bar of the plugin showing, floating over its pages:
+// its name, its pages, searching it, its account and its settings. It
+// moves the window as a title bar does.
+func (sh *shell) pluginBar(cx *core.Scope, p *plugin.Plugin) core.Node {
+	key := areaOf(p)
+	tab := func(testID, label string, r route, more ...core.Node) core.Node {
+		return core.View{
+			TestID: testID, Role: core.RoleTab, Label: label,
+			Selected: func() bool {
+				s := sh.stackOf(key).Get()[0]
+				return s.kind == r.kind && s.id == r.id
+			},
+			OnPress: func(core.PressEvent) { sh.choose(r) },
+			Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
+			Class:   "group h-7 flex-row items-center gap-1.5 rounded-md px-2.5 hover:bg-foreground/[0.04] selected:bg-foreground/[0.07]",
+			Children: append([]core.Node{
+				core.Text{Content: label, MaxLines: 1, Class: "text-[13px] font-medium text-muted-foreground group-selected:text-foreground"},
+			}, more...),
+		}
+	}
+	var tabs []core.Node
+	if p.Has(plugin.ExportHome) {
+		tabs = append(tabs, tab("tab-home", locales.Home(cx), route{kind: routeHome, plugin: p}))
+	}
+	if p.Has(plugin.ExportFollowing) {
+		tabs = append(tabs, tab("tab-following", locales.Following(cx), route{kind: routeFollowing, plugin: p}, core.Show{
+			When: func() bool { return sh.news.Get()[p] > 0 },
+			Then: func(cx *core.Scope) core.Node {
+				return core.View{TestID: "following-badge", Class: "rounded-full bg-accent px-1.5", Children: []core.Node{
+					core.Text{ContentFunc: func() string { return strconv.Itoa(sh.news.Get()[p]) }, Class: "text-[10px] font-semibold text-white"},
+				}}
+			},
+		}))
+	}
+	if p.Has(plugin.ExportBrowse) {
+		for _, e := range p.Manifest.Navigation {
+			label := p.Translate(e.Label)
+			tabs = append(tabs, tab("tab-"+e.ID, label, route{kind: routeBrowse, plugin: p, id: e.ID, title: label}))
+		}
+	}
+	children := []core.Node{
+		core.Text{TestID: "plugin-name", Content: p.Name(), MaxLines: 1, Class: "text-[15px] font-semibold text-foreground"},
+		core.View{TestID: "tabs", Role: core.RoleTabList, Class: "flex-row items-center gap-1", Style: core.Style{FlexShrink: 1}, Children: tabs},
+		core.View{Class: "flex-1"},
+	}
+	if p.Has(plugin.ExportSearch) {
+		children = append(children, core.View{
+			TestID: "bar-search", Role: core.RoleButton, Label: locales.SearchTitle(cx, p.Name()),
+			Selected: func() bool { return sh.stackOf(key).Get()[0].kind == routeSearch },
+			OnPress:  func(core.PressEvent) { sh.startSearch() },
+			Desktop:  core.DesktopViewProps{WindowDrag: core.WindowDragOff},
+			Class:    "group h-8 w-[220px] flex-row items-center gap-2 rounded-lg border border-border bg-background/80 px-2.5 hover:border-faint-ink selected:border-accent/60",
+			Style:    core.Style{FlexShrink: 1},
+			Children: []core.Node{
+				core.Icon{SVG: lucide.Search(), Class: "size-3.5 text-faint-ink group-selected:text-accent"},
+				core.Text{Content: locales.SearchTitle(cx, p.Name()), MaxLines: 1, Class: "flex-1 text-xs text-faint-ink"},
+				core.Text{Content: shortcutLabel(cx), Class: "rounded bg-chip px-1.5 py-0.5 text-[10px] font-medium text-faint-ink"},
+			},
+		})
+	}
+	if p.Has(plugin.ExportAccount) || p.Has(plugin.ExportSignIn) {
+		children = append(children, sh.barAccount(cx, p))
+	}
+	children = append(children, core.View{
+		TestID: "bar-settings", Role: core.RoleButton, Label: locales.Settings(cx),
+		OnPress: func(core.PressEvent) { sh.openPlugin(p) },
+		Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
+		Class:   "size-8 items-center justify-center rounded-lg hover:bg-foreground/[0.06]",
+		Children: []core.Node{
+			core.Icon{SVG: lucide.SlidersHorizontal(), Class: "size-4 text-muted-foreground"},
+		},
+	})
+	return core.View{
+		TestID:  "plugin-bar",
+		Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOn},
+		Class:   "absolute top-0 right-0 left-0 h-[52px] flex-row items-center gap-4 border-b border-border/60 bg-background/75 backdrop-blur-xl",
+		StyleFunc: func() core.Style {
+			right := core.Points(20)
+			if desktop.IsAvailable(cx) {
+				right = max(right, desktop.TitleBar(cx).Right+4)
+			}
+			return core.Style{Padding: core.Edges{Left: 20, Right: right}}
+		},
+		Children: children,
+	}
+}
+
+// barAccount is the plugin's account in its bar: its avatar, whose menu
+// signs out, or a button that signs in.
+func (sh *shell) barAccount(cx *core.Scope, p *plugin.Plugin) core.Node {
+	a := sh.account(p)
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		acc := a.who.Get()
+		if acc == nil {
+			if !p.Has(plugin.ExportSignIn) {
+				return nil
+			}
+			return core.View{
+				TestID: "bar-sign-in", Role: core.RoleButton, Label: locales.SignIn(cx),
+				OnPress: func(core.PressEvent) { sh.signIn(p) },
+				Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
+				Class:   "size-8 items-center justify-center rounded-full hover:bg-foreground/[0.06]",
+				Children: []core.Node{core.Show{
+					When: a.busy.Get,
+					Then: func(*core.Scope) core.Node { return ui.Spinner{Size: 14} },
+					Else: func(*core.Scope) core.Node {
+						return core.Icon{SVG: lucide.LogIn(), Class: "size-4 text-muted-foreground"}
+					},
+				}},
+			}
+		}
+		face := core.View{Class: "size-8 items-center justify-center rounded-full", Children: []core.Node{sh.avatar(cx, acc, "size-6")}}
+		if !p.Has(plugin.ExportSignOut) {
+			return core.View{TestID: "bar-account", Label: acc.Name, Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff}, Children: []core.Node{face}}
+		}
+		return core.View{Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff}, Children: []core.Node{ui.Menu{
+			TestID:  "bar-account",
+			Label:   acc.Name,
+			Trigger: ui.Button{Label: acc.Name},
+			Face:    face,
+			Align:   core.AlignEnd,
+			Children: []core.Node{
+				ui.MenuItem{Text: acc.Name, Disabled: func() bool { return true }},
+				ui.MenuSeparator{},
+				ui.MenuItem{TestID: "bar-sign-out", Text: locales.SignOut(cx), Icon: lucide.LogOut, OnSelect: func() { sh.signOut(p) }},
+			},
+		}}}
+	})
 }
 
 // shortcutLabel is how the search shortcut reads on the system.
@@ -121,33 +250,23 @@ func shortcutLabel(cx *core.Scope) string {
 	return "Ctrl K"
 }
 
-// subpageBar is the bar of a page opened over a toolbar page: back to
-// the page before, and its title.
-func (sh *shell) subpageBar(cx *core.Scope) core.Node {
-	return core.Show{
-		When: func() bool { return len(sh.stack.Get()) > 1 },
-		Then: func(cx *core.Scope) core.Node {
-			return core.View{Class: "h-11 flex-row items-center gap-2 border-b border-border px-5", Children: []core.Node{
-				core.View{
-					TestID: "page-back", Role: core.RoleButton, Label: locales.Back(cx), OnPress: func(core.PressEvent) { sh.back() },
-					Class:    "size-7 items-center justify-center rounded-md hover:bg-surface-hover",
-					Children: []core.Node{core.Icon{SVG: lucide.ChevronLeft(), Class: "size-[18px] text-muted-foreground"}},
-				},
-				core.Text{TestID: "page-title", ContentFunc: func() string { return sh.top().title }, MaxLines: 1, Class: "flex-1 text-[14px] font-semibold text-foreground"},
-			}}
-		},
-	}
+// subpageBar is the bar of a page opened over another: back to the page
+// before, and its title.
+func (sh *shell) subpageBar(cx *core.Scope, title func() string) core.Node {
+	return core.View{Class: "h-11 flex-row items-center gap-2 border-b border-border px-5", Children: []core.Node{
+		backButton(cx, sh.back),
+		core.Text{TestID: "page-title", ContentFunc: title, MaxLines: 1, Class: "flex-1 text-[14px] font-semibold text-foreground"},
+	}}
 }
 
-// badgeKind is a source badge's look: on a card's cover, small in a line
-// of text, or round on an avatar.
-type badgeKind int
-
-const (
-	badgeCover badgeKind = iota
-	badgeSmall
-	badgeRound
-)
+// backButton goes back to the page before.
+func backButton(cx *core.Scope, back func()) core.Node {
+	return core.View{
+		TestID: "page-back", Role: core.RoleButton, Label: locales.Back(cx), OnPress: func(core.PressEvent) { back() },
+		Class:    "size-7 items-center justify-center rounded-md hover:bg-surface-hover",
+		Children: []core.Node{core.Icon{SVG: lucide.ChevronLeft(), Class: "size-[18px] text-muted-foreground"}},
+	}
+}
 
 // markColors are the colors of the plugins without one of their own,
 // chosen by their ids, as their settings tiles are.
@@ -187,17 +306,10 @@ func (sh *shell) mark(p *plugin.Plugin) *core.SVG {
 	return svg
 }
 
-// badge marks what comes from p in a merged page: its icon, white on its
-// color, or else its initial.
-func (sh *shell) badge(p *plugin.Plugin, kind badgeKind) core.Node {
+// badge is p's mark in a box of classes: its icon, of icon's size, white
+// on its color, or else its initial, of text's size.
+func (sh *shell) badge(p *plugin.Plugin, box, icon, text string) core.Node {
 	c := markColor(p)
-	box, icon, text := "size-5 rounded-md shadow-sm", "size-3", "text-[10px]"
-	switch kind {
-	case badgeSmall:
-		box, icon, text = "size-4 rounded", "size-2.5", "text-[9px]"
-	case badgeRound:
-		box += " rounded-full border-2 border-white"
-	}
 	var child core.Node
 	if svg := sh.mark(p); svg != nil {
 		child = core.Icon{SVG: svg, Class: icon + " text-white"}
@@ -216,64 +328,8 @@ func (sh *shell) badge(p *plugin.Plugin, kind badgeKind) core.Node {
 	}
 }
 
-// sourceFilter chooses which of sources a merged page shows: all of them
-// together, or one alone. It shows only when there are several.
-func (sh *shell) sourceFilter(cx *core.Scope, sources func() []*plugin.Plugin) core.Node {
-	return core.Dynamic(func(cx *core.Scope) core.Node {
-		ps := sources()
-		if len(ps) < 2 {
-			return nil
-		}
-		chip := func(testID, label string, selected func() bool, choose func(), lead core.Node) core.Node {
-			return core.View{
-				TestID: testID, Role: core.RoleRadio, Label: label, Selected: selected,
-				OnPress: func(core.PressEvent) { choose() },
-				Class:   "group h-7 flex-row items-center gap-1.5 rounded-full border border-border bg-background py-0.5 pr-3 pl-1.5 hover:bg-surface-hover selected:border-foreground selected:bg-foreground",
-				Children: []core.Node{
-					lead,
-					core.Text{Content: label, MaxLines: 1, Class: "text-xs font-medium text-foreground group-selected:text-background"},
-				},
-			}
-		}
-		items := []core.Node{chip("filter-all", locales.AllSources(cx), func() bool { return sh.chosen(sources()) == nil }, func() { sh.filter.Set("") },
-			core.View{Class: "size-4 items-center justify-center", Children: []core.Node{
-				core.Icon{SVG: lucide.Layers(), Class: "size-3.5 text-muted-foreground group-selected:text-background"},
-			}})}
-		for _, p := range ps {
-			id := p.Manifest.ID
-			items = append(items, chip("filter-"+id, p.Name(), func() bool { return sh.filter.Get() == id }, func() { sh.filter.Set(id) }, sh.badge(p, badgeSmall)))
-		}
-		return core.View{TestID: "source-filter", Role: core.RoleRadioGroup, Label: locales.Sources(cx), Class: "flex-row flex-wrap items-center gap-2", Children: items}
-	})
-}
-
-// chosen is the one of sources the filter chose, nil for all of them.
-func (sh *shell) chosen(sources []*plugin.Plugin) *plugin.Plugin {
-	id := sh.filter.Get()
-	if i := slices.IndexFunc(sources, func(p *plugin.Plugin) bool { return p.Manifest.ID == id }); i >= 0 && len(sources) > 1 {
-		return sources[i]
-	}
-	return nil
-}
-
-// shown are the sources a merged page asks: the one the filter chose, or
-// all of them.
-func (sh *shell) shown(sources []*plugin.Plugin) []*plugin.Plugin {
-	if p := sh.chosen(sources); p != nil {
-		return []*plugin.Plugin{p}
-	}
-	return sources
-}
-
-// filterBar is a merged page's head: the source filter, and what ends
-// it, such as the status tabs.
-func (sh *shell) filterBar(cx *core.Scope, sources func() []*plugin.Plugin, end ...core.Node) core.Node {
-	return core.Show{
-		When: func() bool { return len(sources()) > 1 || len(end) > 0 },
-		Then: func(cx *core.Scope) core.Node {
-			return core.View{Class: "flex-row items-center justify-between gap-4 border-b border-border px-7 py-3", Children: append([]core.Node{
-				core.View{Class: "flex-1", Style: core.Style{FlexShrink: 1}, Children: []core.Node{sh.sourceFilter(cx, sources)}},
-			}, end...)}
-		},
-	}
+// smallBadge is p's mark in a line of text, as the player's title shows
+// it.
+func (sh *shell) smallBadge(p *plugin.Plugin) core.Node {
+	return sh.badge(p, "size-4 rounded", "size-2.5", "text-[9px]")
 }

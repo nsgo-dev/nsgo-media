@@ -302,16 +302,8 @@ const (
 	textSizeLarge
 	textSpeedSlow
 	textSpeedFast
-	textDiscover
-	textSearchAll
-	textSearchAllTitle
-	textSearchPlaceholderAll
-	textAllSources
-	textSources
 	textContinueWatching
-	textHomeEmptyAll
-	textDiscoverEmpty
-	textFollowingEmptyAll
+	textDetails
 	numTexts
 )
 
@@ -467,16 +459,8 @@ var keyOfText = [numTexts]string{
 	"sizeLarge",
 	"speedSlow",
 	"speedFast",
-	"discover",
-	"searchAll",
-	"searchAllTitle",
-	"searchPlaceholderAll",
-	"allSources",
-	"sources",
 	"continueWatching",
-	"homeEmptyAll",
-	"discoverEmpty",
-	"followingEmptyAll",
+	"details",
 }
 
 // textsEn are the messages without arguments in en.
@@ -630,16 +614,8 @@ var textsEn = i18n.NewTexts(""+
 	"L"+
 	"Slow"+
 	"Fast"+
-	"Discover"+
-	"Search all sources…"+
-	"Search all sources"+
-	"Search across all sources, or paste a link"+
-	"All Sources"+
-	"Sources"+
 	"Continue watching"+
-	"None of your enabled sources have videos to show yet."+
-	"None of your enabled sources have pages to discover yet."+
-	"Follow a show from any plugin, and its new episodes show up here.",
+	"Details",
 	[]uint16{
 		11,
 		12,
@@ -790,16 +766,8 @@ var textsEn = i18n.NewTexts(""+
 		1,
 		4,
 		4,
-		8,
-		21,
-		18,
-		42,
-		11,
-		7,
 		17,
-		53,
-		56,
-		65,
+		7,
 	})
 
 // textsZhHans are the messages without arguments in zh-Hans.
@@ -953,16 +921,8 @@ var textsZhHans = i18n.NewTexts(""+
 	"大"+
 	"慢"+
 	"快"+
-	"发现"+
-	"搜索全部来源…"+
-	"搜索全部来源"+
-	"在全部来源中搜索，或粘贴链接"+
-	"全部来源"+
-	"来源"+
 	"继续观看"+
-	"已启用的来源暂时没有可显示的视频。"+
-	"已启用的来源暂时没有可发现的页面。"+
-	"在任意插件中关注剧集后，新的一集会显示在这里。",
+	"详情",
 	[]uint16{
 		11,
 		15,
@@ -1113,16 +1073,8 @@ var textsZhHans = i18n.NewTexts(""+
 		3,
 		3,
 		3,
-		6,
-		21,
-		18,
-		42,
 		12,
 		6,
-		12,
-		51,
-		51,
-		69,
 	})
 
 // texts returns the messages without arguments in lang, nil for a
@@ -3670,54 +3622,6 @@ func SpeedFast(cx *core.Scope) string { return For(cx).SpeedFast() }
 // SpeedFast is the package's SpeedFast in the language of msgs.
 func (msgs Messages) SpeedFast() string { return msgs.text(textSpeedFast) }
 
-// Discover says "Discover"
-// in the language the app shows under cx.
-//
-// The toolbar's page of each plugin's own pages together, such as what is popular.
-func Discover(cx *core.Scope) string { return For(cx).Discover() }
-
-// Discover is the package's Discover in the language of msgs.
-func (msgs Messages) Discover() string { return msgs.text(textDiscover) }
-
-// SearchAll says "Search all sources…"
-// in the language the app shows under cx.
-func SearchAll(cx *core.Scope) string { return For(cx).SearchAll() }
-
-// SearchAll is the package's SearchAll in the language of msgs.
-func (msgs Messages) SearchAll() string { return msgs.text(textSearchAll) }
-
-// SearchAllTitle says "Search all sources"
-// in the language the app shows under cx.
-func SearchAllTitle(cx *core.Scope) string { return For(cx).SearchAllTitle() }
-
-// SearchAllTitle is the package's SearchAllTitle in the language of msgs.
-func (msgs Messages) SearchAllTitle() string { return msgs.text(textSearchAllTitle) }
-
-// SearchPlaceholderAll says "Search across all sources, or paste a link"
-// in the language the app shows under cx.
-func SearchPlaceholderAll(cx *core.Scope) string { return For(cx).SearchPlaceholderAll() }
-
-// SearchPlaceholderAll is the package's SearchPlaceholderAll in the language of msgs.
-func (msgs Messages) SearchPlaceholderAll() string { return msgs.text(textSearchPlaceholderAll) }
-
-// AllSources says "All Sources"
-// in the language the app shows under cx.
-//
-// Shows the videos of every enabled plugin together.
-func AllSources(cx *core.Scope) string { return For(cx).AllSources() }
-
-// AllSources is the package's AllSources in the language of msgs.
-func (msgs Messages) AllSources() string { return msgs.text(textAllSources) }
-
-// Sources says "Sources"
-// in the language the app shows under cx.
-//
-// The label of the choice of which plugin's videos a page shows.
-func Sources(cx *core.Scope) string { return For(cx).Sources() }
-
-// Sources is the package's Sources in the language of msgs.
-func (msgs Messages) Sources() string { return msgs.text(textSources) }
-
 // ContinueWatching says "Continue watching"
 // in the language the app shows under cx.
 func ContinueWatching(cx *core.Scope) string { return For(cx).ContinueWatching() }
@@ -3725,26 +3629,14 @@ func ContinueWatching(cx *core.Scope) string { return For(cx).ContinueWatching()
 // ContinueWatching is the package's ContinueWatching in the language of msgs.
 func (msgs Messages) ContinueWatching() string { return msgs.text(textContinueWatching) }
 
-// HomeEmptyAll says "None of your enabled sources have videos to show yet."
+// Details says "Details"
 // in the language the app shows under cx.
-func HomeEmptyAll(cx *core.Scope) string { return For(cx).HomeEmptyAll() }
+//
+// Opens the page of the video the home's backdrop shows.
+func Details(cx *core.Scope) string { return For(cx).Details() }
 
-// HomeEmptyAll is the package's HomeEmptyAll in the language of msgs.
-func (msgs Messages) HomeEmptyAll() string { return msgs.text(textHomeEmptyAll) }
-
-// DiscoverEmpty says "None of your enabled sources have pages to discover yet."
-// in the language the app shows under cx.
-func DiscoverEmpty(cx *core.Scope) string { return For(cx).DiscoverEmpty() }
-
-// DiscoverEmpty is the package's DiscoverEmpty in the language of msgs.
-func (msgs Messages) DiscoverEmpty() string { return msgs.text(textDiscoverEmpty) }
-
-// FollowingEmptyAll says "Follow a show from any plugin, and its new episodes show up here."
-// in the language the app shows under cx.
-func FollowingEmptyAll(cx *core.Scope) string { return For(cx).FollowingEmptyAll() }
-
-// FollowingEmptyAll is the package's FollowingEmptyAll in the language of msgs.
-func (msgs Messages) FollowingEmptyAll() string { return msgs.text(textFollowingEmptyAll) }
+// Details is the package's Details in the language of msgs.
+func (msgs Messages) Details() string { return msgs.text(textDetails) }
 
 // dated is lang with the hour cycle the user set, which times take.
 func (msgs Messages) dated(lang string) string {

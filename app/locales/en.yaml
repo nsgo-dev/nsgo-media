@@ -390,19 +390,7 @@ speedSlow:
 speedFast:
   message: Fast
   description: Danmaku scrolling fast.
-discover:
-  message: Discover
-  description: The toolbar's page of each plugin's own pages together, such as what is popular.
-searchAll: Search all sources…
-searchAllTitle: Search all sources
-searchPlaceholderAll: Search across all sources, or paste a link
-allSources:
-  message: All Sources
-  description: Shows the videos of every enabled plugin together.
-sources:
-  message: Sources
-  description: The label of the choice of which plugin's videos a page shows.
 continueWatching: Continue watching
-homeEmptyAll: None of your enabled sources have videos to show yet.
-discoverEmpty: None of your enabled sources have pages to discover yet.
-followingEmptyAll: Follow a show from any plugin, and its new episodes show up here.
+details:
+  message: Details
+  description: Opens the page of the video the home's backdrop shows.

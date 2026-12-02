@@ -49,8 +49,8 @@ statuses:
 
 - `permissions.network` lists the only hosts `fetch` reaches, and the only hosts the app fetches your pictures, streams and subtitles from. `*.example.com` matches its subdomains.
 - `settings` appear in the app's settings; your code reads them with `host.settings.get`.
-- `icon` is an SVG file of the folder, drawn in white on `color` to mark your videos, uploaders and shows among other plugins'; either left out is chosen by the `id`.
-- `navigation` lists your own pages, each opening `browse` with its `id`: **Discover** shows the first, and the others while your videos show alone.
+- `icon` is an SVG file of the folder, drawn in white on `color` as your plugin's icon in the sidebar; either left out is chosen by the `id`.
+- `navigation` lists your own pages, each opening `browse` with its `id` from your plugin's bar.
 - `statuses` are those a followed show can have; a plugin exporting `follow` lists at least one.
 - An unknown field is refused. A `minAppVersion` newer than the app is refused with a message to update it.
 
