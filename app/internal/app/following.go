@@ -19,11 +19,19 @@ import (
 // none itself.
 
 // newsWatcher counts the shows with new episodes of every enabled plugin
-// following, for the toolbar's badge, asked again after signing in or
+// following, for the sidebar's and the plugin bar's badges, asked again after signing in or
 // out and after a follow changed here. It shows nothing.
 func (sh *shell) newsWatcher(cx *core.Scope) core.Node {
 	ctx := cx.Context()
-	return core.Each(func() []*plugin.Plugin { return sh.sources(plugin.ExportFollowing) }, func(p *plugin.Plugin) *plugin.Plugin { return p }, func(cx *core.Scope, item func() *plugin.Plugin, _ func() int) core.Node {
+	return core.Each(func() []*plugin.Plugin {
+		var ps []*plugin.Plugin
+		for _, p := range sh.active() {
+			if p.Has(plugin.ExportFollowing) {
+				ps = append(ps, p)
+			}
+		}
+		return ps
+	}, func(p *plugin.Plugin) *plugin.Plugin { return p }, func(cx *core.Scope, item func() *plugin.Plugin, _ func() int) core.Node {
 		p := item()
 		a := sh.account(p)
 		gen := 0
@@ -71,16 +79,6 @@ func (sh *shell) setNews(p *plugin.Plugin, n int) {
 	})
 }
 
-// fresh is how many followed shows have new episodes, of the enabled
-// plugins.
-func (sh *shell) fresh() int {
-	n := 0
-	for _, p := range sh.active() {
-		n += sh.news.Get()[p]
-	}
-	return n
-}
-
 // statusOf is a status of the plugins', by its id, and the plugin
 // naming it first.
 type statusOf struct {
@@ -101,14 +99,13 @@ func statuses(ps []*plugin.Plugin) []statusOf {
 	return out
 }
 
-// followingPage shows the shows the accounts of the enabled plugins
-// follow, newest update first, or those of the plugin the filter chose,
-// of the status the tabs choose when there are several.
-func (sh *shell) followingPage(cx *core.Scope) core.Node {
-	sources := func() []*plugin.Plugin { return sh.sources(plugin.ExportFollowing) }
+// followingPage shows the shows p's account follows, newest update
+// first, of the status the tabs choose when there are several.
+func (sh *shell) followingPage(cx *core.Scope, p *plugin.Plugin) core.Node {
+	plugins := []*plugin.Plugin{p}
 	status := core.NewSignal(cx, "")
 	tabs := core.Dynamic(func(cx *core.Scope) core.Node {
-		all := statuses(sh.shown(sources()))
+		all := statuses(plugins)
 		if len(all) < 2 {
 			return nil
 		}
@@ -126,14 +123,18 @@ func (sh *shell) followingPage(cx *core.Scope) core.Node {
 		}
 	})
 	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{
-		sh.filterBar(cx, sources, tabs),
+		core.Show{
+			When: func() bool { return len(statuses(plugins)) > 1 },
+			Then: func(*core.Scope) core.Node {
+				return core.View{Class: "flex-row items-center border-b border-border px-7 py-3", Children: []core.Node{tabs}}
+			},
+		},
 		core.Dynamic(func(cx *core.Scope) core.Node {
-			shown := sh.shown(sources())
 			st := status.Get()
-			if !slices.ContainsFunc(statuses(shown), func(s statusOf) bool { return s.ID == st }) {
+			if !slices.ContainsFunc(statuses(plugins), func(s statusOf) bool { return s.ID == st }) {
 				st = ""
 			}
-			return sh.shows(cx, shown, st)
+			return sh.shows(cx, plugins, st)
 		}),
 	}}
 }
@@ -174,14 +175,12 @@ func (sh *shell) shows(cx *core.Scope, plugins []*plugin.Plugin, status string) 
 		switch {
 		case status != "":
 			return state(stateQuiet, lucide.Inbox, locales.NothingHere(cx), locales.PageEmpty(cx))
-		case len(plugins) == 1:
-			return state(stateQuiet, lucide.Tv, locales.NotFollowing(cx), locales.FollowingEmpty(cx, plugins[0].Name()))
 		}
-		return state(stateQuiet, lucide.Tv, locales.NotFollowing(cx), locales.FollowingEmptyAll(cx))
+		return state(stateQuiet, lucide.Tv, locales.NotFollowing(cx), locales.FollowingEmpty(cx, plugins[0].Name()))
 	}
 	return feed(cx, sh, ps, loading, func() bool { return len(all()) == 0 }, nothing, func(cx *core.Scope) core.Node {
 		return core.View{Class: "gap-7", Children: sh.showGroups(cx, plugins, status, all())}
-	})
+	}, nil)
 }
 
 // showGroups lays out the shows of status: all of them with those with
@@ -233,7 +232,6 @@ func (sh *shell) showCard(cx *core.Scope, p *plugin.Plugin, s plugin.Show) core.
 	if s.New {
 		thumb = append(thumb, core.Text{TestID: "new", Content: locales.NewBadge(cx), Class: "absolute top-1.5 left-1.5 rounded-md bg-accent px-1.5 py-0.5 text-[11px] font-semibold text-white"})
 	}
-	thumb = append(thumb, core.View{Class: "absolute top-1.5 right-1.5", Children: []core.Node{sh.badge(p, badgeCover)}})
 	if s.Episodes > 0 {
 		thumb = append(thumb, bar("h-[3px]", func() float64 { return float64(s.Watched) / float64(s.Episodes) }))
 	}
@@ -314,8 +312,7 @@ func (sh *shell) followButton(cx *core.Scope, p *plugin.Plugin, show *plugin.Vid
 		cur := status.Get()
 		st, ok := p.Manifest.Status(cur)
 		if !ok {
-			return ui.Button{TestID: "follow", Text: locales.Follow(cx), Icon: lucide.Plus, Variant: ui.ButtonOutline, Size: ui.SizeLarge,
-				Busy: busy.Get, OnPress: func() { set(statuses[0].ID) }}
+			return heroButton("follow", locales.Follow(cx), lucide.Plus, false, busy.Get, func() { set(statuses[0].ID) })
 		}
 		var items []core.Node
 		for _, s := range statuses {
@@ -328,9 +325,14 @@ func (sh *shell) followButton(cx *core.Scope, p *plugin.Plugin, show *plugin.Vid
 		}
 		label := p.Translate(st.Label)
 		return ui.Menu{
-			TestID:   "follow-menu",
-			Label:    label,
-			Trigger:  ui.Button{Text: label, Icon: lucide.Check, Variant: ui.ButtonOutline, Size: ui.SizeLarge, Busy: busy.Get},
+			TestID:  "follow-menu",
+			Label:   label,
+			Trigger: ui.Button{Text: label, Busy: busy.Get},
+			Face: heroFace(label, core.Show{
+				When: busy.Get,
+				Then: func(*core.Scope) core.Node { return ui.Spinner{Size: 16} },
+				Else: func(*core.Scope) core.Node { return core.Icon{SVG: lucide.Check(), Class: "size-4 text-white"} },
+			}, false),
 			Children: items,
 		}
 	})

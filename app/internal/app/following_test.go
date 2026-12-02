@@ -32,14 +32,14 @@ func TestFollowing(t *testing.T) {
 	app, pl := startDemo(t, "")
 
 	// Following lives on the account: signed out, it asks to sign in.
-	app.Press("id:nav-following")
+	app.Press("id:tab-following")
 	app.WaitFor("text:Sign in to see the shows you follow", wait)
 	app.Press("id:error-sign-in")
 	app.WaitFor("text:You're not following anything yet", wait)
 	app.Find("text:Follow a show from its page on Demo, and its new episodes show up here.")
 
 	// A show's video follows it, and goes on after the episode watched.
-	app.Press("id:nav-home")
+	app.Press("id:tab-home")
 	app.WaitFor("id:item-video-v4", wait)
 	app.Press("id:item-video-v4")
 	app.WaitFor("id:play-video >> text:Watch EP 3", wait)
@@ -52,17 +52,17 @@ func TestFollowing(t *testing.T) {
 	app.WaitFor("id:follow-menu", wait)
 	app.WaitFor("id:follow-menu >> text:Watching", wait)
 	app.WaitFor("id:following-badge >> text:1", wait)
+	app.Find("id:rail-badge-demo >> text:1")
 
 	pick(app, "follow-menu", "status-completed", "Completed")
 	app.WaitFor("id:follow-menu >> text:Completed", wait)
 
 	// The following page shows it with its new episodes, and by status.
-	app.Press("id:nav-following")
+	app.Press("id:tab-following")
 	app.WaitFor("id:shows-new >> id:show-s1", wait)
 	app.Find("id:show-s1 >> text:Watched EP 2")
 	app.Find("id:show-s1 >> text:Updated to EP 4")
 	app.Find("id:show-s1 >> id:new")
-	app.Find("id:show-s1 >> id:source-demo")
 	app.Press("id:status-planned")
 	app.WaitFor("text:Nothing here", wait)
 	app.Press("id:status-completed")
@@ -101,7 +101,7 @@ func TestFollowingLoadsAndFails(t *testing.T) {
 	flaky := fstest.MapFS{
 		"plugin.yaml": {Data: []byte("id: flaky\nname: Flaky\nversion: 1.0.0\nminAppVersion: 0.1.0\nmain: index.js\nmedia: video\n" +
 			"statuses:\n  - { id: watching, label: Watching }\n")},
-		// The toolbar's badge asks first, then the page; both fail.
+		// The sidebar's badge asks first, then the page; both fail.
 		"index.js": {Data: []byte(`let calls = 0;
 export async function following() {
   await new Promise((resolve) => setTimeout(resolve, 300));
@@ -113,7 +113,7 @@ export async function following() {
 		t.Fatal(err)
 	}
 	app, _ := start(t, data)
-	app.Press("id:nav-following")
+	app.Press("id:tab-following")
 	app.WaitFor("id:page-loading", wait)
 	app.WaitFor("text:The site is down", wait)
 	waitText(app, "state-title", "Flaky could not answer")

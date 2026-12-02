@@ -55,11 +55,8 @@ func (sh *shell) installDialog(cx *core.Scope) core.Node {
 				sh.install.Set(installState{})
 				sh.toggled.Update(func(n int) int { return n + 1 })
 				sh.plugins.Update(func(ps []*plugin.Plugin) []*plugin.Plugin { return append(slices.Clip(ps), p) })
-				if p.Has(plugin.ExportHome) {
-					// Home shows the new plugin's videos alone.
-					sh.filter.Set(p.Manifest.ID)
-					sh.choose(route{kind: routeHome})
-				}
+				// The sidebar shows the new plugin.
+				sh.show(areaOf(p))
 			})
 		})
 	}

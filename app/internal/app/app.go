@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,9 +32,9 @@ import (
 // against.
 const Version = "0.1.0"
 
-// App is the main window: the unified toolbar over the pages of every
-// enabled plugin together, and a player window of its own while a source
-// plays. Files dropped anywhere play.
+// App is the main window: a narrow sidebar of the enabled plugins, each
+// shown alone beside it with its own pages, and a player window of its
+// own while a source plays. Files dropped anywhere play.
 type App struct {
 	// Builtin are the plugins embedded in the app; nil is the local
 	// files plugin.
@@ -98,8 +99,9 @@ func (a App) Render(cx *core.Scope) core.Node {
 		dragging:  core.NewSignal(cx, false),
 		pictures:  newPictures(client),
 		prompts:   &prompts{cx: cx, shown: core.NewSignal[*prompt](cx, nil)},
-		stack:     core.NewSignalFunc(cx, []route{{kind: routeHome}}, nil),
-		filter:    core.NewSignal(cx, ""),
+		area:      core.NewSignal(cx, ""),
+		stacks:    map[string]*core.Signal[[]route]{},
+		visited:   core.NewSignalFunc[[]string](cx, nil, nil),
 		marks:     map[*plugin.Plugin]*core.SVG{},
 		searches:  core.NewSignal(cx, 0),
 		news:      core.NewSignalFunc[map[*plugin.Plugin]int](cx, nil, nil),
@@ -139,6 +141,7 @@ func (a App) Render(cx *core.Scope) core.Node {
 	sh.checking = core.NewSignal(cx, checkState{})
 	sh.updating = core.NewSignal[*update](cx, nil)
 	sh.updateState = core.NewSignal(cx, installState{})
+	sh.watchAreas(cx)
 	cx.Cleanup(func() {
 		for _, p := range sh.plugins.GetUntracked() {
 			go p.Close()
@@ -177,8 +180,8 @@ func (a App) Render(cx *core.Scope) core.Node {
 			}
 		},
 		Children: []core.Node{
-			core.View{TestID: "shell", Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{
-				sh.toolbar(cx),
+			core.View{TestID: "shell", Class: "flex-row", Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{
+				sh.rail(cx),
 				sh.content(cx, pl),
 			}},
 			sh.newsWatcher(cx),
@@ -213,9 +216,6 @@ type shell struct {
 	plugins *core.Signal[[]*plugin.Plugin]
 	refused *core.Signal[[]*refusal]
 	toggled *core.Signal[int]
-	// filter is the id of the plugin the merged pages show alone, "" for
-	// all of them.
-	filter *core.Signal[string]
 	// marks are the plugins' icons, parsed.
 	marks map[*plugin.Plugin]*core.SVG
 	// installing is the plugin whose permissions the viewer is asked to
@@ -243,12 +243,16 @@ type shell struct {
 	prompts  *prompts
 	accounts map[*plugin.Plugin]*account
 	toaster  *ui.Toaster
-	// stack is the pages opened from the toolbar's page, the first, the
-	// last showing; opened counts the pages opened.
-	stack  *core.Signal[[]route]
-	opened int
-	// searches counts the toolbar's search being pressed, which focuses
-	// the search page's field.
+	// area is what the sidebar shows beside it: a plugin's pages, Open or
+	// the settings, by areaOf's keys. stacks are each area's pages, the
+	// first chosen in it and the last showing, kept while another shows;
+	// visited are the areas shown so far. opened counts the pages opened.
+	area    *core.Signal[string]
+	stacks  map[string]*core.Signal[[]route]
+	visited *core.Signal[[]string]
+	opened  int
+	// searches counts the plugin bar's search being pressed, which
+	// focuses the search page's field.
 	searches *core.Signal[int]
 	// news counts the shows with new episodes of each plugin following.
 	news *core.Signal[map[*plugin.Plugin]int]
@@ -262,7 +266,6 @@ type routeKind int
 const (
 	routeHome routeKind = iota
 	routeFollowing
-	routeDiscover
 	routeOpen
 	routeSearch
 	routeSettings
@@ -272,11 +275,11 @@ const (
 )
 
 // statsPages name the kinds of page in the app's statistics.
-var statsPages = map[routeKind]string{routeOpen: "open", routeHome: "home", routeDiscover: "discover", routeBrowse: "browse",
+var statsPages = map[routeKind]string{routeOpen: "open", routeHome: "home", routeBrowse: "browse",
 	routeSearch: "search", routeVideo: "video", routeSettings: "settings", routePlugin: "plugin", routeFollowing: "following"}
 
-// route is a page: a toolbar's page of every plugin, or one of a
-// plugin's opened from it.
+// route is a page: one chosen in its area, such as a plugin's home, or
+// one opened from it.
 type route struct {
 	// n tells the pages opened apart.
 	n      int
@@ -288,8 +291,130 @@ type route struct {
 	id, title string
 }
 
+// The areas besides the plugins'.
+const (
+	areaOpen     = "open"
+	areaSettings = "settings"
+)
+
+// areaOf is the key of p's area.
+func areaOf(p *plugin.Plugin) string { return "plugin:" + p.Manifest.ID }
+
+// pluginOf is the enabled plugin whose area key is, nil for none.
+func (sh *shell) pluginOf(key string) *plugin.Plugin {
+	for _, p := range sh.active() {
+		if areaOf(p) == key {
+			return p
+		}
+	}
+	return nil
+}
+
+// rootOf is the page an area starts at: a plugin's home, or else the
+// first of its pages it has.
+func (sh *shell) rootOf(key string) route {
+	sh.opened++
+	r := route{n: sh.opened, kind: routeOpen}
+	switch key {
+	case areaOpen:
+		return r
+	case areaSettings:
+		r.kind = routeSettings
+		return r
+	}
+	p := core.Untracked(sh.cx, func() *plugin.Plugin { return sh.pluginOf(key) })
+	if p == nil {
+		return r
+	}
+	r.plugin = p
+	switch {
+	case p.Has(plugin.ExportHome):
+		r.kind = routeHome
+	case p.Has(plugin.ExportFollowing):
+		r.kind = routeFollowing
+	case p.Has(plugin.ExportBrowse) && len(p.Manifest.Navigation) > 0:
+		e := p.Manifest.Navigation[0]
+		r.kind, r.id, r.title = routeBrowse, e.ID, p.Translate(e.Label)
+	case p.Has(plugin.ExportSearch):
+		r.kind = routeSearch
+	default:
+		r.kind, r.title = routePlugin, p.Name()
+	}
+	return r
+}
+
+// stackOf is the pages of the area key.
+func (sh *shell) stackOf(key string) *core.Signal[[]route] {
+	if s := sh.stacks[key]; s != nil {
+		return s
+	}
+	s := core.NewSignalFunc(sh.cx, []route{sh.rootOf(key)}, nil)
+	sh.stacks[key] = s
+	return s
+}
+
+// stack is the pages of the area showing.
+func (sh *shell) stack() *core.Signal[[]route] { return sh.stackOf(sh.area.Get()) }
+
+// firstArea is the area the window starts at: the first enabled
+// plugin's, else Open.
+func (sh *shell) firstArea() string {
+	if ps := sh.active(); len(ps) > 0 {
+		return areaOf(ps[0])
+	}
+	return areaOpen
+}
+
+// watchAreas shows the first area at start, and again when the plugin
+// showing is disabled or removed.
+func (sh *shell) watchAreas(cx *core.Scope) {
+	cx.Effect(func() {
+		key := sh.area.Get()
+		if key == areaOpen || key == areaSettings || (key != "" && sh.pluginOf(key) != nil) {
+			return
+		}
+		first := sh.firstArea()
+		cx.Untrack(func() { sh.show(first) })
+	})
+}
+
+// show shows the area key beside the sidebar; shown already, it goes
+// back to the page chosen in it.
+func (sh *shell) show(key string) {
+	if sh.area.GetUntracked() == key {
+		s := sh.stackOf(key)
+		if len(s.GetUntracked()) > 1 {
+			s.Set(s.GetUntracked()[:1])
+		}
+		return
+	}
+	sh.stackOf(key)
+	sh.cx.Batch(func() {
+		if !slices.Contains(sh.visited.GetUntracked(), key) {
+			sh.visited.Update(func(v []string) []string { return append(slices.Clip(v), key) })
+		}
+		sh.area.Set(key)
+	})
+}
+
+// forget drops the area of p, as when it is disabled or removed.
+func (sh *shell) forget(p *plugin.Plugin) {
+	key := areaOf(p)
+	delete(sh.stacks, key)
+	sh.visited.Update(func(v []string) []string {
+		return slices.DeleteFunc(slices.Clone(v), func(k string) bool { return k == key })
+	})
+}
+
+// eachStack changes the pages of every area.
+func (sh *shell) eachStack(f func([]route) []route) {
+	for _, s := range sh.stacks {
+		s.Update(f)
+	}
+}
+
 func (sh *shell) top() route {
-	s := sh.stack.Get()
+	s := sh.stack().Get()
 	return s[len(s)-1]
 }
 
@@ -297,11 +422,11 @@ func (sh *shell) top() route {
 func (sh *shell) open(r route) {
 	sh.opened++
 	r.n = sh.opened
-	sh.stack.Update(func(s []route) []route { return append(s[:len(s):len(s)], r) })
+	sh.stack().Update(func(s []route) []route { return append(s[:len(s):len(s)], r) })
 }
 
 func (sh *shell) back() {
-	sh.stack.Update(func(s []route) []route {
+	sh.stack().Update(func(s []route) []route {
 		if len(s) > 1 {
 			return s[:len(s)-1]
 		}
@@ -309,23 +434,29 @@ func (sh *shell) back() {
 	})
 }
 
-// choose starts over at a toolbar's page, or goes back to it when it
-// shows under the pages opened from it.
+// choose starts over at a page of the area showing, or goes back to it
+// when it shows under the pages opened from it.
 func (sh *shell) choose(r route) {
-	if s := sh.stack.GetUntracked(); s[0].kind == r.kind {
+	st := sh.stack()
+	if s := st.GetUntracked(); s[0].kind == r.kind && s[0].id == r.id {
 		if len(s) > 1 {
-			sh.stack.Set(s[:1])
+			st.Set(s[:1])
 		}
 		return
 	}
 	sh.opened++
 	r.n = sh.opened
-	sh.stack.Set([]route{r})
+	st.Set([]route{r})
 }
 
-// startSearch shows the search page, its field focused.
+// startSearch shows the search page of the plugin showing, its field
+// focused.
 func (sh *shell) startSearch() {
-	sh.choose(route{kind: routeSearch})
+	p := sh.pluginOf(sh.area.GetUntracked())
+	if p == nil || !p.Has(plugin.ExportSearch) {
+		return
+	}
+	sh.choose(route{kind: routeSearch, plugin: p})
 	sh.searches.Update(func(n int) int { return n + 1 })
 }
 
@@ -355,45 +486,97 @@ func (sh *shell) active() []*plugin.Plugin {
 	return ps
 }
 
-// content shows the page on top of the stack, keeping those under it,
-// under the bar of a page opened over a toolbar's.
+// content shows the area the sidebar chose, keeping the others' pages
+// as they were.
 func (sh *shell) content(cx *core.Scope, pl *player) core.Node {
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1},
-		Children: []core.Node{
-			sh.subpageBar(cx),
-			core.View{TestID: "content", Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{
-				core.Each(sh.stack.Get, func(r route) int { return r.n }, func(cx *core.Scope, item func() route, index func() int) core.Node {
-					return core.View{
-						StyleFunc: func() core.Style {
-							if index() == len(sh.stack.Get())-1 {
-								return core.Style{FlexGrow: 1, FlexShrink: 1}
-							}
-							return core.Style{Display: core.DisplayNone}
-						},
-						Children: []core.Node{sh.page(cx, pl, item())},
+		TestID: "content",
+		Style:  core.Style{FlexGrow: 1, FlexShrink: 1},
+		Children: []core.Node{core.Each(sh.visited.Get, func(k string) string { return k }, func(cx *core.Scope, item func() string, _ func() int) core.Node {
+			key := item()
+			return core.View{
+				StyleFunc: func() core.Style {
+					if sh.area.Get() == key {
+						return core.Style{FlexGrow: 1, FlexShrink: 1}
 					}
-				}),
-			}},
-		},
+					return core.Style{Display: core.DisplayNone}
+				},
+				Children: []core.Node{sh.areaView(cx, pl, key)},
+			}
+		})},
 	}
+}
+
+// areaView is an area's pages, the last showing; a plugin's run under
+// its bar.
+func (sh *shell) areaView(cx *core.Scope, pl *player, key string) core.Node {
+	st := sh.stackOf(key)
+	inPlugin := key != areaOpen && key != areaSettings
+	pages := core.Each(st.Get, func(r route) int { return r.n }, func(cx *core.Scope, item func() route, index func() int) core.Node {
+		r := item()
+		return core.View{
+			StyleFunc: func() core.Style {
+				if index() == len(st.Get())-1 {
+					return core.Style{FlexGrow: 1, FlexShrink: 1}
+				}
+				return core.Style{Display: core.DisplayNone}
+			},
+			Children: []core.Node{sh.routeView(cx, pl, st, r, index() > 0, inPlugin)},
+		}
+	})
+	if !inPlugin {
+		return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{pages}}
+	}
+	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{
+		pages,
+		core.Dynamic(func(cx *core.Scope) core.Node {
+			if p := sh.pluginOf(key); p != nil {
+				return sh.pluginBar(cx, p)
+			}
+			return nil
+		}),
+	}}
+}
+
+// routeView is a page: under the bar of a page opened over another, and
+// in a plugin's area below its bar, but for the pages whose backdrop
+// runs under it.
+func (sh *shell) routeView(cx *core.Scope, pl *player, st *core.Signal[[]route], r route, pushed, inPlugin bool) core.Node {
+	page := sh.page(cx, pl, r)
+	if inPlugin && (r.kind == routeHome || r.kind == routeVideo) {
+		return page
+	}
+	style := core.Style{FlexGrow: 1, FlexShrink: 1}
+	if inPlugin {
+		style.Padding = core.Edges{Top: pluginBarHeight}
+	}
+	children := []core.Node{}
+	if pushed {
+		children = append(children, sh.subpageBar(cx, func() string {
+			for _, x := range st.Get() {
+				if x.n == r.n {
+					return x.title
+				}
+			}
+			return ""
+		}))
+	}
+	return core.View{Style: style, Children: append(children, page)}
 }
 
 // page is what a route shows.
 func (sh *shell) page(cx *core.Scope, pl *player, r route) core.Node {
 	switch r.kind {
 	case routeHome:
-		return sh.homePage(cx)
+		return sh.homePage(cx, r.plugin)
 	case routeFollowing:
-		return sh.followingPage(cx)
-	case routeDiscover:
-		return sh.discoverPage(cx)
+		return sh.followingPage(cx, r.plugin)
 	case routeBrowse:
-		return sh.browsePage(cx, r.plugin, r.id)
+		return sh.browsePage(cx, r.plugin, r.id, r.n)
 	case routeSearch:
-		return sh.searchPage(cx)
+		return sh.searchPage(cx, r.plugin)
 	case routeVideo:
-		return sh.videoPage(cx, r.plugin, r.id)
+		return sh.videoPage(cx, r)
 	case routeSettings:
 		return sh.settingsPage(cx)
 	case routePlugin:
@@ -585,7 +768,7 @@ func (pl *player) playPart(pt *part, start time.Duration) {
 		cur.quality = s.Quality
 		src := sourceOf(partKey(pt.p, pt.video, pt.index), partTitle(cx, pt.video, pt.index), s)
 		src.Start, src.FromStart = start, pt.fromStart && start == 0
-		src.Badge = pl.sh.badge(pt.p, badgeSmall)
+		src.Badge = pl.sh.smallBadge(pt.p)
 		if pt.p.Has(plugin.ExportDanmaku) {
 			src.Danmaku = danmakuOf(pt.p, pt.video.ID, pt.video.Parts[pt.index].ID)
 		}

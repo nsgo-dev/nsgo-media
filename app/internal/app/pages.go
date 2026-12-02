@@ -25,36 +25,15 @@ const (
 	pageSearch
 )
 
-// sources are the enabled plugins that export export.
-func (sh *shell) sources(export string) []*plugin.Plugin {
-	var ps []*plugin.Plugin
-	for _, p := range sh.active() {
-		if p.Has(export) {
-			ps = append(ps, p)
-		}
-	}
-	return ps
-}
-
-// homePage is the home pages of every enabled plugin together, or of the
-// one the filter chose, after the videos the viewer may continue.
-func (sh *shell) homePage(cx *core.Scope) core.Node {
-	sources := func() []*plugin.Plugin { return sh.sources(plugin.ExportHome) }
-	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{
-		sh.filterBar(cx, sources),
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			shown := sh.shown(sources())
-			return sh.sectionsPage(cx, shown, pageHome, func(p *plugin.Plugin, ctx context.Context, cursor string) (*plugin.Page, error) {
-				return p.Home(ctx, plugin.PageParams{Cursor: cursor})
-			}, func(cx *core.Scope) []section { return sh.continuing(cx, shown) }, func(cx *core.Scope) core.Node {
-				msg := locales.HomeEmptyAll(cx)
-				if len(shown) == 1 {
-					msg = locales.HomeEmpty(cx, shown[0].Name())
-				}
-				return state(stateQuiet, lucide.Inbox, locales.NothingHere(cx), msg)
-			})
-		}),
-	}}
+// homePage is p's home, its first videos as the backdrop under its bar,
+// after the videos of it the viewer may continue.
+func (sh *shell) homePage(cx *core.Scope, p *plugin.Plugin) core.Node {
+	plugins := []*plugin.Plugin{p}
+	return sh.sectionsPage(cx, plugins, pageHome, func(p *plugin.Plugin, ctx context.Context, cursor string) (*plugin.Page, error) {
+		return p.Home(ctx, plugin.PageParams{Cursor: cursor})
+	}, func(cx *core.Scope) []section { return sh.continuing(cx, plugins) }, func(cx *core.Scope) core.Node {
+		return state(stateQuiet, lucide.Inbox, locales.NothingHere(cx), locales.HomeEmpty(cx, p.Name()))
+	}, 0, func(cx *core.Scope, ps pagers[*plugin.Page]) core.Node { return sh.featured(cx, p, ps[0]) })
 }
 
 // maxContinuing bounds the videos the home page offers to continue.
@@ -91,65 +70,13 @@ func (sh *shell) continuing(cx *core.Scope, shown []*plugin.Plugin) []section {
 	return []section{s}
 }
 
-// discoverPage is the first page of each enabled plugin's own together,
-// or, of the one the filter chose, the page its tabs choose.
-func (sh *shell) discoverPage(cx *core.Scope) core.Node {
-	sources := func() []*plugin.Plugin {
-		var ps []*plugin.Plugin
-		for _, p := range sh.sources(plugin.ExportBrowse) {
-			if len(p.Manifest.Navigation) > 0 {
-				ps = append(ps, p)
-			}
-		}
-		return ps
-	}
-	entry := core.NewSignal(cx, "")
-	tabs := core.Dynamic(func(cx *core.Scope) core.Node {
-		shown := sh.shown(sources())
-		if len(shown) != 1 || len(shown[0].Manifest.Navigation) < 2 {
-			return nil
-		}
-		p := shown[0]
-		var options []ui.Option[string]
-		for _, e := range p.Manifest.Navigation {
-			options = append(options, ui.Option[string]{Value: e.ID, Label: p.Translate(e.Label), TestID: "entry-" + e.ID})
-		}
-		return ui.Tabs[string]{
-			TestID: "entries", Label: locales.Discover(cx), Size: ui.SizeSmall, Options: options,
-			Value: func() string {
-				if id := entry.Get(); slices.ContainsFunc(p.Manifest.Navigation, func(e plugin.Entry) bool { return e.ID == id }) {
-					return id
-				}
-				return p.Manifest.Navigation[0].ID
-			},
-			OnChange: entry.Set,
-		}
-	})
-	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{
-		sh.filterBar(cx, sources, tabs),
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			shown := sh.shown(sources())
-			chosen := entry.Get()
-			return sh.sectionsPage(cx, shown, pageBrowse, func(p *plugin.Plugin, ctx context.Context, cursor string) (*plugin.Page, error) {
-				id := p.Manifest.Navigation[0].ID
-				if len(shown) == 1 && slices.ContainsFunc(p.Manifest.Navigation, func(e plugin.Entry) bool { return e.ID == chosen }) {
-					id = chosen
-				}
-				return p.Browse(ctx, plugin.BrowseParams{ID: id, Cursor: cursor})
-			}, nil, func(cx *core.Scope) core.Node {
-				return state(stateQuiet, lucide.Compass, locales.NothingHere(cx), locales.DiscoverEmpty(cx))
-			})
-		}),
-	}}
-}
-
-// browsePage is a page of p's own, opened by its id.
-func (sh *shell) browsePage(cx *core.Scope, p *plugin.Plugin, id string) core.Node {
+// browsePage is a page of p's own, opened by its id, its route's n.
+func (sh *shell) browsePage(cx *core.Scope, p *plugin.Plugin, id string, n int) core.Node {
 	return sh.sectionsPage(cx, []*plugin.Plugin{p}, pageBrowse, func(p *plugin.Plugin, ctx context.Context, cursor string) (*plugin.Page, error) {
 		return p.Browse(ctx, plugin.BrowseParams{ID: id, Cursor: cursor})
 	}, nil, func(cx *core.Scope) core.Node {
 		return state(stateQuiet, lucide.Inbox, locales.NothingHere(cx), locales.PageEmpty(cx))
-	})
+	}, n, nil)
 }
 
 // pageLoading stands in for a page of kind while it loads.
@@ -157,10 +84,14 @@ func pageLoading(kind pageKind) core.Node {
 	var children []core.Node
 	switch kind {
 	case pageHome:
-		children = []core.Node{
-			core.View{Class: "gap-3", Children: []core.Node{skeletonLine("w-44"), skeletonCards(4)}},
-			core.View{Class: "gap-3", Children: []core.Node{skeletonLine("w-36"), skeletonCards(4)}},
-		}
+		// The backdrop's place runs under the plugin's bar.
+		return core.View{TestID: "page-loading", Class: "flex-1 gap-8 overflow-hidden", Children: []core.Node{
+			backdropLoading(nil, nil),
+			core.View{Class: "gap-8 px-7", Children: []core.Node{
+				core.View{Class: "gap-3", Children: []core.Node{skeletonLine("w-44"), skeletonCards(4)}},
+				core.View{Class: "gap-3", Children: []core.Node{skeletonLine("w-36"), skeletonCards(4)}},
+			}},
+		}}
 	case pageSearch:
 		children = []core.Node{core.View{Class: "gap-3", Children: []core.Node{skeletonLine("w-28"), skeletonCards(4)}}}
 	default:
@@ -169,17 +100,18 @@ func pageLoading(kind pageKind) core.Node {
 	return core.View{TestID: "page-loading", Class: "flex-1 gap-8 overflow-hidden px-7 py-6", Children: children}
 }
 
-// retitle titles the page showing title when it has none.
-func (sh *shell) retitle(title string) {
-	if title == "" {
+// retitle titles the page opened as n title when it has none.
+func (sh *shell) retitle(n int, title string) {
+	if title == "" || n == 0 {
 		return
 	}
-	sh.stack.Update(func(s []route) []route {
-		if s[len(s)-1].title != "" {
+	sh.eachStack(func(s []route) []route {
+		i := slices.IndexFunc(s, func(r route) bool { return r.n == n })
+		if i < 0 || s[i].title != "" {
 			return s
 		}
-		s = append([]route(nil), s...)
-		s[len(s)-1].title = title
+		s = slices.Clone(s)
+		s[i].title = title
 		return s
 	})
 }

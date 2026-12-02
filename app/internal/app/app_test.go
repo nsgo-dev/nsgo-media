@@ -86,13 +86,13 @@ func startWith(t *testing.T, dataDir, gitHub string) (*nsgotest.App, *player) {
 	return app, pl
 }
 
-func TestRootShowsToolbarAndContent(t *testing.T) {
+func TestRootShowsSidebarAndContent(t *testing.T) {
 	app := nsgotest.Start(t, Root, nsgotest.Size(1100, 700))
-	app.Find("id:toolbar")
+	app.Find("id:rail")
 	app.Find("id:content")
 
 	// A built-in plugin can be disabled, not removed.
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	app.WaitFor("id:enable-local", wait)
 	if app.Exists("id:remove-local") {
 		t.Fatal("a built-in plugin can be removed")
@@ -101,7 +101,7 @@ func TestRootShowsToolbarAndContent(t *testing.T) {
 
 func TestOpeningAURLShowsThePlayer(t *testing.T) {
 	app, pl := start(t, t.TempDir())
-	app.Press("id:nav-open")
+	app.Press("id:rail-open")
 	app.Type("id:url", "https://example.invalid/movie.mp4")
 	app.Submit("id:url")
 	// The error's detail may name the URL too, once the lookup fails.
@@ -112,10 +112,12 @@ func TestOpeningAURLShowsThePlayer(t *testing.T) {
 func TestPluginPages(t *testing.T) {
 	app, _ := startDemo(t, "")
 
-	// Home: its sections, each card marked with its source, the page
+	// Home: its first videos as the backdrop, its sections, the page
 	// after it, and a section's rest.
 	app.WaitFor("id:item-video-v1", wait)
-	app.Find("id:item-video-v1 >> id:source-demo")
+	app.Find("id:rail-demo")
+	app.Find("id:plugin-bar >> id:plugin-name")
+	waitText(app, "featured-title", "Sunrise over the hills")
 	app.Find("id:item-uploader-u1")
 	app.Press("id:load-more")
 	app.WaitFor("id:item-collection-c1", wait)
@@ -134,40 +136,41 @@ func TestPluginPages(t *testing.T) {
 	waitText(app, "page-title", "Walks")
 	app.WaitFor("id:item-video-v3", wait)
 
-	// Discover: the plugin's first page of its own, and its others.
-	app.Press("id:nav-discover")
+	// The plugin's pages of its own are in its bar.
+	app.Press("id:tab-popular")
 	app.WaitFor("id:item-video-v2", wait)
 	app.WaitForGone("id:page-back", time.Second)
-	app.Find("id:entry-favorites")
+	app.Find("id:tab-favorites")
 
-	// The toolbar's page goes back to its start.
-	app.Press("id:nav-home")
+	// A page of the bar goes back to its start.
+	app.Press("id:tab-home")
 	app.WaitFor("id:item-uploader-u2", wait)
 	app.Press("id:item-uploader-u2")
 	app.WaitFor("id:page-back", wait)
-	app.Press("id:nav-home")
+	app.Press("id:tab-home")
 	app.WaitForGone("id:page-back", time.Second)
 }
 
 func TestSignInShowsPagesThatNeedIt(t *testing.T) {
 	app, _ := startDemo(t, "")
-	app.Press("id:nav-discover")
-	app.WaitFor("id:entry-favorites", wait)
-	app.Press("id:entry-favorites")
+	app.Press("id:tab-popular")
+	app.WaitFor("id:tab-favorites", wait)
+	app.Press("id:tab-favorites")
 	app.WaitFor("text:Sign in to see your favorites", wait)
 	app.Press("id:error-sign-in")
 	app.WaitFor("id:item-video-v2", wait)
 	app.WaitForGone("id:sign-in", wait)
 
 	// Signing out is the plugin's page's, in the settings.
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	app.Press("id:plugin-row-demo")
 	app.WaitFor("id:page-sign-out-demo", wait)
 	app.Press("id:page-sign-out-demo")
 	app.WaitFor("id:page-sign-in-demo", wait)
-	app.Press("id:nav-discover")
-	app.WaitFor("id:entry-favorites", wait)
-	app.Press("id:entry-favorites")
+	app.Press("id:rail-demo")
+	app.Press("id:tab-popular")
+	app.WaitFor("id:tab-favorites", wait)
+	app.Press("id:tab-favorites")
 	app.WaitFor("text:Sign in to see your favorites", wait)
 }
 
@@ -197,7 +200,7 @@ func TestSignInPrompt(t *testing.T) {
 
 func TestSearch(t *testing.T) {
 	app, pl := startDemo(t, "")
-	app.Press("id:nav-search")
+	app.Press("id:bar-search")
 	app.Type("id:query", "fog")
 	app.FastForward(suggestAfter)
 	app.WaitFor("id:suggestion-0 >> text:Fog in the valley", wait)
@@ -320,7 +323,7 @@ func TestVideoPagePlaysParts(t *testing.T) {
 		pl.positions.Set(videoKey(pl.sh.plugins.GetUntracked()[0], "v1")+"1", 20*time.Second)
 		pl.sh.played.Update(func(n int) int { return n + 1 })
 	})
-	app.Press("id:nav-home")
+	app.Press("id:tab-home")
 	app.WaitFor("text:Continue watching", wait)
 }
 
@@ -379,7 +382,7 @@ func TestManagePlugins(t *testing.T) {
 
 	// Installing from a folder asks to approve the hosts first.
 	app, pl := start(t, data)
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	app.WaitFor("id:add-plugin", wait)
 	// The pickers' answers, which nsgotest gives only headless.
 	pick := func(open func() (fs.FS, error)) { app.Post(func() { pl.sh.inspect(pl.sh.cx, open, "") }) }
@@ -389,7 +392,7 @@ func TestManagePlugins(t *testing.T) {
 	app.Press("id:confirm-install")
 	// Installed, its home opens.
 	app.WaitFor("id:item-video-v1", wait)
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	waitText(app, "plugin-source-demo", "demo.example.com")
 
 	// Its settings, on its page, reach the plugin's data.
@@ -411,18 +414,17 @@ func TestManagePlugins(t *testing.T) {
 	pick(func() (fs.FS, error) { return demo(), nil })
 	app.WaitFor("text:The plugin cannot be installed", wait)
 
-	// Disabled, its videos leave the pages, after a restart too.
+	// Disabled, it leaves the sidebar, after a restart too.
 	app.Press("id:page-enable-demo")
-	app.Press("id:nav-home")
-	app.WaitFor("text:Nothing here", wait)
+	app.WaitForGone("id:rail-demo", wait)
 	app, _ = start(t, data)
-	app.WaitFor("text:Nothing here", wait)
-	if app.Exists("id:item-video-v1") {
-		t.Fatal("a disabled plugin's videos show after a restart")
+	app.WaitFor("id:drop", wait)
+	if app.Exists("id:rail-demo") {
+		t.Fatal("a disabled plugin shows after a restart")
 	}
 
 	// Enabled again, it returns with its settings.
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	app.Press("id:enable-demo")
 	app.Press("id:plugin-row-demo")
 	app.WaitFor("id:settings-demo >> text:480p", wait)
@@ -430,7 +432,7 @@ func TestManagePlugins(t *testing.T) {
 	app.WaitFor("id:item-video-v1", wait)
 
 	// Removed, it goes with its data.
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	app.Press("id:plugin-row-demo")
 	app.Press("id:remove-demo")
 	app.WaitFor("id:remove >> text:Remove Demo?", wait)
@@ -438,7 +440,7 @@ func TestManagePlugins(t *testing.T) {
 	app.WaitForGone("id:plugin-row-demo", wait)
 	app.WaitUntil(wait, func() bool { return !exists(filepath.Join(data, "plugins", "demo")) && !exists(filepath.Dir(settings)) })
 	app, pl = start(t, data)
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	app.WaitFor("id:add-plugin", wait)
 	if app.Exists("id:plugin-row-demo") {
 		t.Fatal("a removed plugin is listed after a restart")
@@ -450,7 +452,7 @@ func TestManagePlugins(t *testing.T) {
 	app.WaitFor("id:install", wait)
 	app.Press("id:confirm-install")
 	app.WaitFor("id:item-video-v1", wait)
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	app.Press("id:plugin-row-demo")
 	app.WaitFor("id:settings-demo >> text:720p", wait)
 }
@@ -475,23 +477,25 @@ func demoFiles(t *testing.T) fstest.MapFS {
 func TestLanguageChoice(t *testing.T) {
 	data := t.TempDir()
 	app, _ := startDemo(t, data)
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	choose(app, "language", 2, "简体中文")
-	app.WaitFor("id:nav-home >> text:首页", wait)
+	app.Press("id:rail-demo")
+	app.WaitFor("id:tab-home >> text:首页", wait)
 
 	app, _ = start(t, data)
-	app.Find("id:nav-home >> text:首页")
-	app.Press("id:nav-discover")
-	app.WaitFor("id:entry-popular >> text:热门", wait)
-	app.Press("id:nav-settings")
+	app.Find("id:tab-home >> text:首页")
+	app.Press("id:tab-popular")
+	app.WaitFor("id:tab-popular >> text:热门", wait)
+	app.Press("id:rail-settings")
 	choose(app, "language", 0, "System")
-	app.WaitFor("id:nav-home >> text:Home", wait)
+	app.Press("id:rail-demo")
+	app.WaitFor("id:tab-home >> text:Home", wait)
 }
 
 func TestStatsSwitch(t *testing.T) {
 	data := t.TempDir()
 	app, _ := start(t, data)
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	app.Press("id:stats")
 	path := filepath.Join(data, "settings.json")
 	app.WaitUntil(wait, func() bool {
@@ -522,7 +526,7 @@ func TestLocalFilesPlay(t *testing.T) {
 func TestUsePluginFromPath(t *testing.T) {
 	data := t.TempDir()
 	app, pl := start(t, data)
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	// The picker's answer, which nsgotest gives only headless.
 	app.Post(func() { pl.sh.link(pl.sh.cx, demoDir()) })
 	app.WaitFor("id:install >> text:Use Demo 1.0.0 from its folder?", wait)
@@ -539,7 +543,7 @@ func TestUsePluginFromPath(t *testing.T) {
 
 	// It stays after a restart, and removed, only its link and data go.
 	app, _ = start(t, data)
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	waitText(app, "plugin-source-demo", filepath.Base(demoDir()))
 	app.Press("id:plugin-row-demo")
 	app.Press("id:remove-demo")
@@ -550,7 +554,7 @@ func TestUsePluginFromPath(t *testing.T) {
 		t.Fatal("removing a plugin used from its path removed its folder")
 	}
 	app, _ = start(t, data)
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	app.WaitFor("id:add-plugin", wait)
 	if app.Exists("id:plugin-row-demo") {
 		t.Fatal("a removed plugin is listed after a restart")
@@ -569,7 +573,7 @@ func TestRefusedPluginsStayListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	app, _ := start(t, data)
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	app.WaitFor("id:refused-row-later >> text:Needs NSGo Player 9.0.0", wait)
 	app.Press("id:refused-row-later")
 	app.WaitFor("id:refused >> text:It needs NSGo Player 9.0.0 or later. Update the app to use it.", wait)
@@ -584,8 +588,8 @@ func TestRefusedPluginsStayListed(t *testing.T) {
 // nothing matches.
 func TestSearchKindsAndNoResults(t *testing.T) {
 	app, _ := startDemo(t, "")
-	app.Press("id:nav-search")
-	waitText(app, "state-title", "Search all sources")
+	app.Press("id:bar-search")
+	waitText(app, "state-title", "Search Demo")
 	app.Type("id:query", "hill")
 	app.Submit("id:query")
 	app.WaitFor("id:item-uploader-u1", wait)
@@ -598,13 +602,12 @@ func TestSearchKindsAndNoResults(t *testing.T) {
 	app.Submit("id:query")
 	waitText(app, "state-title", "No results")
 	app.Press("id:clear-query")
-	waitText(app, "state-title", "Search all sources")
+	waitText(app, "state-title", "Search Demo")
 }
 
-// TestSourcesMerge shows two plugins' pages as one, their sections of one
-// title together and each card marked with its plugin, and one alone
-// once the filter chooses it.
-func TestSourcesMerge(t *testing.T) {
+// TestPluginsShowApart shows each plugin alone beside the sidebar, its
+// pages kept as they were while another shows.
+func TestPluginsShowApart(t *testing.T) {
 	data := t.TempDir()
 	other := fstest.MapFS{
 		"plugin.yaml": {Data: []byte("id: other\nname: Other\nversion: 1.0.0\nminAppVersion: 0.1.0\nmain: index.js\nmedia: video\ncolor: \"#0284c7\"\n")},
@@ -616,24 +619,30 @@ export function search({ query }) { return { sections: [{ title: "Videos", items
 		t.Fatal(err)
 	}
 	app, _ := startDemo(t, data)
-	app.WaitFor("id:item-video-o1", wait)
-	app.Find("id:item-video-v1")
-	app.Find("id:item-video-o1 >> id:source-other")
-	if n := len(app.Query("text:Popular")); n != 1 {
-		t.Fatalf("%d sections titled Popular", n)
-	}
-	app.Screenshot("merged-home")
-
-	app.Press("id:filter-other")
-	app.WaitForGone("id:item-video-v1", wait)
-	app.Find("id:item-video-o1")
-	app.Press("id:filter-all")
 	app.WaitFor("id:item-video-v1", wait)
+	if app.Exists("id:item-video-o1") {
+		t.Fatal("another plugin's videos show on a plugin's home")
+	}
+	app.Screenshot("plugin-home")
+	app.Press("id:item-uploader-u2")
+	app.WaitFor("id:page-back", wait)
 
-	// Search asks both.
-	app.Press("id:nav-search")
+	app.Press("id:rail-other")
+	app.WaitFor("id:item-video-o1", wait)
+	app.WaitForGone("id:item-video-v1", wait)
+	waitText(app, "plugin-name", "Other")
+
+	// Search asks the plugin showing.
+	app.Press("id:bar-search")
 	app.Type("id:query", "hill")
 	app.Submit("id:query")
 	app.WaitFor("id:item-video-o2", wait)
-	app.WaitFor("id:item-video-v1", wait)
+	if app.Exists("id:item-video-v1") {
+		t.Fatal("search asked another plugin")
+	}
+
+	// Back on the first, its page is where it was left.
+	app.Press("id:rail-demo")
+	app.WaitFor("id:page-back", wait)
+	app.WaitFor("id:item-video-v2", wait)
 }

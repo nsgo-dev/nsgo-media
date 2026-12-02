@@ -80,19 +80,14 @@ func resolveAll(ctx context.Context, ps []*plugin.Plugin, text string) resolved 
 	return resolved{}
 }
 
-// searchPage searches every enabled plugin at once, or the one the
-// filter chose, completing the query as it is typed. A pasted link or ID
-// that a plugin resolves opens what it names instead.
-func (sh *shell) searchPage(cx *core.Scope) core.Node {
-	sources := func() []*plugin.Plugin { return sh.sources(plugin.ExportSearch) }
+// searchPage searches p, completing the query as it is typed. A pasted
+// link or ID that it resolves opens what it names instead.
+func (sh *shell) searchPage(cx *core.Scope, p *plugin.Plugin) core.Node {
 	having := func(export string) []*plugin.Plugin {
-		var ps []*plugin.Plugin
-		for _, p := range sh.shown(core.Untracked(cx, sources)) {
-			if p.Has(export) {
-				ps = append(ps, p)
-			}
+		if p.Has(export) {
+			return []*plugin.Plugin{p}
 		}
-		return ps
+		return nil
 	}
 	text := core.NewSignal(cx, "")
 	asked := core.NewSignal(cx, search{})
@@ -225,14 +220,13 @@ func (sh *shell) searchPage(cx *core.Scope) core.Node {
 					Ref:         ref,
 					AutoFocus:   true,
 					Label:       locales.Search(cx),
-					Placeholder: locales.SearchPlaceholderAll(cx),
+					Placeholder: locales.SearchPlaceholder(cx, p.Name()),
 					Value:       text.Get,
 					OnChange:    change,
 					OnSubmit:    submit,
 				}, busy...)}},
 				kinds,
 			}},
-			sh.sourceFilter(cx, sources),
 		},
 	}
 	list := core.Show{
@@ -271,14 +265,13 @@ func (sh *shell) searchPage(cx *core.Scope) core.Node {
 			return core.View{Class: "flex-1"}
 		}
 		if a.query == "" {
-			return state(stateQuiet, lucide.Search, locales.SearchAllTitle(cx), locales.SearchHint(cx))
+			return state(stateQuiet, lucide.Search, locales.SearchTitle(cx, p.Name()), locales.SearchHint(cx))
 		}
-		shown := sh.shown(sources())
-		return sh.sectionsPage(cx, shown, pageSearch, func(p *plugin.Plugin, ctx context.Context, cursor string) (*plugin.Page, error) {
+		return sh.sectionsPage(cx, []*plugin.Plugin{p}, pageSearch, func(p *plugin.Plugin, ctx context.Context, cursor string) (*plugin.Page, error) {
 			return p.Search(ctx, plugin.SearchParams{Query: a.query, Kind: a.kind, Cursor: cursor})
 		}, nil, func(cx *core.Scope) core.Node {
 			return state(stateQuiet, lucide.SearchX, locales.NoResults(cx), locales.NothingMatches(cx, a.query))
-		})
+		}, 0, nil)
 	})
 	return core.View{
 		Style:    core.Style{FlexGrow: 1, FlexShrink: 1},

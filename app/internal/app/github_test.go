@@ -296,7 +296,7 @@ func TestInstallAndUpdateFromGitHub(t *testing.T) {
 	settings := filepath.Join(data, "plugin-data", "demo", "settings.json")
 
 	app, _ := startWith(t, data, g.URL)
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	// Without a plugin added, the list offers GitHub.
 	app.WaitFor("id:no-plugins", wait)
 	app.Press("id:empty-install-github")
@@ -325,7 +325,7 @@ func TestInstallAndUpdateFromGitHub(t *testing.T) {
 	app.Screenshot("approve-from-github")
 	app.Press("id:confirm-install")
 	app.WaitFor("id:item-video-v1", wait)
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	waitText(app, "plugin-source-demo", "example/demo")
 	app.Find("id:check-updates")
 	if app.Exists("id:update-demo") || app.Exists("id:updates-badge") {
@@ -395,7 +395,7 @@ func TestInstallAndUpdateFromGitHub(t *testing.T) {
 	before := asked()
 	app, _ = startWith(t, data, g.URL)
 	app.WaitUntil(wait, func() bool { return asked() > before })
-	app.Press("id:nav-settings")
+	app.Press("id:rail-settings")
 	waitText(app, "plugin-source-demo", "example/demo")
 	waitText(app, "checked", "Checked")
 	if app.Exists("id:update-demo") {
