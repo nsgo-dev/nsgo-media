@@ -1,0 +1,14 @@
+component name="Sidebar/Plugin" backdrop="bg-zinc-100/90"
+box name=item class="group h-12 w-[72px] items-center justify-center" note="One enabled plugin, drawn with its manifest's icon in white on its color; hovering shows its name in a tooltip. Pressing it shows the plugin's pages beside the sidebar."
+  box name=indicator class="absolute top-3.5 left-0 hidden h-5 w-1 group-selected:flex rounded-r-full bg-zinc-900" note="Marks the plugin shown."
+  end
+  box name=tile class="size-10 items-center justify-center rounded-xl bg-linear-to-br from-[#FF8A6B] to-[#E8553A] opacity-80 shadow-sm group-hover:opacity-100 group-selected:opacity-100 group-selected:shadow-md"
+    icon play name=icon class="size-5 text-white"
+  end
+  text "3" name=badge class="absolute top-0.5 right-2.5 hidden min-w-[18px] rounded-full bg-[#E8553A] px-1 text-center text-[10px] leading-[18px] font-semibold text-white ring-2 ring-zinc-100" note="Followed shows with new episodes, for a plugin with following."
+end
+variant selected state=selected
+variant badged badge.class="flex"
+variant problem badge="!" badge.class="flex bg-amber-500" badge.note="The plugin's last call failed or it needs setting up; its page says what to do."
+variant local tile.class="from-[#3BD6B8] to-[#16A88E]" icon=hard-drive
+variant orbit tile.class="from-[#38BDF8] to-[#0284C7]" icon=sparkles

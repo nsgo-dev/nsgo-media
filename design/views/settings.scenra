@@ -26,9 +26,10 @@ box class="flex-1"
           end
           use button variant=secondary icon=plus label="Add Plugin" button.class="h-7 px-2.5" button.tap="open #add"
         end
-        box class="overflow-hidden rounded-xl border border-zinc-200 bg-white" note="Every plugin loaded, enabled or not, built-in first. Pressing a row opens its page; the switch enables or disables it, adding or removing its videos from the merged feeds."
+        box class="overflow-hidden rounded-xl border border-zinc-200 bg-white" note="Every plugin loaded, enabled or not, built-in first. Pressing a row opens its page; the switch enables or disables it, adding or removing its icon in the sidebar."
           use plugin-row tile.class="from-[#3BD6B8] to-[#16A88E]" initial="L" title="Local Files" version="Built-in" source-icon=hard-drive source="Videos on this Mac" row.tap="open plugin#builtin"
           use plugin-row variant=update row.tap="open plugin" update.tap="open update-plugin"
+          use plugin-row tile.class="from-[#38BDF8] to-[#0284C7]" initial="O" title="Orbit" version="2.1.0" source="example-org/orbit-plugin" row.tap="open plugin"
           use plugin-row variant=off tile.class="from-[#FFD25C] to-[#F0A800]" initial="S" title="Sample Feeds" version="0.4.0" source-icon=folder source="~/code/sample-feeds" row.tap="open plugin"
           use plugin-row variant="refused last" tile.class="from-zinc-300 to-zinc-400" initial="N" title="Night Shows" version="2.0.0" source="example-org/night-shows" problem-label="Needs NSGo Player 0.3" row.tap="open plugin#refused"
         end

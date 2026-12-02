@@ -9,3 +9,5 @@ variant danger button.class="bg-rose-600 hover:bg-rose-700"
 variant large button.class="h-10 rounded-xl px-5" icon.class="size-4" label.class="text-sm"
 variant text icon.class="hidden"
 variant busy button.class="opacity-70" icon=loader-circle
+variant light button.class="bg-white shadow-lg hover:bg-zinc-100" icon.class="text-zinc-900" label.class="font-semibold text-zinc-900"
+variant glass button.class="border border-white/25 bg-white/15 shadow-none backdrop-blur-xl hover:bg-white/25" icon.class="text-white" label.class="text-white"

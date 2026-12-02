@@ -1,0 +1,22 @@
+component name="Sidebar/Sidebar" height=760
+box class="w-[72px] shrink-0 items-center border-r border-black/5 bg-zinc-100/90 pb-3" note="The window's narrow sidebar, translucent over the desktop as macOS sidebars are: an icon for each enabled plugin, in the order of the settings' list, never merged. Disabled and refused plugins show only in the settings."
+  box class="h-[52px] w-full flex-row items-center justify-center gap-2" note="The window's own buttons; the sidebar runs under the title bar."
+    box class="size-3 rounded-full bg-[#FF5F57]"
+    end
+    box class="size-3 rounded-full bg-[#FEBC2E]"
+    end
+    box class="size-3 rounded-full bg-[#28C840]"
+    end
+  end
+  box class="w-full gap-1 pt-1"
+    use rail-item name=local variant=local
+    use rail-item name=demo variant=badged
+    use rail-item name=orbit variant=orbit
+  end
+  box class="mx-auto my-2 h-px w-8 bg-black/10"
+  end
+  use rail-button name=open icon=folder-open note="Opens a local file or a URL."
+  box class="flex-1"
+  end
+  use rail-button name=settings variant=dotted note="App settings and plugin management; the dot shows when a plugin has an update."
+end
