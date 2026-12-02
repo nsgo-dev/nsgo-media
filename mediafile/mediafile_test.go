@@ -527,6 +527,92 @@ func TestCreateVideoRefuses(t *testing.T) {
 	}
 }
 
+func TestClosePartialKeepsWhatWasWritten(t *testing.T) {
+	mustLoad(t)
+	for _, file := range []string{"a.mp4", "a.mov", "a.webm"} {
+		t.Run(file, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, file)
+			vw, err := CreateVideo(path, VideoConfig{
+				Video: VideoStream{Width: 64, Height: 64, RateNum: 30},
+				Audio: &AudioStream{SampleRate: 48000, Channels: 2},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			const n = 20
+			for i := range n {
+				if err := vw.WriteVideo(frame(i, 64, 64, false)); err != nil {
+					t.Fatal(err)
+				}
+				if err := vw.WriteAudio(tone(1600, 48000, 2)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// A frame of another size fails the file as an encoder's error does.
+			if err := vw.WriteFrame(Frame{Format: BGRA, Width: 32, Height: 32, Data: make([]byte, 32*32*4)}); err == nil {
+				t.Fatal("a frame of another size was taken")
+			}
+			if err := vw.WriteVideo(frame(n, 64, 64, false)); err == nil {
+				t.Fatal("a write after the failure was taken")
+			}
+			if err := vw.ClosePartial(); err != nil {
+				t.Fatal(err)
+			}
+			if left := leftovers(t, dir); len(left) != 1 || left[0] != file {
+				t.Fatalf("ClosePartial left %v, want only %s", left, file)
+			}
+			if got := probe(t, path); got.frames != n {
+				t.Errorf("the kept file holds %d frames, want %d", got.frames, n)
+			}
+			if fi, err := os.Stat(path); err != nil || fi.Size() != vw.Size() {
+				t.Errorf("Size() = %d after ClosePartial, the file has %v (%v)", vw.Size(), fi, err)
+			}
+			if err := vw.Close(); !errors.Is(err, ErrClosed) {
+				t.Errorf("Close after ClosePartial: %v", err)
+			}
+		})
+	}
+}
+
+func TestClosePartialRemovesAFileWithNoVideo(t *testing.T) {
+	mustLoad(t)
+	dir := t.TempDir()
+	vw, err := CreateVideo(filepath.Join(dir, "a.mp4"), VideoConfig{Video: VideoStream{Width: 64, Height: 64, RateNum: 30}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vw.WriteVideo(image.NewRGBA(image.Rect(0, 0, 32, 32))); err == nil {
+		t.Fatal("a frame of another size was taken")
+	}
+	if err := vw.ClosePartial(); err == nil {
+		t.Error("ClosePartial with no frame written gave no error")
+	}
+	if left := leftovers(t, dir); len(left) != 0 {
+		t.Errorf("ClosePartial with no frame written left %v", left)
+	}
+}
+
+func TestClosePartialWithoutAFailureCloses(t *testing.T) {
+	mustLoad(t)
+	path := filepath.Join(t.TempDir(), "a.mp4")
+	vw, err := CreateVideo(path, VideoConfig{Video: VideoStream{Width: 64, Height: 64, RateNum: 30}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 10 {
+		if err := vw.WriteVideo(frame(i, 64, 64, false)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := vw.ClosePartial(); err != nil {
+		t.Fatal(err)
+	}
+	if got := probe(t, path); got.frames != 10 {
+		t.Errorf("the file holds %d frames, want 10", got.frames)
+	}
+}
+
 func TestFrameTimeBase(t *testing.T) {
 	for _, c := range []struct {
 		num, den int
