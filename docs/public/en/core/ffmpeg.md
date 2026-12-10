@@ -38,7 +38,7 @@ On iOS they load only from frameworks: in `NSGO_MEDIA_FFMPEG`, which simulator t
 
 ## Packaging an app
 
-The libraries and iOS frameworks are published as a release of the repository, [`ffmpeg-9.0.2-5`](https://github.com/nsgo-dev/nsgo-media/releases/tag/ffmpeg-9.0.2-5), and the core declares them for NSGo's tool. `nsgo build` downloads them, checks their SHA-256 and puts them into a macOS app's `Contents/Frameworks`, joining both architectures for `macos_universal`, beside a Windows or Linux executable, or into an iOS app's `Frameworks`. It signs them with the app, so its disk image, installers, IPA and notarization hold them, and puts their notices into the app's `THIRD_PARTY_NOTICES.txt`, which `core.ThirdPartyNotices()` returns. There is no step after it.
+The libraries and iOS frameworks are published as a release of the repository, [`ffmpeg-9.1-1`](https://github.com/nsgo-dev/nsgo-media/releases/tag/ffmpeg-9.1-1), and the core declares them for NSGo's tool. `nsgo build` downloads them, checks their SHA-256 and puts them into a macOS app's `Contents/Frameworks`, joining both architectures for `macos_universal`, beside a Windows or Linux executable, or into an iOS app's `Frameworks`. It signs them with the app, so its disk image, installers, IPA and notarization hold them, and puts their notices into the app's `THIRD_PARTY_NOTICES.txt`, which `core.ThirdPartyNotices()` returns. There is no step after it.
 
 - `nsgo dev`, `nsgo build -run`, and `nsgo test` with a `-target`, put them in too, on iOS as on desktops. To run with libraries you built, name their directory, such as an unpacked archive of `dist/ffmpeg`, with `NSGO_MEDIA_FFMPEG`, which comes first.
 - Your app's Debian and Arch packages depend on what the core loads from the system: libva and PulseAudio's client library. Your `nsgo.yaml` needs none of them.
@@ -48,7 +48,7 @@ The libraries and iOS frameworks are published as a release of the repository, [
 
 The libraries are LGPL 2.1, so an app, closed or not, ships them only as replaceable shared libraries with their notices, as `nsgo build` puts them, and besides:
 
-- Offers their source: the files of `dist/ffmpeg/source`, which the release holds too (`ffmpeg-9.0.2.tar.xz`, `lame-3.100.tar.gz` and `ffmpeg.patch`), beside the app's downloads on a server it controls, for as long as it distributes that build, or shipped with the app. A link to this repository's release does not settle it.
+- Offers their source: the files of `dist/ffmpeg/source`, which the release holds too (`ffmpeg-9.1.tar.xz`, `lame-3.100.tar.gz` and `ffmpeg.patch`), beside the app's downloads on a server it controls, for as long as it distributes that build, or shipped with the app. A link to this repository's release does not settle it.
 - Says in its about box or documentation that it uses libraries of the FFmpeg project under the LGPL 2.1, with LAME linked into them, and where their source is; an about box can show `core.ThirdPartyNotices()`.
 - Allows, in any license terms it has, changing the libraries and the reverse engineering needed to debug them, and claims no FFmpeg trademark.
 - Keeps the LGPL, BSD and MIT notices of the libraries linked into them, which `nsgo build` ships with them.

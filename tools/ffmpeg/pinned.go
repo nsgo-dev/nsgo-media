@@ -4,7 +4,7 @@ import "runtime"
 
 // FFmpegVersion is the FFmpeg release the libraries are built from. The
 // binding in internal/ffmpeg names the library majors it carries.
-const FFmpegVersion = "9.0.2"
+const FFmpegVersion = "9.1"
 
 // download is a pinned file: fetched once into the work directory and
 // checked against its SHA-256 before use.
@@ -18,7 +18,7 @@ var (
 	ffmpegSource = download{
 		name:   "ffmpeg-" + FFmpegVersion + ".tar.xz",
 		url:    "https://ffmpeg.org/releases/ffmpeg-" + FFmpegVersion + ".tar.xz",
-		sha256: "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e",
+		sha256: "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433",
 	}
 	// nasm assembles FFmpeg's x86 code for macOS x64, Windows and Linux.
 	nasmSource = download{

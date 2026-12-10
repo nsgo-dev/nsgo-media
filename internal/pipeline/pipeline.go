@@ -226,8 +226,10 @@ func (p *Pipeline) OpenSources(src Source, audio *Source) (*Info, error) {
 	p.info.Seekable = in.Format.Seekable()
 	if p.adaptive != nil && p.adaptive.live.Load() {
 		p.info.Live = true
-		// The DASH demuxer seeks in no live stream, though it does not say.
-		p.info.Seekable = p.info.Seekable && p.adaptive.kind != "dash"
+		// The DASH demuxer seeks in no live stream, though it does not say,
+		// and FFmpeg 9.1's HLS demuxer leaves a sliding window (with no
+		// duration) marked seekable.
+		p.info.Seekable = p.info.Seekable && p.adaptive.kind != "dash" && p.info.Duration > 0
 		if !p.info.Seekable {
 			p.info.Duration = 0 // a sliding window's length is no duration
 		}

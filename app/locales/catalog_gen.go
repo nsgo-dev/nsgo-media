@@ -35,6 +35,8 @@ func In(locale string) Messages { return Messages{lang: Catalog.Match(locale)} }
 // For returns the messages in the language the app shows under cx
 // (i18n.Language), their times as the user reads them; a binding that
 // says them follows both as they change.
+//
+//go:noinline
 func For(cx *core.Scope) Messages {
 	msgs := In(i18n.Language(cx))
 	msgs.hc = cx.Env().LocaleSettings().HourCycle
@@ -42,8 +44,8 @@ func For(cx *core.Scope) Messages {
 }
 
 // Parameters names the parameters of each message that has some, by
-// its method, for the TSX declarations of the messages
-// (tsx.RegisterMessages).
+// its method, for code that calls the messages by name, such as a
+// binding that declares them to another language.
 var Parameters = map[string][]string{
 	"Track":               {"n"},
 	"ResumeAt":            {"time_"},
@@ -464,617 +466,33 @@ var keyOfText = [numTexts]string{
 }
 
 // textsEn are the messages without arguments in en.
-var textsEn = i18n.NewTexts(""+
-	"NSGo Player"+
-	"Open File…"+
-	"URL"+
-	"Paste a URL"+
-	"Open"+
-	"Back"+
-	"This file or URL cannot be played."+
-	"Play"+
-	"Pause"+
-	"Position"+
-	"Mute"+
-	"Unmute"+
-	"Volume"+
-	"Speed"+
-	"Audio"+
-	"Subtitles"+
-	"Full Screen"+
-	"Exit Full Screen"+
-	"Dismiss"+
-	"Quality"+
-	"Open"+
-	"Home"+
-	"Search"+
-	"More"+
-	"Load More"+
-	"Try Again"+
-	"Sign In"+
-	"Sign Out"+
-	"Cancel"+
-	"The plugin could not answer."+
-	"The plugin answered something the app cannot show."+
-	"The plugin took too long or used too much memory."+
-	"Parts"+
-	"Related"+
-	"Settings"+
-	"Language"+
-	"System"+
-	"Send Usage Statistics"+
-	"Plugins"+
-	"Install from Folder…"+
-	"Install from Zip…"+
-	"Use"+
-	"It cannot connect to the network."+
-	"Install"+
-	"The plugin cannot be installed"+
-	"Remove"+
-	"Its settings and data are removed with it."+
-	"Its settings and data are removed; its folder stays."+
-	"The plugin cannot be removed"+
-	"Open Settings"+
-	"Nothing here"+
-	"It can connect to:"+
-	"Use from Path…"+
-	"Drop a video here"+
-	"Any file FFmpeg reads: MP4, MKV, WebM, MOV and more."+
-	"Drop to play"+
-	"Or play a URL"+
-	"This page has no videos yet."+
-	"Clear Search"+
-	"Type what you are looking for, or paste a link to open it."+
-	"Kind"+
-	"All"+
-	"Videos"+
-	"Uploaders"+
-	"Collections"+
-	"No results"+
-	"Play from Start"+
-	"Next Part"+
-	"Subtitles and Audio"+
-	"Off"+
-	"General"+
-	"Anonymous counts of pages and play time, never what you watch."+
-	"Add Plugin"+
-	"Built-in"+
-	"Built into NSGo Player"+
-	"No network"+
-	"Cannot be loaded"+
-	"This plugin cannot be loaded"+
-	"Account"+
-	"Signed in"+
-	"Not signed in"+
-	"Network"+
-	"It can connect to these hosts, and no others:"+
-	"It cannot reach any other host, your files or other plugins."+
-	"It cannot reach your files or other plugins either."+
-	"Remove Plugin…"+
-	"Installing…"+
-	"Waiting for you to scan…"+
-	"From GitHub…"+
-	"Install from GitHub"+
-	"Type a repository as owner/repo, or paste its URL. NSGo Player installs the plugin zip of its latest release and offers its updates."+
-	"Repository"+
-	"owner/repo"+
-	"Continue"+
-	"Finding the latest release…"+
-	"Type a repository as owner/repo, or its URL on GitHub."+
-	"It has no release yet."+
-	"Its latest release has no plugin zip."+
-	"GitHub limits requests now. Try again later."+
-	"GitHub could not be reached."+
-	"What's new"+
-	"It connects to the same hosts as before."+
-	"It can now also connect to:"+
-	"Update"+
-	"Approve and Update"+
-	"Updating…"+
-	"Close"+
-	"Update…"+
-	"Check for Updates"+
-	"Checking for updates…"+
-	"Checked just now"+
-	"Add a plugin to browse more videos"+
-	"Plugins are published on GitHub. Type a repository to install its latest release."+
-	"Install from GitHub…"+
-	"Following"+
-	"All"+
-	"Status"+
-	"New Episodes"+
-	"You're not following anything yet"+
-	"New"+
-	"Not started"+
-	"Episodes"+
-	"Follow"+
-	"Unfollow"+
-	"Could not follow"+
-	"Could not unfollow"+
-	"Could not change the status"+
-	"Show Time Left"+
-	"Pinned"+
-	"Keep on Top"+
-	"Stop Keeping on Top"+
-	"Danmaku"+
-	"Show Danmaku"+
-	"Hide Danmaku"+
-	"Danmaku Settings"+
-	"Opacity"+
-	"Display types"+
-	"Scroll"+
-	"Top"+
-	"Bottom"+
-	"Color"+
-	"Display area"+
-	"Full"+
-	"Font size"+
-	"S"+
-	"M"+
-	"L"+
-	"Slow"+
-	"Fast"+
-	"Continue watching"+
-	"Details",
+var textsEn = i18n.NewTexts("NSGo PlayerOpen File…URLPaste a URLOpenBackThis file or URL cannot be played.PlayPausePositionMuteUnmuteVolumeSpeedAudioSubtitlesFull ScreenExit Full ScreenDismissQualityOpenHomeSearchMoreLoad MoreTry AgainSign InSign OutCancelThe plugin could not answer.The plugin answered something the app cannot show.The plugin took too long or used too much memory.PartsRelatedSettingsLanguageSystemSend Usage StatisticsPluginsInstall from Folder…Install from Zip…UseIt cannot connect to the network.InstallThe plugin cannot be installedRemoveIts settings and data are removed with it.Its settings and data are removed; its folder stays.The plugin cannot be removedOpen SettingsNothing hereIt can connect to:Use from Path…Drop a video hereAny file FFmpeg reads: MP4, MKV, WebM, MOV and more.Drop to playOr play a URLThis page has no videos yet.Clear SearchType what you are looking for, or paste a link to open it.KindAllVideosUploadersCollectionsNo resultsPlay from StartNext PartSubtitles and AudioOffGeneralAnonymous counts of pages and play time, never what you watch.Add PluginBuilt-inBuilt into NSGo PlayerNo networkCannot be loadedThis plugin cannot be loadedAccountSigned inNot signed inNetworkIt can connect to these hosts, and no others:It cannot reach any other host, your files or other plugins.It cannot reach your files or other plugins either.Remove Plugin…Installing…Waiting for you to scan…From GitHub…Install from GitHubType a repository as owner/repo, or paste its URL. NSGo Player installs the plugin zip of its latest release and offers its updates.Repositoryowner/repoContinueFinding the latest release…Type a repository as owner/repo, or its URL on GitHub.It has no release yet.Its latest release has no plugin zip.GitHub limits requests now. Try again later.GitHub could not be reached.What's newIt connects to the same hosts as before.It can now also connect to:UpdateApprove and UpdateUpdating…CloseUpdate…Check for UpdatesChecking for updates…Checked just nowAdd a plugin to browse more videosPlugins are published on GitHub. Type a repository to install its latest release.Install from GitHub…FollowingAllStatusNew EpisodesYou're not following anything yetNewNot startedEpisodesFollowUnfollowCould not followCould not unfollowCould not change the statusShow Time LeftPinnedKeep on TopStop Keeping on TopDanmakuShow DanmakuHide DanmakuDanmaku SettingsOpacityDisplay typesScrollTopBottomColorDisplay areaFullFont sizeSMLSlowFastContinue watchingDetails",
 	[]uint16{
-		11,
-		12,
-		3,
-		11,
-		4,
-		4,
-		34,
-		4,
-		5,
-		8,
-		4,
-		6,
-		6,
-		5,
-		5,
-		9,
-		11,
-		16,
-		7,
-		7,
-		4,
-		4,
-		6,
-		4,
-		9,
-		9,
-		7,
-		8,
-		6,
-		28,
-		50,
-		49,
-		5,
-		7,
-		8,
-		8,
-		6,
-		21,
-		7,
-		22,
-		19,
-		3,
-		33,
-		7,
-		30,
-		6,
-		42,
-		52,
-		28,
-		13,
-		12,
-		18,
-		16,
-		17,
-		52,
-		12,
-		13,
-		28,
-		12,
-		58,
-		4,
-		3,
-		6,
-		9,
-		11,
-		10,
-		15,
-		9,
-		19,
-		3,
-		7,
-		62,
-		10,
-		8,
-		22,
-		10,
-		16,
-		28,
-		7,
-		9,
-		13,
-		7,
-		45,
-		60,
-		51,
-		16,
-		13,
-		26,
-		14,
-		19,
-		132,
-		10,
-		10,
-		8,
-		29,
-		54,
-		22,
-		37,
-		44,
-		28,
-		10,
-		40,
-		27,
-		6,
-		18,
-		11,
-		5,
-		9,
-		17,
-		23,
-		16,
-		34,
-		81,
-		22,
-		9,
-		3,
-		6,
-		12,
-		33,
-		3,
-		11,
-		8,
-		6,
-		8,
-		16,
-		18,
-		27,
-		14,
-		6,
-		11,
-		19,
-		7,
-		12,
-		12,
-		16,
-		7,
-		13,
-		6,
-		3,
-		6,
-		5,
-		12,
-		4,
-		9,
-		1,
-		1,
-		1,
-		4,
-		4,
-		17,
-		7,
+		11, 12, 3, 11, 4, 4, 34, 4, 5, 8, 4, 6, 6, 5, 5, 9,
+		11, 16, 7, 7, 4, 4, 6, 4, 9, 9, 7, 8, 6, 28, 50, 49,
+		5, 7, 8, 8, 6, 21, 7, 22, 19, 3, 33, 7, 30, 6, 42, 52,
+		28, 13, 12, 18, 16, 17, 52, 12, 13, 28, 12, 58, 4, 3, 6, 9,
+		11, 10, 15, 9, 19, 3, 7, 62, 10, 8, 22, 10, 16, 28, 7, 9,
+		13, 7, 45, 60, 51, 16, 13, 26, 14, 19, 132, 10, 10, 8, 29, 54,
+		22, 37, 44, 28, 10, 40, 27, 6, 18, 11, 5, 9, 17, 23, 16, 34,
+		81, 22, 9, 3, 6, 12, 33, 3, 11, 8, 6, 8, 16, 18, 27, 14,
+		6, 11, 19, 7, 12, 12, 16, 7, 13, 6, 3, 6, 5, 12, 4, 9,
+		1, 1, 1, 4, 4, 17, 7,
 	})
 
 // textsZhHans are the messages without arguments in zh-Hans.
-var textsZhHans = i18n.NewTexts(""+
-	"NSGo Player"+
-	"打开文件…"+
-	"URL"+
-	"粘贴 URL"+
-	"打开"+
-	"返回"+
-	"无法播放此文件或 URL。"+
-	"播放"+
-	"暂停"+
-	"进度"+
-	"静音"+
-	"取消静音"+
-	"音量"+
-	"速度"+
-	"音频"+
-	"字幕"+
-	"全屏"+
-	"退出全屏"+
-	"关闭"+
-	"画质"+
-	"打开"+
-	"首页"+
-	"搜索"+
-	"更多"+
-	"加载更多"+
-	"重试"+
-	"登录"+
-	"退出登录"+
-	"取消"+
-	"插件无法回答。"+
-	"插件的回答应用无法显示。"+
-	"插件耗时太久或占用内存太多。"+
-	"分P"+
-	"相关视频"+
-	"设置"+
-	"语言"+
-	"跟随系统"+
-	"发送使用统计"+
-	"插件"+
-	"从文件夹安装…"+
-	"从 zip 安装…"+
-	"使用"+
-	"它不能连接网络。"+
-	"安装"+
-	"无法安装插件"+
-	"删除"+
-	"它的设置和数据会一起删除。"+
-	"它的设置和数据会删除，文件夹保留。"+
-	"无法删除插件"+
-	"打开设置"+
-	"这里什么都没有"+
-	"它可以连接："+
-	"从路径使用…"+
-	"把视频拖到这里"+
-	"FFmpeg 能读的文件都行：MP4、MKV、WebM、MOV 等。"+
-	"松开即可播放"+
-	"或播放一个 URL"+
-	"这个页面还没有视频。"+
-	"清除搜索"+
-	"输入想找的内容，或粘贴链接直接打开。"+
-	"类别"+
-	"全部"+
-	"视频"+
-	"UP 主"+
-	"合集"+
-	"没有结果"+
-	"从头播放"+
-	"下一P"+
-	"字幕和音轨"+
-	"关闭"+
-	"通用"+
-	"匿名统计页面和播放时长，绝不包含你看了什么。"+
-	"添加插件"+
-	"内置"+
-	"NSGo Player 内置"+
-	"不联网"+
-	"无法加载"+
-	"这个插件无法加载"+
-	"账号"+
-	"已登录"+
-	"未登录"+
-	"网络"+
-	"它只能连接这些主机："+
-	"它访问不了其他主机、你的文件或别的插件。"+
-	"它也访问不了你的文件或别的插件。"+
-	"删除插件…"+
-	"正在安装…"+
-	"等待扫码…"+
-	"从 GitHub…"+
-	"从 GitHub 安装"+
-	"输入 owner/repo 形式的仓库，或粘贴它的网址。NSGo Player 会安装它最新 Release 里的插件 zip，并提示之后的更新。"+
-	"仓库"+
-	"owner/repo"+
-	"继续"+
-	"正在查找最新 Release…"+
-	"请输入 owner/repo 形式的仓库，或它在 GitHub 上的网址。"+
-	"它还没有 Release。"+
-	"它最新的 Release 里没有插件 zip。"+
-	"GitHub 暂时限制了请求，请稍后再试。"+
-	"无法连接 GitHub。"+
-	"新内容"+
-	"它连接的主机和之前一样。"+
-	"它现在还能连接："+
-	"更新"+
-	"允许并更新"+
-	"正在更新…"+
-	"关闭"+
-	"更新…"+
-	"检查更新"+
-	"正在检查更新…"+
-	"刚刚检查过"+
-	"添加插件，浏览更多视频"+
-	"插件发布在 GitHub 上。输入一个仓库，即可安装它最新的 Release。"+
-	"从 GitHub 安装…"+
-	"关注"+
-	"全部"+
-	"状态"+
-	"有更新"+
-	"还没有关注任何剧集"+
-	"新"+
-	"尚未开始"+
-	"剧集"+
-	"关注"+
-	"取消关注"+
-	"无法关注"+
-	"无法取消关注"+
-	"无法更改状态"+
-	"显示剩余时间"+
-	"已置顶"+
-	"置顶"+
-	"取消置顶"+
-	"弹幕"+
-	"开启弹幕"+
-	"关闭弹幕"+
-	"弹幕设置"+
-	"不透明度"+
-	"显示类型"+
-	"滚动"+
-	"顶部"+
-	"底部"+
-	"彩色"+
-	"显示区域"+
-	"全屏"+
-	"字号"+
-	"小"+
-	"中"+
-	"大"+
-	"慢"+
-	"快"+
-	"继续观看"+
-	"详情",
+var textsZhHans = i18n.NewTexts("NSGo Player打开文件…URL粘贴 URL打开返回无法播放此文件或 URL。播放暂停进度静音取消静音音量速度音频字幕全屏退出全屏关闭画质打开首页搜索更多加载更多重试登录退出登录取消插件无法回答。插件的回答应用无法显示。插件耗时太久或占用内存太多。分P相关视频设置语言跟随系统发送使用统计插件从文件夹安装…从 zip 安装…使用它不能连接网络。安装无法安装插件删除它的设置和数据会一起删除。它的设置和数据会删除，文件夹保留。无法删除插件打开设置这里什么都没有它可以连接：从路径使用…把视频拖到这里FFmpeg 能读的文件都行：MP4、MKV、WebM、MOV 等。松开即可播放或播放一个 URL这个页面还没有视频。清除搜索输入想找的内容，或粘贴链接直接打开。类别全部视频UP 主合集没有结果从头播放下一P字幕和音轨关闭通用匿名统计页面和播放时长，绝不包含你看了什么。添加插件内置NSGo Player 内置不联网无法加载这个插件无法加载账号已登录未登录网络它只能连接这些主机：它访问不了其他主机、你的文件或别的插件。它也访问不了你的文件或别的插件。删除插件…正在安装…等待扫码…从 GitHub…从 GitHub 安装输入 owner/repo 形式的仓库，或粘贴它的网址。NSGo Player 会安装它最新 Release 里的插件 zip，并提示之后的更新。仓库owner/repo继续正在查找最新 Release…请输入 owner/repo 形式的仓库，或它在 GitHub 上的网址。它还没有 Release。它最新的 Release 里没有插件 zip。GitHub 暂时限制了请求，请稍后再试。无法连接 GitHub。新内容它连接的主机和之前一样。它现在还能连接：更新允许并更新正在更新…关闭更新…检查更新正在检查更新…刚刚检查过添加插件，浏览更多视频插件发布在 GitHub 上。输入一个仓库，即可安装它最新的 Release。从 GitHub 安装…关注全部状态有更新还没有关注任何剧集新尚未开始剧集关注取消关注无法关注无法取消关注无法更改状态显示剩余时间已置顶置顶取消置顶弹幕开启弹幕关闭弹幕弹幕设置不透明度显示类型滚动顶部底部彩色显示区域全屏字号小中大慢快继续观看详情",
 	[]uint16{
-		11,
-		15,
-		3,
-		10,
-		6,
-		6,
-		31,
-		6,
-		6,
-		6,
-		6,
-		12,
-		6,
-		6,
-		6,
-		6,
-		6,
-		12,
-		6,
-		6,
-		6,
-		6,
-		6,
-		6,
-		12,
-		6,
-		6,
-		12,
-		6,
-		21,
-		36,
-		42,
-		4,
-		12,
-		6,
-		6,
-		12,
-		18,
-		6,
-		21,
-		17,
-		6,
-		24,
-		6,
-		18,
-		6,
-		39,
-		51,
-		18,
-		12,
-		21,
-		18,
-		18,
-		21,
-		60,
-		18,
-		19,
-		30,
-		12,
-		54,
-		6,
-		6,
-		6,
-		6,
-		6,
-		12,
-		12,
-		7,
-		15,
-		6,
-		6,
-		66,
-		12,
-		6,
-		18,
-		9,
-		12,
-		24,
-		6,
-		9,
-		9,
-		6,
-		30,
-		60,
-		48,
-		15,
-		15,
-		15,
-		13,
-		17,
-		145,
-		6,
-		10,
-		6,
-		29,
-		71,
-		23,
-		43,
-		49,
-		22,
-		9,
-		36,
-		24,
-		6,
-		15,
-		15,
-		6,
-		9,
-		12,
-		21,
-		15,
-		33,
-		85,
-		20,
-		6,
-		6,
-		6,
-		9,
-		27,
-		3,
-		12,
-		6,
-		6,
-		12,
-		12,
-		18,
-		18,
-		18,
-		9,
-		6,
-		12,
-		6,
-		12,
-		12,
-		12,
-		12,
-		12,
-		6,
-		6,
-		6,
-		6,
-		12,
-		6,
-		6,
-		3,
-		3,
-		3,
-		3,
-		3,
-		12,
-		6,
+		11, 15, 3, 10, 6, 6, 31, 6, 6, 6, 6, 12, 6, 6, 6, 6,
+		6, 12, 6, 6, 6, 6, 6, 6, 12, 6, 6, 12, 6, 21, 36, 42,
+		4, 12, 6, 6, 12, 18, 6, 21, 17, 6, 24, 6, 18, 6, 39, 51,
+		18, 12, 21, 18, 18, 21, 60, 18, 19, 30, 12, 54, 6, 6, 6, 6,
+		6, 12, 12, 7, 15, 6, 6, 66, 12, 6, 18, 9, 12, 24, 6, 9,
+		9, 6, 30, 60, 48, 15, 15, 15, 13, 17, 145, 6, 10, 6, 29, 71,
+		23, 43, 49, 22, 9, 36, 24, 6, 15, 15, 6, 9, 12, 21, 15, 33,
+		85, 20, 6, 6, 6, 9, 27, 3, 12, 6, 6, 12, 12, 18, 18, 18,
+		9, 6, 12, 6, 12, 12, 12, 12, 12, 6, 6, 6, 6, 12, 6, 6,
+		3, 3, 3, 3, 3, 12, 6,
 	})
 
 // texts returns the messages without arguments in lang, nil for a
@@ -1095,6 +513,8 @@ var suppliedTexts = map[string]*[numTexts]string{}
 
 // text says the message without arguments at i in the language of msgs,
 // else of the languages it falls back to, else of the source.
+//
+//go:noinline
 func (msgs Messages) text(i int) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, textsEn.At(i))
@@ -1112,6 +532,14 @@ func (msgs Messages) text(i int) string {
 			}
 		}
 	}
+}
+
+// textFor says the message without arguments at i in the language the app
+// shows under cx.
+//
+//go:noinline
+func textFor(cx *core.Scope, i int) string {
+	return In(i18n.Language(cx)).text(i)
 }
 
 // Supply adds the messages t has in lang to the catalog, over its own.
@@ -1289,14 +717,14 @@ func (msgs Messages) arg(s string) string {
 // in the language the app shows under cx.
 //
 // The app's name, which its packages list it under in each language.
-func AppName(cx *core.Scope) string { return For(cx).AppName() }
+func AppName(cx *core.Scope) string { return textFor(cx, textAppName) }
 
 // AppName is the package's AppName in the language of msgs.
 func (msgs Messages) AppName() string { return msgs.text(textAppName) }
 
 // OpenFile says "Open File…"
 // in the language the app shows under cx.
-func OpenFile(cx *core.Scope) string { return For(cx).OpenFile() }
+func OpenFile(cx *core.Scope) string { return textFor(cx, textOpenFile) }
 
 // OpenFile is the package's OpenFile in the language of msgs.
 func (msgs Messages) OpenFile() string { return msgs.text(textOpenFile) }
@@ -1305,14 +733,14 @@ func (msgs Messages) OpenFile() string { return msgs.text(textOpenFile) }
 // in the language the app shows under cx.
 //
 // The label of the field a video's URL is pasted into.
-func Url(cx *core.Scope) string { return For(cx).Url() }
+func Url(cx *core.Scope) string { return textFor(cx, textUrl) }
 
 // Url is the package's Url in the language of msgs.
 func (msgs Messages) Url() string { return msgs.text(textUrl) }
 
 // UrlPlaceholder says "Paste a URL"
 // in the language the app shows under cx.
-func UrlPlaceholder(cx *core.Scope) string { return For(cx).UrlPlaceholder() }
+func UrlPlaceholder(cx *core.Scope) string { return textFor(cx, textUrlPlaceholder) }
 
 // UrlPlaceholder is the package's UrlPlaceholder in the language of msgs.
 func (msgs Messages) UrlPlaceholder() string { return msgs.text(textUrlPlaceholder) }
@@ -1321,84 +749,84 @@ func (msgs Messages) UrlPlaceholder() string { return msgs.text(textUrlPlacehold
 // in the language the app shows under cx.
 //
 // Opens the URL typed in the field.
-func Open(cx *core.Scope) string { return For(cx).Open() }
+func Open(cx *core.Scope) string { return textFor(cx, textOpen) }
 
 // Open is the package's Open in the language of msgs.
 func (msgs Messages) Open() string { return msgs.text(textOpen) }
 
 // Back says "Back"
 // in the language the app shows under cx.
-func Back(cx *core.Scope) string { return For(cx).Back() }
+func Back(cx *core.Scope) string { return textFor(cx, textBack) }
 
 // Back is the package's Back in the language of msgs.
 func (msgs Messages) Back() string { return msgs.text(textBack) }
 
 // CannotPlay says "This file or URL cannot be played."
 // in the language the app shows under cx.
-func CannotPlay(cx *core.Scope) string { return For(cx).CannotPlay() }
+func CannotPlay(cx *core.Scope) string { return textFor(cx, textCannotPlay) }
 
 // CannotPlay is the package's CannotPlay in the language of msgs.
 func (msgs Messages) CannotPlay() string { return msgs.text(textCannotPlay) }
 
 // Play says "Play"
 // in the language the app shows under cx.
-func Play(cx *core.Scope) string { return For(cx).Play() }
+func Play(cx *core.Scope) string { return textFor(cx, textPlay) }
 
 // Play is the package's Play in the language of msgs.
 func (msgs Messages) Play() string { return msgs.text(textPlay) }
 
 // Pause says "Pause"
 // in the language the app shows under cx.
-func Pause(cx *core.Scope) string { return For(cx).Pause() }
+func Pause(cx *core.Scope) string { return textFor(cx, textPause) }
 
 // Pause is the package's Pause in the language of msgs.
 func (msgs Messages) Pause() string { return msgs.text(textPause) }
 
 // Position says "Position"
 // in the language the app shows under cx.
-func Position(cx *core.Scope) string { return For(cx).Position() }
+func Position(cx *core.Scope) string { return textFor(cx, textPosition) }
 
 // Position is the package's Position in the language of msgs.
 func (msgs Messages) Position() string { return msgs.text(textPosition) }
 
 // Mute says "Mute"
 // in the language the app shows under cx.
-func Mute(cx *core.Scope) string { return For(cx).Mute() }
+func Mute(cx *core.Scope) string { return textFor(cx, textMute) }
 
 // Mute is the package's Mute in the language of msgs.
 func (msgs Messages) Mute() string { return msgs.text(textMute) }
 
 // Unmute says "Unmute"
 // in the language the app shows under cx.
-func Unmute(cx *core.Scope) string { return For(cx).Unmute() }
+func Unmute(cx *core.Scope) string { return textFor(cx, textUnmute) }
 
 // Unmute is the package's Unmute in the language of msgs.
 func (msgs Messages) Unmute() string { return msgs.text(textUnmute) }
 
 // Volume says "Volume"
 // in the language the app shows under cx.
-func Volume(cx *core.Scope) string { return For(cx).Volume() }
+func Volume(cx *core.Scope) string { return textFor(cx, textVolume) }
 
 // Volume is the package's Volume in the language of msgs.
 func (msgs Messages) Volume() string { return msgs.text(textVolume) }
 
 // Speed says "Speed"
 // in the language the app shows under cx.
-func Speed(cx *core.Scope) string { return For(cx).Speed() }
+func Speed(cx *core.Scope) string { return textFor(cx, textSpeed) }
 
 // Speed is the package's Speed in the language of msgs.
 func (msgs Messages) Speed() string { return msgs.text(textSpeed) }
 
 // Audio says "Audio"
 // in the language the app shows under cx.
-func Audio(cx *core.Scope) string { return For(cx).Audio() }
+func Audio(cx *core.Scope) string { return textFor(cx, textAudio) }
 
 // Audio is the package's Audio in the language of msgs.
 func (msgs Messages) Audio() string { return msgs.text(textAudio) }
 
 // Subtitles says "Subtitles"
 // in the language the app shows under cx.
-func Subtitles(cx *core.Scope) string { return For(cx).Subtitles() }
+func Subtitles(cx *core.Scope) string { return textFor(cx, textSubtitles) }
 
 // Subtitles is the package's Subtitles in the language of msgs.
 func (msgs Messages) Subtitles() string { return msgs.text(textSubtitles) }
@@ -1429,14 +857,14 @@ func (msgs Messages) Track(n int) string {
 
 // FullScreen says "Full Screen"
 // in the language the app shows under cx.
-func FullScreen(cx *core.Scope) string { return For(cx).FullScreen() }
+func FullScreen(cx *core.Scope) string { return textFor(cx, textFullScreen) }
 
 // FullScreen is the package's FullScreen in the language of msgs.
 func (msgs Messages) FullScreen() string { return msgs.text(textFullScreen) }
 
 // ExitFullScreen says "Exit Full Screen"
 // in the language the app shows under cx.
-func ExitFullScreen(cx *core.Scope) string { return For(cx).ExitFullScreen() }
+func ExitFullScreen(cx *core.Scope) string { return textFor(cx, textExitFullScreen) }
 
 // ExitFullScreen is the package's ExitFullScreen in the language of msgs.
 func (msgs Messages) ExitFullScreen() string { return msgs.text(textExitFullScreen) }
@@ -1467,14 +895,14 @@ func (msgs Messages) ResumeAt(time_ string) string {
 
 // Dismiss says "Dismiss"
 // in the language the app shows under cx.
-func Dismiss(cx *core.Scope) string { return For(cx).Dismiss() }
+func Dismiss(cx *core.Scope) string { return textFor(cx, textDismiss) }
 
 // Dismiss is the package's Dismiss in the language of msgs.
 func (msgs Messages) Dismiss() string { return msgs.text(textDismiss) }
 
 // Quality says "Quality"
 // in the language the app shows under cx.
-func Quality(cx *core.Scope) string { return For(cx).Quality() }
+func Quality(cx *core.Scope) string { return textFor(cx, textQuality) }
 
 // Quality is the package's Quality in the language of msgs.
 func (msgs Messages) Quality() string { return msgs.text(textQuality) }
@@ -1483,21 +911,21 @@ func (msgs Messages) Quality() string { return msgs.text(textQuality) }
 // in the language the app shows under cx.
 //
 // The sidebar entry that opens a file or a URL.
-func OpenPage(cx *core.Scope) string { return For(cx).OpenPage() }
+func OpenPage(cx *core.Scope) string { return textFor(cx, textOpenPage) }
 
 // OpenPage is the package's OpenPage in the language of msgs.
 func (msgs Messages) OpenPage() string { return msgs.text(textOpenPage) }
 
 // Home says "Home"
 // in the language the app shows under cx.
-func Home(cx *core.Scope) string { return For(cx).Home() }
+func Home(cx *core.Scope) string { return textFor(cx, textHome) }
 
 // Home is the package's Home in the language of msgs.
 func (msgs Messages) Home() string { return msgs.text(textHome) }
 
 // Search says "Search"
 // in the language the app shows under cx.
-func Search(cx *core.Scope) string { return For(cx).Search() }
+func Search(cx *core.Scope) string { return textFor(cx, textSearch) }
 
 // Search is the package's Search in the language of msgs.
 func (msgs Messages) Search() string { return msgs.text(textSearch) }
@@ -1506,35 +934,35 @@ func (msgs Messages) Search() string { return msgs.text(textSearch) }
 // in the language the app shows under cx.
 //
 // Opens the rest of a section's items.
-func More(cx *core.Scope) string { return For(cx).More() }
+func More(cx *core.Scope) string { return textFor(cx, textMore) }
 
 // More is the package's More in the language of msgs.
 func (msgs Messages) More() string { return msgs.text(textMore) }
 
 // LoadMore says "Load More"
 // in the language the app shows under cx.
-func LoadMore(cx *core.Scope) string { return For(cx).LoadMore() }
+func LoadMore(cx *core.Scope) string { return textFor(cx, textLoadMore) }
 
 // LoadMore is the package's LoadMore in the language of msgs.
 func (msgs Messages) LoadMore() string { return msgs.text(textLoadMore) }
 
 // Retry says "Try Again"
 // in the language the app shows under cx.
-func Retry(cx *core.Scope) string { return For(cx).Retry() }
+func Retry(cx *core.Scope) string { return textFor(cx, textRetry) }
 
 // Retry is the package's Retry in the language of msgs.
 func (msgs Messages) Retry() string { return msgs.text(textRetry) }
 
 // SignIn says "Sign In"
 // in the language the app shows under cx.
-func SignIn(cx *core.Scope) string { return For(cx).SignIn() }
+func SignIn(cx *core.Scope) string { return textFor(cx, textSignIn) }
 
 // SignIn is the package's SignIn in the language of msgs.
 func (msgs Messages) SignIn() string { return msgs.text(textSignIn) }
 
 // SignOut says "Sign Out"
 // in the language the app shows under cx.
-func SignOut(cx *core.Scope) string { return For(cx).SignOut() }
+func SignOut(cx *core.Scope) string { return textFor(cx, textSignOut) }
 
 // SignOut is the package's SignOut in the language of msgs.
 func (msgs Messages) SignOut() string { return msgs.text(textSignOut) }
@@ -1565,28 +993,28 @@ func (msgs Messages) SignInTo(name string) string {
 
 // Cancel says "Cancel"
 // in the language the app shows under cx.
-func Cancel(cx *core.Scope) string { return For(cx).Cancel() }
+func Cancel(cx *core.Scope) string { return textFor(cx, textCancel) }
 
 // Cancel is the package's Cancel in the language of msgs.
 func (msgs Messages) Cancel() string { return msgs.text(textCancel) }
 
 // PluginFailed says "The plugin could not answer."
 // in the language the app shows under cx.
-func PluginFailed(cx *core.Scope) string { return For(cx).PluginFailed() }
+func PluginFailed(cx *core.Scope) string { return textFor(cx, textPluginFailed) }
 
 // PluginFailed is the package's PluginFailed in the language of msgs.
 func (msgs Messages) PluginFailed() string { return msgs.text(textPluginFailed) }
 
 // PluginInvalid says "The plugin answered something the app cannot show."
 // in the language the app shows under cx.
-func PluginInvalid(cx *core.Scope) string { return For(cx).PluginInvalid() }
+func PluginInvalid(cx *core.Scope) string { return textFor(cx, textPluginInvalid) }
 
 // PluginInvalid is the package's PluginInvalid in the language of msgs.
 func (msgs Messages) PluginInvalid() string { return msgs.text(textPluginInvalid) }
 
 // PluginStopped says "The plugin took too long or used too much memory."
 // in the language the app shows under cx.
-func PluginStopped(cx *core.Scope) string { return For(cx).PluginStopped() }
+func PluginStopped(cx *core.Scope) string { return textFor(cx, textPluginStopped) }
 
 // PluginStopped is the package's PluginStopped in the language of msgs.
 func (msgs Messages) PluginStopped() string { return msgs.text(textPluginStopped) }
@@ -1643,7 +1071,7 @@ func (msgs Messages) PartLabel(n int, title string) string {
 
 // Parts says "Parts"
 // in the language the app shows under cx.
-func Parts(cx *core.Scope) string { return For(cx).Parts() }
+func Parts(cx *core.Scope) string { return textFor(cx, textParts) }
 
 // Parts is the package's Parts in the language of msgs.
 func (msgs Messages) Parts() string { return msgs.text(textParts) }
@@ -1652,21 +1080,21 @@ func (msgs Messages) Parts() string { return msgs.text(textParts) }
 // in the language the app shows under cx.
 //
 // The videos a video's page suggests next.
-func Related(cx *core.Scope) string { return For(cx).Related() }
+func Related(cx *core.Scope) string { return textFor(cx, textRelated) }
 
 // Related is the package's Related in the language of msgs.
 func (msgs Messages) Related() string { return msgs.text(textRelated) }
 
 // Settings says "Settings"
 // in the language the app shows under cx.
-func Settings(cx *core.Scope) string { return For(cx).Settings() }
+func Settings(cx *core.Scope) string { return textFor(cx, textSettings) }
 
 // Settings is the package's Settings in the language of msgs.
 func (msgs Messages) Settings() string { return msgs.text(textSettings) }
 
 // Language says "Language"
 // in the language the app shows under cx.
-func Language(cx *core.Scope) string { return For(cx).Language() }
+func Language(cx *core.Scope) string { return textFor(cx, textLanguage) }
 
 // Language is the package's Language in the language of msgs.
 func (msgs Messages) Language() string { return msgs.text(textLanguage) }
@@ -1675,7 +1103,7 @@ func (msgs Messages) Language() string { return msgs.text(textLanguage) }
 // in the language the app shows under cx.
 //
 // The language choice that follows the system's language.
-func SystemLanguage(cx *core.Scope) string { return For(cx).SystemLanguage() }
+func SystemLanguage(cx *core.Scope) string { return textFor(cx, textSystemLanguage) }
 
 // SystemLanguage is the package's SystemLanguage in the language of msgs.
 func (msgs Messages) SystemLanguage() string { return msgs.text(textSystemLanguage) }
@@ -1684,28 +1112,28 @@ func (msgs Messages) SystemLanguage() string { return msgs.text(textSystemLangua
 // in the language the app shows under cx.
 //
 // The switch that sends anonymous counts of the app's use to its website.
-func SendStats(cx *core.Scope) string { return For(cx).SendStats() }
+func SendStats(cx *core.Scope) string { return textFor(cx, textSendStats) }
 
 // SendStats is the package's SendStats in the language of msgs.
 func (msgs Messages) SendStats() string { return msgs.text(textSendStats) }
 
 // Plugins says "Plugins"
 // in the language the app shows under cx.
-func Plugins(cx *core.Scope) string { return For(cx).Plugins() }
+func Plugins(cx *core.Scope) string { return textFor(cx, textPlugins) }
 
 // Plugins is the package's Plugins in the language of msgs.
 func (msgs Messages) Plugins() string { return msgs.text(textPlugins) }
 
 // InstallFromFolder says "Install from Folder…"
 // in the language the app shows under cx.
-func InstallFromFolder(cx *core.Scope) string { return For(cx).InstallFromFolder() }
+func InstallFromFolder(cx *core.Scope) string { return textFor(cx, textInstallFromFolder) }
 
 // InstallFromFolder is the package's InstallFromFolder in the language of msgs.
 func (msgs Messages) InstallFromFolder() string { return msgs.text(textInstallFromFolder) }
 
 // InstallFromZip says "Install from Zip…"
 // in the language the app shows under cx.
-func InstallFromZip(cx *core.Scope) string { return For(cx).InstallFromZip() }
+func InstallFromZip(cx *core.Scope) string { return textFor(cx, textInstallFromZip) }
 
 // InstallFromZip is the package's InstallFromZip in the language of msgs.
 func (msgs Messages) InstallFromZip() string { return msgs.text(textInstallFromZip) }
@@ -1714,7 +1142,7 @@ func (msgs Messages) InstallFromZip() string { return msgs.text(textInstallFromZ
 // in the language the app shows under cx.
 //
 // Uses a plugin where its folder is.
-func Use(cx *core.Scope) string { return For(cx).Use() }
+func Use(cx *core.Scope) string { return textFor(cx, textUse) }
 
 // Use is the package's Use in the language of msgs.
 func (msgs Messages) Use() string { return msgs.text(textUse) }
@@ -1773,21 +1201,21 @@ func (msgs Messages) InstallPlugin(name string, version string) string {
 
 // ReachesNoHosts says "It cannot connect to the network."
 // in the language the app shows under cx.
-func ReachesNoHosts(cx *core.Scope) string { return For(cx).ReachesNoHosts() }
+func ReachesNoHosts(cx *core.Scope) string { return textFor(cx, textReachesNoHosts) }
 
 // ReachesNoHosts is the package's ReachesNoHosts in the language of msgs.
 func (msgs Messages) ReachesNoHosts() string { return msgs.text(textReachesNoHosts) }
 
 // Install says "Install"
 // in the language the app shows under cx.
-func Install(cx *core.Scope) string { return For(cx).Install() }
+func Install(cx *core.Scope) string { return textFor(cx, textInstall) }
 
 // Install is the package's Install in the language of msgs.
 func (msgs Messages) Install() string { return msgs.text(textInstall) }
 
 // CannotInstall says "The plugin cannot be installed"
 // in the language the app shows under cx.
-func CannotInstall(cx *core.Scope) string { return For(cx).CannotInstall() }
+func CannotInstall(cx *core.Scope) string { return textFor(cx, textCannotInstall) }
 
 // CannotInstall is the package's CannotInstall in the language of msgs.
 func (msgs Messages) CannotInstall() string { return msgs.text(textCannotInstall) }
@@ -1818,7 +1246,7 @@ func (msgs Messages) NeedsNewerApp(version string) string {
 
 // Remove says "Remove"
 // in the language the app shows under cx.
-func Remove(cx *core.Scope) string { return For(cx).Remove() }
+func Remove(cx *core.Scope) string { return textFor(cx, textRemove) }
 
 // Remove is the package's Remove in the language of msgs.
 func (msgs Messages) Remove() string { return msgs.text(textRemove) }
@@ -1849,21 +1277,21 @@ func (msgs Messages) RemovePlugin(name string) string {
 
 // RemovesData says "Its settings and data are removed with it."
 // in the language the app shows under cx.
-func RemovesData(cx *core.Scope) string { return For(cx).RemovesData() }
+func RemovesData(cx *core.Scope) string { return textFor(cx, textRemovesData) }
 
 // RemovesData is the package's RemovesData in the language of msgs.
 func (msgs Messages) RemovesData() string { return msgs.text(textRemovesData) }
 
 // FolderStays says "Its settings and data are removed; its folder stays."
 // in the language the app shows under cx.
-func FolderStays(cx *core.Scope) string { return For(cx).FolderStays() }
+func FolderStays(cx *core.Scope) string { return textFor(cx, textFolderStays) }
 
 // FolderStays is the package's FolderStays in the language of msgs.
 func (msgs Messages) FolderStays() string { return msgs.text(textFolderStays) }
 
 // CannotRemove says "The plugin cannot be removed"
 // in the language the app shows under cx.
-func CannotRemove(cx *core.Scope) string { return For(cx).CannotRemove() }
+func CannotRemove(cx *core.Scope) string { return textFor(cx, textCannotRemove) }
 
 // CannotRemove is the package's CannotRemove in the language of msgs.
 func (msgs Messages) CannotRemove() string { return msgs.text(textCannotRemove) }
@@ -1872,14 +1300,14 @@ func (msgs Messages) CannotRemove() string { return msgs.text(textCannotRemove) 
 // in the language the app shows under cx.
 //
 // Opens the settings, where a plugin that asked for setup is set up.
-func OpenSettings(cx *core.Scope) string { return For(cx).OpenSettings() }
+func OpenSettings(cx *core.Scope) string { return textFor(cx, textOpenSettings) }
 
 // OpenSettings is the package's OpenSettings in the language of msgs.
 func (msgs Messages) OpenSettings() string { return msgs.text(textOpenSettings) }
 
 // NothingHere says "Nothing here"
 // in the language the app shows under cx.
-func NothingHere(cx *core.Scope) string { return For(cx).NothingHere() }
+func NothingHere(cx *core.Scope) string { return textFor(cx, textNothingHere) }
 
 // NothingHere is the package's NothingHere in the language of msgs.
 func (msgs Messages) NothingHere() string { return msgs.text(textNothingHere) }
@@ -1912,7 +1340,7 @@ func (msgs Messages) SearchPlaceholder(name string) string {
 // in the language the app shows under cx.
 //
 // Heads the hosts a plugin being added may reach.
-func ReachesHosts(cx *core.Scope) string { return For(cx).ReachesHosts() }
+func ReachesHosts(cx *core.Scope) string { return textFor(cx, textReachesHosts) }
 
 // ReachesHosts is the package's ReachesHosts in the language of msgs.
 func (msgs Messages) ReachesHosts() string { return msgs.text(textReachesHosts) }
@@ -1921,28 +1349,28 @@ func (msgs Messages) ReachesHosts() string { return msgs.text(textReachesHosts) 
 // in the language the app shows under cx.
 //
 // Picks a plugin's folder to use where it is, without installing it, as for a plugin being written.
-func UseFromPath(cx *core.Scope) string { return For(cx).UseFromPath() }
+func UseFromPath(cx *core.Scope) string { return textFor(cx, textUseFromPath) }
 
 // UseFromPath is the package's UseFromPath in the language of msgs.
 func (msgs Messages) UseFromPath() string { return msgs.text(textUseFromPath) }
 
 // DropHere says "Drop a video here"
 // in the language the app shows under cx.
-func DropHere(cx *core.Scope) string { return For(cx).DropHere() }
+func DropHere(cx *core.Scope) string { return textFor(cx, textDropHere) }
 
 // DropHere is the package's DropHere in the language of msgs.
 func (msgs Messages) DropHere() string { return msgs.text(textDropHere) }
 
 // DropFormats says "Any file FFmpeg reads: MP4, MKV, WebM, MOV and more."
 // in the language the app shows under cx.
-func DropFormats(cx *core.Scope) string { return For(cx).DropFormats() }
+func DropFormats(cx *core.Scope) string { return textFor(cx, textDropFormats) }
 
 // DropFormats is the package's DropFormats in the language of msgs.
 func (msgs Messages) DropFormats() string { return msgs.text(textDropFormats) }
 
 // DropToPlay says "Drop to play"
 // in the language the app shows under cx.
-func DropToPlay(cx *core.Scope) string { return For(cx).DropToPlay() }
+func DropToPlay(cx *core.Scope) string { return textFor(cx, textDropToPlay) }
 
 // DropToPlay is the package's DropToPlay in the language of msgs.
 func (msgs Messages) DropToPlay() string { return msgs.text(textDropToPlay) }
@@ -1951,7 +1379,7 @@ func (msgs Messages) DropToPlay() string { return msgs.text(textDropToPlay) }
 // in the language the app shows under cx.
 //
 // Heads the field a video's URL is pasted into, under the drop area.
-func OrPlayURL(cx *core.Scope) string { return For(cx).OrPlayURL() }
+func OrPlayURL(cx *core.Scope) string { return textFor(cx, textOrPlayURL) }
 
 // OrPlayURL is the package's OrPlayURL in the language of msgs.
 func (msgs Messages) OrPlayURL() string { return msgs.text(textOrPlayURL) }
@@ -1982,7 +1410,7 @@ func (msgs Messages) HomeEmpty(name string) string {
 
 // PageEmpty says "This page has no videos yet."
 // in the language the app shows under cx.
-func PageEmpty(cx *core.Scope) string { return For(cx).PageEmpty() }
+func PageEmpty(cx *core.Scope) string { return textFor(cx, textPageEmpty) }
 
 // PageEmpty is the package's PageEmpty in the language of msgs.
 func (msgs Messages) PageEmpty() string { return msgs.text(textPageEmpty) }
@@ -2063,7 +1491,7 @@ func (msgs Messages) NeedsSetup(name string) string {
 
 // ClearSearch says "Clear Search"
 // in the language the app shows under cx.
-func ClearSearch(cx *core.Scope) string { return For(cx).ClearSearch() }
+func ClearSearch(cx *core.Scope) string { return textFor(cx, textClearSearch) }
 
 // ClearSearch is the package's ClearSearch in the language of msgs.
 func (msgs Messages) ClearSearch() string { return msgs.text(textClearSearch) }
@@ -2094,7 +1522,7 @@ func (msgs Messages) SearchTitle(name string) string {
 
 // SearchHint says "Type what you are looking for, or paste a link to open it."
 // in the language the app shows under cx.
-func SearchHint(cx *core.Scope) string { return For(cx).SearchHint() }
+func SearchHint(cx *core.Scope) string { return textFor(cx, textSearchHint) }
 
 // SearchHint is the package's SearchHint in the language of msgs.
 func (msgs Messages) SearchHint() string { return msgs.text(textSearchHint) }
@@ -2103,7 +1531,7 @@ func (msgs Messages) SearchHint() string { return msgs.text(textSearchHint) }
 // in the language the app shows under cx.
 //
 // Names the choice of the kind of search results.
-func Kind(cx *core.Scope) string { return For(cx).Kind() }
+func Kind(cx *core.Scope) string { return textFor(cx, textKind) }
 
 // Kind is the package's Kind in the language of msgs.
 func (msgs Messages) Kind() string { return msgs.text(textKind) }
@@ -2112,35 +1540,35 @@ func (msgs Messages) Kind() string { return msgs.text(textKind) }
 // in the language the app shows under cx.
 //
 // Search results of every kind.
-func KindAll(cx *core.Scope) string { return For(cx).KindAll() }
+func KindAll(cx *core.Scope) string { return textFor(cx, textKindAll) }
 
 // KindAll is the package's KindAll in the language of msgs.
 func (msgs Messages) KindAll() string { return msgs.text(textKindAll) }
 
 // KindVideos says "Videos"
 // in the language the app shows under cx.
-func KindVideos(cx *core.Scope) string { return For(cx).KindVideos() }
+func KindVideos(cx *core.Scope) string { return textFor(cx, textKindVideos) }
 
 // KindVideos is the package's KindVideos in the language of msgs.
 func (msgs Messages) KindVideos() string { return msgs.text(textKindVideos) }
 
 // KindUploaders says "Uploaders"
 // in the language the app shows under cx.
-func KindUploaders(cx *core.Scope) string { return For(cx).KindUploaders() }
+func KindUploaders(cx *core.Scope) string { return textFor(cx, textKindUploaders) }
 
 // KindUploaders is the package's KindUploaders in the language of msgs.
 func (msgs Messages) KindUploaders() string { return msgs.text(textKindUploaders) }
 
 // KindCollections says "Collections"
 // in the language the app shows under cx.
-func KindCollections(cx *core.Scope) string { return For(cx).KindCollections() }
+func KindCollections(cx *core.Scope) string { return textFor(cx, textKindCollections) }
 
 // KindCollections is the package's KindCollections in the language of msgs.
 func (msgs Messages) KindCollections() string { return msgs.text(textKindCollections) }
 
 // NoResults says "No results"
 // in the language the app shows under cx.
-func NoResults(cx *core.Scope) string { return For(cx).NoResults() }
+func NoResults(cx *core.Scope) string { return textFor(cx, textNoResults) }
 
 // NoResults is the package's NoResults in the language of msgs.
 func (msgs Messages) NoResults() string { return msgs.text(textNoResults) }
@@ -2300,21 +1728,21 @@ func (msgs Messages) ResumePartAt(n int, time_ string) string {
 
 // PlayFromStart says "Play from Start"
 // in the language the app shows under cx.
-func PlayFromStart(cx *core.Scope) string { return For(cx).PlayFromStart() }
+func PlayFromStart(cx *core.Scope) string { return textFor(cx, textPlayFromStart) }
 
 // PlayFromStart is the package's PlayFromStart in the language of msgs.
 func (msgs Messages) PlayFromStart() string { return msgs.text(textPlayFromStart) }
 
 // NextPart says "Next Part"
 // in the language the app shows under cx.
-func NextPart(cx *core.Scope) string { return For(cx).NextPart() }
+func NextPart(cx *core.Scope) string { return textFor(cx, textNextPart) }
 
 // NextPart is the package's NextPart in the language of msgs.
 func (msgs Messages) NextPart() string { return msgs.text(textNextPart) }
 
 // SubtitlesAndAudio says "Subtitles and Audio"
 // in the language the app shows under cx.
-func SubtitlesAndAudio(cx *core.Scope) string { return For(cx).SubtitlesAndAudio() }
+func SubtitlesAndAudio(cx *core.Scope) string { return textFor(cx, textSubtitlesAndAudio) }
 
 // SubtitlesAndAudio is the package's SubtitlesAndAudio in the language of msgs.
 func (msgs Messages) SubtitlesAndAudio() string { return msgs.text(textSubtitlesAndAudio) }
@@ -2323,7 +1751,7 @@ func (msgs Messages) SubtitlesAndAudio() string { return msgs.text(textSubtitles
 // in the language the app shows under cx.
 //
 // Shows no subtitles.
-func SubtitlesOff(cx *core.Scope) string { return For(cx).SubtitlesOff() }
+func SubtitlesOff(cx *core.Scope) string { return textFor(cx, textSubtitlesOff) }
 
 // SubtitlesOff is the package's SubtitlesOff in the language of msgs.
 func (msgs Messages) SubtitlesOff() string { return msgs.text(textSubtitlesOff) }
@@ -2332,21 +1760,21 @@ func (msgs Messages) SubtitlesOff() string { return msgs.text(textSubtitlesOff) 
 // in the language the app shows under cx.
 //
 // Heads the app's own settings.
-func General(cx *core.Scope) string { return For(cx).General() }
+func General(cx *core.Scope) string { return textFor(cx, textGeneral) }
 
 // General is the package's General in the language of msgs.
 func (msgs Messages) General() string { return msgs.text(textGeneral) }
 
 // SendStatsDetail says "Anonymous counts of pages and play time, never what you watch."
 // in the language the app shows under cx.
-func SendStatsDetail(cx *core.Scope) string { return For(cx).SendStatsDetail() }
+func SendStatsDetail(cx *core.Scope) string { return textFor(cx, textSendStatsDetail) }
 
 // SendStatsDetail is the package's SendStatsDetail in the language of msgs.
 func (msgs Messages) SendStatsDetail() string { return msgs.text(textSendStatsDetail) }
 
 // AddPlugin says "Add Plugin"
 // in the language the app shows under cx.
-func AddPlugin(cx *core.Scope) string { return For(cx).AddPlugin() }
+func AddPlugin(cx *core.Scope) string { return textFor(cx, textAddPlugin) }
 
 // AddPlugin is the package's AddPlugin in the language of msgs.
 func (msgs Messages) AddPlugin() string { return msgs.text(textAddPlugin) }
@@ -2355,14 +1783,14 @@ func (msgs Messages) AddPlugin() string { return msgs.text(textAddPlugin) }
 // in the language the app shows under cx.
 //
 // Stands for the version of a plugin built into the app.
-func BuiltIn(cx *core.Scope) string { return For(cx).BuiltIn() }
+func BuiltIn(cx *core.Scope) string { return textFor(cx, textBuiltIn) }
 
 // BuiltIn is the package's BuiltIn in the language of msgs.
 func (msgs Messages) BuiltIn() string { return msgs.text(textBuiltIn) }
 
 // BuiltIntoApp says "Built into NSGo Player"
 // in the language the app shows under cx.
-func BuiltIntoApp(cx *core.Scope) string { return For(cx).BuiltIntoApp() }
+func BuiltIntoApp(cx *core.Scope) string { return textFor(cx, textBuiltIntoApp) }
 
 // BuiltIntoApp is the package's BuiltIntoApp in the language of msgs.
 func (msgs Messages) BuiltIntoApp() string { return msgs.text(textBuiltIntoApp) }
@@ -2371,7 +1799,7 @@ func (msgs Messages) BuiltIntoApp() string { return msgs.text(textBuiltIntoApp) 
 // in the language the app shows under cx.
 //
 // Says a plugin reaches no network host, where its list says where it comes from.
-func NoNetwork(cx *core.Scope) string { return For(cx).NoNetwork() }
+func NoNetwork(cx *core.Scope) string { return textFor(cx, textNoNetwork) }
 
 // NoNetwork is the package's NoNetwork in the language of msgs.
 func (msgs Messages) NoNetwork() string { return msgs.text(textNoNetwork) }
@@ -2404,14 +1832,14 @@ func (msgs Messages) NeedsApp(version string) string {
 // in the language the app shows under cx.
 //
 // Why a plugin was refused, when its manifest or code is wrong.
-func CannotLoad(cx *core.Scope) string { return For(cx).CannotLoad() }
+func CannotLoad(cx *core.Scope) string { return textFor(cx, textCannotLoad) }
 
 // CannotLoad is the package's CannotLoad in the language of msgs.
 func (msgs Messages) CannotLoad() string { return msgs.text(textCannotLoad) }
 
 // CannotBeLoaded says "This plugin cannot be loaded"
 // in the language the app shows under cx.
-func CannotBeLoaded(cx *core.Scope) string { return For(cx).CannotBeLoaded() }
+func CannotBeLoaded(cx *core.Scope) string { return textFor(cx, textCannotBeLoaded) }
 
 // CannotBeLoaded is the package's CannotBeLoaded in the language of msgs.
 func (msgs Messages) CannotBeLoaded() string { return msgs.text(textCannotBeLoaded) }
@@ -2468,56 +1896,56 @@ func (msgs Messages) VersionN(version string) string {
 
 // Account says "Account"
 // in the language the app shows under cx.
-func Account(cx *core.Scope) string { return For(cx).Account() }
+func Account(cx *core.Scope) string { return textFor(cx, textAccount) }
 
 // Account is the package's Account in the language of msgs.
 func (msgs Messages) Account() string { return msgs.text(textAccount) }
 
 // SignedIn says "Signed in"
 // in the language the app shows under cx.
-func SignedIn(cx *core.Scope) string { return For(cx).SignedIn() }
+func SignedIn(cx *core.Scope) string { return textFor(cx, textSignedIn) }
 
 // SignedIn is the package's SignedIn in the language of msgs.
 func (msgs Messages) SignedIn() string { return msgs.text(textSignedIn) }
 
 // NotSignedIn says "Not signed in"
 // in the language the app shows under cx.
-func NotSignedIn(cx *core.Scope) string { return For(cx).NotSignedIn() }
+func NotSignedIn(cx *core.Scope) string { return textFor(cx, textNotSignedIn) }
 
 // NotSignedIn is the package's NotSignedIn in the language of msgs.
 func (msgs Messages) NotSignedIn() string { return msgs.text(textNotSignedIn) }
 
 // Network says "Network"
 // in the language the app shows under cx.
-func Network(cx *core.Scope) string { return For(cx).Network() }
+func Network(cx *core.Scope) string { return textFor(cx, textNetwork) }
 
 // Network is the package's Network in the language of msgs.
 func (msgs Messages) Network() string { return msgs.text(textNetwork) }
 
 // ReachesOnly says "It can connect to these hosts, and no others:"
 // in the language the app shows under cx.
-func ReachesOnly(cx *core.Scope) string { return For(cx).ReachesOnly() }
+func ReachesOnly(cx *core.Scope) string { return textFor(cx, textReachesOnly) }
 
 // ReachesOnly is the package's ReachesOnly in the language of msgs.
 func (msgs Messages) ReachesOnly() string { return msgs.text(textReachesOnly) }
 
 // ReachesNoOtherHost says "It cannot reach any other host, your files or other plugins."
 // in the language the app shows under cx.
-func ReachesNoOtherHost(cx *core.Scope) string { return For(cx).ReachesNoOtherHost() }
+func ReachesNoOtherHost(cx *core.Scope) string { return textFor(cx, textReachesNoOtherHost) }
 
 // ReachesNoOtherHost is the package's ReachesNoOtherHost in the language of msgs.
 func (msgs Messages) ReachesNoOtherHost() string { return msgs.text(textReachesNoOtherHost) }
 
 // ReachesNothingElse says "It cannot reach your files or other plugins either."
 // in the language the app shows under cx.
-func ReachesNothingElse(cx *core.Scope) string { return For(cx).ReachesNothingElse() }
+func ReachesNothingElse(cx *core.Scope) string { return textFor(cx, textReachesNothingElse) }
 
 // ReachesNothingElse is the package's ReachesNothingElse in the language of msgs.
 func (msgs Messages) ReachesNothingElse() string { return msgs.text(textReachesNothingElse) }
 
 // RemovePluginAction says "Remove Plugin…"
 // in the language the app shows under cx.
-func RemovePluginAction(cx *core.Scope) string { return For(cx).RemovePluginAction() }
+func RemovePluginAction(cx *core.Scope) string { return textFor(cx, textRemovePluginAction) }
 
 // RemovePluginAction is the package's RemovePluginAction in the language of msgs.
 func (msgs Messages) RemovePluginAction() string { return msgs.text(textRemovePluginAction) }
@@ -2550,14 +1978,14 @@ func (msgs Messages) Installing(name string, version string) string {
 
 // InstallingShort says "Installing…"
 // in the language the app shows under cx.
-func InstallingShort(cx *core.Scope) string { return For(cx).InstallingShort() }
+func InstallingShort(cx *core.Scope) string { return textFor(cx, textInstallingShort) }
 
 // InstallingShort is the package's InstallingShort in the language of msgs.
 func (msgs Messages) InstallingShort() string { return msgs.text(textInstallingShort) }
 
 // WaitingToScan says "Waiting for you to scan…"
 // in the language the app shows under cx.
-func WaitingToScan(cx *core.Scope) string { return For(cx).WaitingToScan() }
+func WaitingToScan(cx *core.Scope) string { return textFor(cx, textWaitingToScan) }
 
 // WaitingToScan is the package's WaitingToScan in the language of msgs.
 func (msgs Messages) WaitingToScan() string { return msgs.text(textWaitingToScan) }
@@ -2566,28 +1994,28 @@ func (msgs Messages) WaitingToScan() string { return msgs.text(textWaitingToScan
 // in the language the app shows under cx.
 //
 // Installs a plugin from the latest release of a GitHub repository.
-func FromGitHub(cx *core.Scope) string { return For(cx).FromGitHub() }
+func FromGitHub(cx *core.Scope) string { return textFor(cx, textFromGitHub) }
 
 // FromGitHub is the package's FromGitHub in the language of msgs.
 func (msgs Messages) FromGitHub() string { return msgs.text(textFromGitHub) }
 
 // InstallFromGitHub says "Install from GitHub"
 // in the language the app shows under cx.
-func InstallFromGitHub(cx *core.Scope) string { return For(cx).InstallFromGitHub() }
+func InstallFromGitHub(cx *core.Scope) string { return textFor(cx, textInstallFromGitHub) }
 
 // InstallFromGitHub is the package's InstallFromGitHub in the language of msgs.
 func (msgs Messages) InstallFromGitHub() string { return msgs.text(textInstallFromGitHub) }
 
 // InstallFromGitHubHint says "Type a repository as owner/repo, or paste its URL. NSGo Player installs the plugin zip of its latest release and offers its updates."
 // in the language the app shows under cx.
-func InstallFromGitHubHint(cx *core.Scope) string { return For(cx).InstallFromGitHubHint() }
+func InstallFromGitHubHint(cx *core.Scope) string { return textFor(cx, textInstallFromGitHubHint) }
 
 // InstallFromGitHubHint is the package's InstallFromGitHubHint in the language of msgs.
 func (msgs Messages) InstallFromGitHubHint() string { return msgs.text(textInstallFromGitHubHint) }
 
 // Repository says "Repository"
 // in the language the app shows under cx.
-func Repository(cx *core.Scope) string { return For(cx).Repository() }
+func Repository(cx *core.Scope) string { return textFor(cx, textRepository) }
 
 // Repository is the package's Repository in the language of msgs.
 func (msgs Messages) Repository() string { return msgs.text(textRepository) }
@@ -2596,21 +2024,21 @@ func (msgs Messages) Repository() string { return msgs.text(textRepository) }
 // in the language the app shows under cx.
 //
 // The placeholder of the field a GitHub repository is typed in; owner and repo stand for its owner's and its own name.
-func RepositoryPlaceholder(cx *core.Scope) string { return For(cx).RepositoryPlaceholder() }
+func RepositoryPlaceholder(cx *core.Scope) string { return textFor(cx, textRepositoryPlaceholder) }
 
 // RepositoryPlaceholder is the package's RepositoryPlaceholder in the language of msgs.
 func (msgs Messages) RepositoryPlaceholder() string { return msgs.text(textRepositoryPlaceholder) }
 
 // Continue says "Continue"
 // in the language the app shows under cx.
-func Continue(cx *core.Scope) string { return For(cx).Continue() }
+func Continue(cx *core.Scope) string { return textFor(cx, textContinue) }
 
 // Continue is the package's Continue in the language of msgs.
 func (msgs Messages) Continue() string { return msgs.text(textContinue) }
 
 // FindingRelease says "Finding the latest release…"
 // in the language the app shows under cx.
-func FindingRelease(cx *core.Scope) string { return For(cx).FindingRelease() }
+func FindingRelease(cx *core.Scope) string { return textFor(cx, textFindingRelease) }
 
 // FindingRelease is the package's FindingRelease in the language of msgs.
 func (msgs Messages) FindingRelease() string { return msgs.text(textFindingRelease) }
@@ -2619,7 +2047,7 @@ func (msgs Messages) FindingRelease() string { return msgs.text(textFindingRelea
 // in the language the app shows under cx.
 //
 // Says the text typed is not a GitHub repository.
-func NotARepository(cx *core.Scope) string { return For(cx).NotARepository() }
+func NotARepository(cx *core.Scope) string { return textFor(cx, textNotARepository) }
 
 // NotARepository is the package's NotARepository in the language of msgs.
 func (msgs Messages) NotARepository() string { return msgs.text(textNotARepository) }
@@ -2650,28 +2078,28 @@ func (msgs Messages) NoRepository(repo string) string {
 
 // NoRelease says "It has no release yet."
 // in the language the app shows under cx.
-func NoRelease(cx *core.Scope) string { return For(cx).NoRelease() }
+func NoRelease(cx *core.Scope) string { return textFor(cx, textNoRelease) }
 
 // NoRelease is the package's NoRelease in the language of msgs.
 func (msgs Messages) NoRelease() string { return msgs.text(textNoRelease) }
 
 // NoPluginZip says "Its latest release has no plugin zip."
 // in the language the app shows under cx.
-func NoPluginZip(cx *core.Scope) string { return For(cx).NoPluginZip() }
+func NoPluginZip(cx *core.Scope) string { return textFor(cx, textNoPluginZip) }
 
 // NoPluginZip is the package's NoPluginZip in the language of msgs.
 func (msgs Messages) NoPluginZip() string { return msgs.text(textNoPluginZip) }
 
 // GitHubLimited says "GitHub limits requests now. Try again later."
 // in the language the app shows under cx.
-func GitHubLimited(cx *core.Scope) string { return For(cx).GitHubLimited() }
+func GitHubLimited(cx *core.Scope) string { return textFor(cx, textGitHubLimited) }
 
 // GitHubLimited is the package's GitHubLimited in the language of msgs.
 func (msgs Messages) GitHubLimited() string { return msgs.text(textGitHubLimited) }
 
 // GitHubUnreachable says "GitHub could not be reached."
 // in the language the app shows under cx.
-func GitHubUnreachable(cx *core.Scope) string { return For(cx).GitHubUnreachable() }
+func GitHubUnreachable(cx *core.Scope) string { return textFor(cx, textGitHubUnreachable) }
 
 // GitHubUnreachable is the package's GitHubUnreachable in the language of msgs.
 func (msgs Messages) GitHubUnreachable() string { return msgs.text(textGitHubUnreachable) }
@@ -2832,14 +2260,14 @@ func (msgs Messages) YouHave(version string) string {
 // in the language the app shows under cx.
 //
 // Heads the notes of a plugin's newer version.
-func WhatsNew(cx *core.Scope) string { return For(cx).WhatsNew() }
+func WhatsNew(cx *core.Scope) string { return textFor(cx, textWhatsNew) }
 
 // WhatsNew is the package's WhatsNew in the language of msgs.
 func (msgs Messages) WhatsNew() string { return msgs.text(textWhatsNew) }
 
 // SameHosts says "It connects to the same hosts as before."
 // in the language the app shows under cx.
-func SameHosts(cx *core.Scope) string { return For(cx).SameHosts() }
+func SameHosts(cx *core.Scope) string { return textFor(cx, textSameHosts) }
 
 // SameHosts is the package's SameHosts in the language of msgs.
 func (msgs Messages) SameHosts() string { return msgs.text(textSameHosts) }
@@ -2848,21 +2276,21 @@ func (msgs Messages) SameHosts() string { return msgs.text(textSameHosts) }
 // in the language the app shows under cx.
 //
 // Heads the hosts a plugin's newer version may reach, with the new ones marked.
-func AlsoConnects(cx *core.Scope) string { return For(cx).AlsoConnects() }
+func AlsoConnects(cx *core.Scope) string { return textFor(cx, textAlsoConnects) }
 
 // AlsoConnects is the package's AlsoConnects in the language of msgs.
 func (msgs Messages) AlsoConnects() string { return msgs.text(textAlsoConnects) }
 
 // Update says "Update"
 // in the language the app shows under cx.
-func Update(cx *core.Scope) string { return For(cx).Update() }
+func Update(cx *core.Scope) string { return textFor(cx, textUpdate) }
 
 // Update is the package's Update in the language of msgs.
 func (msgs Messages) Update() string { return msgs.text(textUpdate) }
 
 // ApproveAndUpdate says "Approve and Update"
 // in the language the app shows under cx.
-func ApproveAndUpdate(cx *core.Scope) string { return For(cx).ApproveAndUpdate() }
+func ApproveAndUpdate(cx *core.Scope) string { return textFor(cx, textApproveAndUpdate) }
 
 // ApproveAndUpdate is the package's ApproveAndUpdate in the language of msgs.
 func (msgs Messages) ApproveAndUpdate() string { return msgs.text(textApproveAndUpdate) }
@@ -2895,7 +2323,7 @@ func (msgs Messages) UpdatingPlugin(name string, version string) string {
 
 // UpdatingShort says "Updating…"
 // in the language the app shows under cx.
-func UpdatingShort(cx *core.Scope) string { return For(cx).UpdatingShort() }
+func UpdatingShort(cx *core.Scope) string { return textFor(cx, textUpdatingShort) }
 
 // UpdatingShort is the package's UpdatingShort in the language of msgs.
 func (msgs Messages) UpdatingShort() string { return msgs.text(textUpdatingShort) }
@@ -2950,7 +2378,7 @@ func (msgs Messages) StaysInstalled(version string) string {
 
 // Close says "Close"
 // in the language the app shows under cx.
-func Close(cx *core.Scope) string { return For(cx).Close() }
+func Close(cx *core.Scope) string { return textFor(cx, textClose) }
 
 // Close is the package's Close in the language of msgs.
 func (msgs Messages) Close() string { return msgs.text(textClose) }
@@ -3009,21 +2437,21 @@ func (msgs Messages) Released(date time.Time) string {
 // in the language the app shows under cx.
 //
 // Asks to install a plugin's newer version.
-func UpdateAction(cx *core.Scope) string { return For(cx).UpdateAction() }
+func UpdateAction(cx *core.Scope) string { return textFor(cx, textUpdateAction) }
 
 // UpdateAction is the package's UpdateAction in the language of msgs.
 func (msgs Messages) UpdateAction() string { return msgs.text(textUpdateAction) }
 
 // CheckForUpdates says "Check for Updates"
 // in the language the app shows under cx.
-func CheckForUpdates(cx *core.Scope) string { return For(cx).CheckForUpdates() }
+func CheckForUpdates(cx *core.Scope) string { return textFor(cx, textCheckForUpdates) }
 
 // CheckForUpdates is the package's CheckForUpdates in the language of msgs.
 func (msgs Messages) CheckForUpdates() string { return msgs.text(textCheckForUpdates) }
 
 // CheckingUpdates says "Checking for updates…"
 // in the language the app shows under cx.
-func CheckingUpdates(cx *core.Scope) string { return For(cx).CheckingUpdates() }
+func CheckingUpdates(cx *core.Scope) string { return textFor(cx, textCheckingUpdates) }
 
 // CheckingUpdates is the package's CheckingUpdates in the language of msgs.
 func (msgs Messages) CheckingUpdates() string { return msgs.text(textCheckingUpdates) }
@@ -3032,7 +2460,7 @@ func (msgs Messages) CheckingUpdates() string { return msgs.text(textCheckingUpd
 // in the language the app shows under cx.
 //
 // When the plugins from GitHub were last checked for updates.
-func CheckedJustNow(cx *core.Scope) string { return For(cx).CheckedJustNow() }
+func CheckedJustNow(cx *core.Scope) string { return textFor(cx, textCheckedJustNow) }
 
 // CheckedJustNow is the package's CheckedJustNow in the language of msgs.
 func (msgs Messages) CheckedJustNow() string { return msgs.text(textCheckedJustNow) }
@@ -3133,14 +2561,14 @@ func (msgs Messages) CouldNotCheck(reason string) string {
 
 // NoPluginsAdded says "Add a plugin to browse more videos"
 // in the language the app shows under cx.
-func NoPluginsAdded(cx *core.Scope) string { return For(cx).NoPluginsAdded() }
+func NoPluginsAdded(cx *core.Scope) string { return textFor(cx, textNoPluginsAdded) }
 
 // NoPluginsAdded is the package's NoPluginsAdded in the language of msgs.
 func (msgs Messages) NoPluginsAdded() string { return msgs.text(textNoPluginsAdded) }
 
 // PluginsOnGitHub says "Plugins are published on GitHub. Type a repository to install its latest release."
 // in the language the app shows under cx.
-func PluginsOnGitHub(cx *core.Scope) string { return For(cx).PluginsOnGitHub() }
+func PluginsOnGitHub(cx *core.Scope) string { return textFor(cx, textPluginsOnGitHub) }
 
 // PluginsOnGitHub is the package's PluginsOnGitHub in the language of msgs.
 func (msgs Messages) PluginsOnGitHub() string { return msgs.text(textPluginsOnGitHub) }
@@ -3149,7 +2577,7 @@ func (msgs Messages) PluginsOnGitHub() string { return msgs.text(textPluginsOnGi
 // in the language the app shows under cx.
 //
 // Installs a plugin from the latest release of a GitHub repository.
-func InstallFromGitHubAction(cx *core.Scope) string { return For(cx).InstallFromGitHubAction() }
+func InstallFromGitHubAction(cx *core.Scope) string { return textFor(cx, textInstallFromGitHubAction) }
 
 // InstallFromGitHubAction is the package's InstallFromGitHubAction in the language of msgs.
 func (msgs Messages) InstallFromGitHubAction() string { return msgs.text(textInstallFromGitHubAction) }
@@ -3158,7 +2586,7 @@ func (msgs Messages) InstallFromGitHubAction() string { return msgs.text(textIns
 // in the language the app shows under cx.
 //
 // The sidebar entry and page of the shows the viewer follows on a plugin's account.
-func Following(cx *core.Scope) string { return For(cx).Following() }
+func Following(cx *core.Scope) string { return textFor(cx, textFollowing) }
 
 // Following is the package's Following in the language of msgs.
 func (msgs Messages) Following() string { return msgs.text(textFollowing) }
@@ -3167,7 +2595,7 @@ func (msgs Messages) Following() string { return msgs.text(textFollowing) }
 // in the language the app shows under cx.
 //
 // The tab of the following page showing the shows of every status.
-func StatusAll(cx *core.Scope) string { return For(cx).StatusAll() }
+func StatusAll(cx *core.Scope) string { return textFor(cx, textStatusAll) }
 
 // StatusAll is the package's StatusAll in the language of msgs.
 func (msgs Messages) StatusAll() string { return msgs.text(textStatusAll) }
@@ -3176,7 +2604,7 @@ func (msgs Messages) StatusAll() string { return msgs.text(textStatusAll) }
 // in the language the app shows under cx.
 //
 // The label of the tabs choosing which status of followed shows the following page shows.
-func FollowStatus(cx *core.Scope) string { return For(cx).FollowStatus() }
+func FollowStatus(cx *core.Scope) string { return textFor(cx, textFollowStatus) }
 
 // FollowStatus is the package's FollowStatus in the language of msgs.
 func (msgs Messages) FollowStatus() string { return msgs.text(textFollowStatus) }
@@ -3185,14 +2613,14 @@ func (msgs Messages) FollowStatus() string { return msgs.text(textFollowStatus) 
 // in the language the app shows under cx.
 //
 // The section of followed shows with an episode out since the viewer last watched.
-func NewEpisodes(cx *core.Scope) string { return For(cx).NewEpisodes() }
+func NewEpisodes(cx *core.Scope) string { return textFor(cx, textNewEpisodes) }
 
 // NewEpisodes is the package's NewEpisodes in the language of msgs.
 func (msgs Messages) NewEpisodes() string { return msgs.text(textNewEpisodes) }
 
 // NotFollowing says "You're not following anything yet"
 // in the language the app shows under cx.
-func NotFollowing(cx *core.Scope) string { return For(cx).NotFollowing() }
+func NotFollowing(cx *core.Scope) string { return textFor(cx, textNotFollowing) }
 
 // NotFollowing is the package's NotFollowing in the language of msgs.
 func (msgs Messages) NotFollowing() string { return msgs.text(textNotFollowing) }
@@ -3225,7 +2653,7 @@ func (msgs Messages) FollowingEmpty(name string) string {
 // in the language the app shows under cx.
 //
 // Marks a followed show with an episode out since the viewer last watched.
-func NewBadge(cx *core.Scope) string { return For(cx).NewBadge() }
+func NewBadge(cx *core.Scope) string { return textFor(cx, textNewBadge) }
 
 // NewBadge is the package's NewBadge in the language of msgs.
 func (msgs Messages) NewBadge() string { return msgs.text(textNewBadge) }
@@ -3258,7 +2686,7 @@ func (msgs Messages) WatchedEpisode(n int) string {
 // in the language the app shows under cx.
 //
 // A followed show of which the viewer watched nothing.
-func NotStarted(cx *core.Scope) string { return For(cx).NotStarted() }
+func NotStarted(cx *core.Scope) string { return textFor(cx, textNotStarted) }
 
 // NotStarted is the package's NotStarted in the language of msgs.
 func (msgs Messages) NotStarted() string { return msgs.text(textNotStarted) }
@@ -3324,7 +2752,7 @@ func (msgs Messages) EpisodesCount(n int) string {
 // in the language the app shows under cx.
 //
 // The title of a show's video's list of its parts, which are its episodes.
-func Episodes(cx *core.Scope) string { return For(cx).Episodes() }
+func Episodes(cx *core.Scope) string { return textFor(cx, textEpisodes) }
 
 // Episodes is the package's Episodes in the language of msgs.
 func (msgs Messages) Episodes() string { return msgs.text(textEpisodes) }
@@ -3405,7 +2833,7 @@ func (msgs Messages) WatchEpisode(n int) string {
 // in the language the app shows under cx.
 //
 // Follows a show on the plugin's account.
-func Follow(cx *core.Scope) string { return For(cx).Follow() }
+func Follow(cx *core.Scope) string { return textFor(cx, textFollow) }
 
 // Follow is the package's Follow in the language of msgs.
 func (msgs Messages) Follow() string { return msgs.text(textFollow) }
@@ -3414,21 +2842,21 @@ func (msgs Messages) Follow() string { return msgs.text(textFollow) }
 // in the language the app shows under cx.
 //
 // Stops following a show on the plugin's account.
-func Unfollow(cx *core.Scope) string { return For(cx).Unfollow() }
+func Unfollow(cx *core.Scope) string { return textFor(cx, textUnfollow) }
 
 // Unfollow is the package's Unfollow in the language of msgs.
 func (msgs Messages) Unfollow() string { return msgs.text(textUnfollow) }
 
 // CouldNotFollow says "Could not follow"
 // in the language the app shows under cx.
-func CouldNotFollow(cx *core.Scope) string { return For(cx).CouldNotFollow() }
+func CouldNotFollow(cx *core.Scope) string { return textFor(cx, textCouldNotFollow) }
 
 // CouldNotFollow is the package's CouldNotFollow in the language of msgs.
 func (msgs Messages) CouldNotFollow() string { return msgs.text(textCouldNotFollow) }
 
 // CouldNotUnfollow says "Could not unfollow"
 // in the language the app shows under cx.
-func CouldNotUnfollow(cx *core.Scope) string { return For(cx).CouldNotUnfollow() }
+func CouldNotUnfollow(cx *core.Scope) string { return textFor(cx, textCouldNotUnfollow) }
 
 // CouldNotUnfollow is the package's CouldNotUnfollow in the language of msgs.
 func (msgs Messages) CouldNotUnfollow() string { return msgs.text(textCouldNotUnfollow) }
@@ -3437,7 +2865,7 @@ func (msgs Messages) CouldNotUnfollow() string { return msgs.text(textCouldNotUn
 // in the language the app shows under cx.
 //
 // Says changing the status of a followed show failed.
-func CouldNotChangeStatus(cx *core.Scope) string { return For(cx).CouldNotChangeStatus() }
+func CouldNotChangeStatus(cx *core.Scope) string { return textFor(cx, textCouldNotChangeStatus) }
 
 // CouldNotChangeStatus is the package's CouldNotChangeStatus in the language of msgs.
 func (msgs Messages) CouldNotChangeStatus() string { return msgs.text(textCouldNotChangeStatus) }
@@ -3446,7 +2874,7 @@ func (msgs Messages) CouldNotChangeStatus() string { return msgs.text(textCouldN
 // in the language the app shows under cx.
 //
 // Switches the player's duration to the time left, and back.
-func ShowTimeLeft(cx *core.Scope) string { return For(cx).ShowTimeLeft() }
+func ShowTimeLeft(cx *core.Scope) string { return textFor(cx, textShowTimeLeft) }
 
 // ShowTimeLeft is the package's ShowTimeLeft in the language of msgs.
 func (msgs Messages) ShowTimeLeft() string { return msgs.text(textShowTimeLeft) }
@@ -3455,21 +2883,21 @@ func (msgs Messages) ShowTimeLeft() string { return msgs.text(textShowTimeLeft) 
 // in the language the app shows under cx.
 //
 // Shown on the player window's pin button while it stays above other windows.
-func Pinned(cx *core.Scope) string { return For(cx).Pinned() }
+func Pinned(cx *core.Scope) string { return textFor(cx, textPinned) }
 
 // Pinned is the package's Pinned in the language of msgs.
 func (msgs Messages) Pinned() string { return msgs.text(textPinned) }
 
 // PinOnTop says "Keep on Top"
 // in the language the app shows under cx.
-func PinOnTop(cx *core.Scope) string { return For(cx).PinOnTop() }
+func PinOnTop(cx *core.Scope) string { return textFor(cx, textPinOnTop) }
 
 // PinOnTop is the package's PinOnTop in the language of msgs.
 func (msgs Messages) PinOnTop() string { return msgs.text(textPinOnTop) }
 
 // Unpin says "Stop Keeping on Top"
 // in the language the app shows under cx.
-func Unpin(cx *core.Scope) string { return For(cx).Unpin() }
+func Unpin(cx *core.Scope) string { return textFor(cx, textUnpin) }
 
 // Unpin is the package's Unpin in the language of msgs.
 func (msgs Messages) Unpin() string { return msgs.text(textUnpin) }
@@ -3478,42 +2906,42 @@ func (msgs Messages) Unpin() string { return msgs.text(textUnpin) }
 // in the language the app shows under cx.
 //
 // Comments that fly over the video as it plays.
-func Danmaku(cx *core.Scope) string { return For(cx).Danmaku() }
+func Danmaku(cx *core.Scope) string { return textFor(cx, textDanmaku) }
 
 // Danmaku is the package's Danmaku in the language of msgs.
 func (msgs Messages) Danmaku() string { return msgs.text(textDanmaku) }
 
 // ShowDanmaku says "Show Danmaku"
 // in the language the app shows under cx.
-func ShowDanmaku(cx *core.Scope) string { return For(cx).ShowDanmaku() }
+func ShowDanmaku(cx *core.Scope) string { return textFor(cx, textShowDanmaku) }
 
 // ShowDanmaku is the package's ShowDanmaku in the language of msgs.
 func (msgs Messages) ShowDanmaku() string { return msgs.text(textShowDanmaku) }
 
 // HideDanmaku says "Hide Danmaku"
 // in the language the app shows under cx.
-func HideDanmaku(cx *core.Scope) string { return For(cx).HideDanmaku() }
+func HideDanmaku(cx *core.Scope) string { return textFor(cx, textHideDanmaku) }
 
 // HideDanmaku is the package's HideDanmaku in the language of msgs.
 func (msgs Messages) HideDanmaku() string { return msgs.text(textHideDanmaku) }
 
 // DanmakuSettings says "Danmaku Settings"
 // in the language the app shows under cx.
-func DanmakuSettings(cx *core.Scope) string { return For(cx).DanmakuSettings() }
+func DanmakuSettings(cx *core.Scope) string { return textFor(cx, textDanmakuSettings) }
 
 // DanmakuSettings is the package's DanmakuSettings in the language of msgs.
 func (msgs Messages) DanmakuSettings() string { return msgs.text(textDanmakuSettings) }
 
 // Opacity says "Opacity"
 // in the language the app shows under cx.
-func Opacity(cx *core.Scope) string { return For(cx).Opacity() }
+func Opacity(cx *core.Scope) string { return textFor(cx, textOpacity) }
 
 // Opacity is the package's Opacity in the language of msgs.
 func (msgs Messages) Opacity() string { return msgs.text(textOpacity) }
 
 // DanmakuKinds says "Display types"
 // in the language the app shows under cx.
-func DanmakuKinds(cx *core.Scope) string { return For(cx).DanmakuKinds() }
+func DanmakuKinds(cx *core.Scope) string { return textFor(cx, textDanmakuKinds) }
 
 // DanmakuKinds is the package's DanmakuKinds in the language of msgs.
 func (msgs Messages) DanmakuKinds() string { return msgs.text(textDanmakuKinds) }
@@ -3522,7 +2950,7 @@ func (msgs Messages) DanmakuKinds() string { return msgs.text(textDanmakuKinds) 
 // in the language the app shows under cx.
 //
 // Danmaku that scroll across the picture.
-func DanmakuScroll(cx *core.Scope) string { return For(cx).DanmakuScroll() }
+func DanmakuScroll(cx *core.Scope) string { return textFor(cx, textDanmakuScroll) }
 
 // DanmakuScroll is the package's DanmakuScroll in the language of msgs.
 func (msgs Messages) DanmakuScroll() string { return msgs.text(textDanmakuScroll) }
@@ -3531,7 +2959,7 @@ func (msgs Messages) DanmakuScroll() string { return msgs.text(textDanmakuScroll
 // in the language the app shows under cx.
 //
 // Danmaku fixed at the picture's top.
-func DanmakuTop(cx *core.Scope) string { return For(cx).DanmakuTop() }
+func DanmakuTop(cx *core.Scope) string { return textFor(cx, textDanmakuTop) }
 
 // DanmakuTop is the package's DanmakuTop in the language of msgs.
 func (msgs Messages) DanmakuTop() string { return msgs.text(textDanmakuTop) }
@@ -3540,7 +2968,7 @@ func (msgs Messages) DanmakuTop() string { return msgs.text(textDanmakuTop) }
 // in the language the app shows under cx.
 //
 // Danmaku fixed at the picture's bottom.
-func DanmakuBottom(cx *core.Scope) string { return For(cx).DanmakuBottom() }
+func DanmakuBottom(cx *core.Scope) string { return textFor(cx, textDanmakuBottom) }
 
 // DanmakuBottom is the package's DanmakuBottom in the language of msgs.
 func (msgs Messages) DanmakuBottom() string { return msgs.text(textDanmakuBottom) }
@@ -3549,14 +2977,14 @@ func (msgs Messages) DanmakuBottom() string { return msgs.text(textDanmakuBottom
 // in the language the app shows under cx.
 //
 // Danmaku in colors other than white.
-func DanmakuColor(cx *core.Scope) string { return For(cx).DanmakuColor() }
+func DanmakuColor(cx *core.Scope) string { return textFor(cx, textDanmakuColor) }
 
 // DanmakuColor is the package's DanmakuColor in the language of msgs.
 func (msgs Messages) DanmakuColor() string { return msgs.text(textDanmakuColor) }
 
 // DanmakuArea says "Display area"
 // in the language the app shows under cx.
-func DanmakuArea(cx *core.Scope) string { return For(cx).DanmakuArea() }
+func DanmakuArea(cx *core.Scope) string { return textFor(cx, textDanmakuArea) }
 
 // DanmakuArea is the package's DanmakuArea in the language of msgs.
 func (msgs Messages) DanmakuArea() string { return msgs.text(textDanmakuArea) }
@@ -3565,14 +2993,14 @@ func (msgs Messages) DanmakuArea() string { return msgs.text(textDanmakuArea) }
 // in the language the app shows under cx.
 //
 // Danmaku may fill the whole picture.
-func DanmakuFull(cx *core.Scope) string { return For(cx).DanmakuFull() }
+func DanmakuFull(cx *core.Scope) string { return textFor(cx, textDanmakuFull) }
 
 // DanmakuFull is the package's DanmakuFull in the language of msgs.
 func (msgs Messages) DanmakuFull() string { return msgs.text(textDanmakuFull) }
 
 // DanmakuSize says "Font size"
 // in the language the app shows under cx.
-func DanmakuSize(cx *core.Scope) string { return For(cx).DanmakuSize() }
+func DanmakuSize(cx *core.Scope) string { return textFor(cx, textDanmakuSize) }
 
 // DanmakuSize is the package's DanmakuSize in the language of msgs.
 func (msgs Messages) DanmakuSize() string { return msgs.text(textDanmakuSize) }
@@ -3581,7 +3009,7 @@ func (msgs Messages) DanmakuSize() string { return msgs.text(textDanmakuSize) }
 // in the language the app shows under cx.
 //
 // The small danmaku size, in one letter.
-func SizeSmall(cx *core.Scope) string { return For(cx).SizeSmall() }
+func SizeSmall(cx *core.Scope) string { return textFor(cx, textSizeSmall) }
 
 // SizeSmall is the package's SizeSmall in the language of msgs.
 func (msgs Messages) SizeSmall() string { return msgs.text(textSizeSmall) }
@@ -3590,7 +3018,7 @@ func (msgs Messages) SizeSmall() string { return msgs.text(textSizeSmall) }
 // in the language the app shows under cx.
 //
 // The medium danmaku size, in one letter.
-func SizeMedium(cx *core.Scope) string { return For(cx).SizeMedium() }
+func SizeMedium(cx *core.Scope) string { return textFor(cx, textSizeMedium) }
 
 // SizeMedium is the package's SizeMedium in the language of msgs.
 func (msgs Messages) SizeMedium() string { return msgs.text(textSizeMedium) }
@@ -3599,7 +3027,7 @@ func (msgs Messages) SizeMedium() string { return msgs.text(textSizeMedium) }
 // in the language the app shows under cx.
 //
 // The large danmaku size, in one letter.
-func SizeLarge(cx *core.Scope) string { return For(cx).SizeLarge() }
+func SizeLarge(cx *core.Scope) string { return textFor(cx, textSizeLarge) }
 
 // SizeLarge is the package's SizeLarge in the language of msgs.
 func (msgs Messages) SizeLarge() string { return msgs.text(textSizeLarge) }
@@ -3608,7 +3036,7 @@ func (msgs Messages) SizeLarge() string { return msgs.text(textSizeLarge) }
 // in the language the app shows under cx.
 //
 // Danmaku scrolling slowly.
-func SpeedSlow(cx *core.Scope) string { return For(cx).SpeedSlow() }
+func SpeedSlow(cx *core.Scope) string { return textFor(cx, textSpeedSlow) }
 
 // SpeedSlow is the package's SpeedSlow in the language of msgs.
 func (msgs Messages) SpeedSlow() string { return msgs.text(textSpeedSlow) }
@@ -3617,14 +3045,14 @@ func (msgs Messages) SpeedSlow() string { return msgs.text(textSpeedSlow) }
 // in the language the app shows under cx.
 //
 // Danmaku scrolling fast.
-func SpeedFast(cx *core.Scope) string { return For(cx).SpeedFast() }
+func SpeedFast(cx *core.Scope) string { return textFor(cx, textSpeedFast) }
 
 // SpeedFast is the package's SpeedFast in the language of msgs.
 func (msgs Messages) SpeedFast() string { return msgs.text(textSpeedFast) }
 
 // ContinueWatching says "Continue watching"
 // in the language the app shows under cx.
-func ContinueWatching(cx *core.Scope) string { return For(cx).ContinueWatching() }
+func ContinueWatching(cx *core.Scope) string { return textFor(cx, textContinueWatching) }
 
 // ContinueWatching is the package's ContinueWatching in the language of msgs.
 func (msgs Messages) ContinueWatching() string { return msgs.text(textContinueWatching) }
@@ -3633,7 +3061,7 @@ func (msgs Messages) ContinueWatching() string { return msgs.text(textContinueWa
 // in the language the app shows under cx.
 //
 // Opens the page of the video the home's backdrop shows.
-func Details(cx *core.Scope) string { return For(cx).Details() }
+func Details(cx *core.Scope) string { return textFor(cx, textDetails) }
 
 // Details is the package's Details in the language of msgs.
 func (msgs Messages) Details() string { return msgs.text(textDetails) }
