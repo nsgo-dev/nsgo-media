@@ -1,7 +1,7 @@
-// Package stats counts the use of the demo and NSGo Player in the
-// website's Umami, as pages of the site: the site's own pages are tagged
-// "website", the demo's "demo" and the app's "app". An install carries a
-// random ID kept in the storage, so that one install is one visitor.
+// Package stats counts the use of the demo and NSGo Player in NSGo Media's
+// Umami website, as pages of a site: the demo's are tagged "demo" and the
+// app's "app". An install carries a random ID kept in the storage, so that
+// one install is one visitor.
 // Builds of nsgo dev and test binaries report nothing, nor an app whose
 // viewer turned it off (Options.On).
 package stats
@@ -19,6 +19,8 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
+// The website and hostname are those of the site once at media.nsgo.dev.
+// They only label the counts; changing them would split the history.
 const (
 	sendURL  = "https://umami.oneo.me/api/send"
 	website  = "4cb99b9f-3529-4c88-9507-3607baaf15b3"
