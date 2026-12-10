@@ -170,7 +170,7 @@ func feed[T any](cx *core.Scope, sh *shell, ps pagers[T], loading core.Node, emp
 						action = ui.Button{TestID: "banner-settings", Text: locales.OpenSettings(cx), Variant: ui.ButtonOutline, OnPress: func() { sh.openPlugin(p) }}
 					}
 					nodes = append(nodes, core.View{TestID: "more-failed", Class: "flex-row items-center justify-center gap-3 rounded-xl bg-error-soft px-4 py-3", Children: []core.Node{
-						core.Text{Content: text, Class: "text-[13px] text-error-ink", Style: core.Style{FlexShrink: 1}},
+						core.Text{Content: text, Class: "text-[13px] text-error-ink", Style: core.Style{FlexShrink: core.Shrink(1)}},
 						action,
 					}})
 				}
@@ -194,7 +194,7 @@ func feed[T any](cx *core.Scope, sh *shell, ps pagers[T], loading core.Node, emp
 		}
 		scroll := ui.ScrollView{
 			TestID:       "sections",
-			Style:        core.Style{FlexGrow: 1, FlexShrink: 1},
+			Style:        core.Style{FlexGrow: 1},
 			ContentStyle: core.Style{Padding: core.Symmetric(20, 28), Gap: 28},
 			OnScroll: func(e core.ScrollEvent) {
 				if e.Offset.Y+e.Size.Height >= e.ContentSize.Height-240 {
@@ -217,7 +217,7 @@ func feed[T any](cx *core.Scope, sh *shell, ps pagers[T], loading core.Node, emp
 // belowBar starts a page's state below the plugin's bar, on a page whose
 // backdrop runs under it.
 func belowBar(n core.Node) core.Node {
-	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, Padding: core.Edges{Top: pluginBarHeight}}, Children: []core.Node{n}}
+	return core.View{Style: core.Style{FlexGrow: 1, Padding: core.Edges{Top: pluginBarHeight}}, Children: []core.Node{n}}
 }
 
 // entry is an item of a plugin's.

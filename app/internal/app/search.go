@@ -215,7 +215,7 @@ func (sh *shell) searchPage(cx *core.Scope, p *plugin.Plugin) core.Node {
 		},
 		Children: []core.Node{
 			core.View{Class: "flex-row items-center justify-between gap-4", Children: []core.Node{
-				core.View{Class: "max-w-[560px] flex-1 flex-row", Style: core.Style{FlexShrink: 1}, Children: []core.Node{field(lucide.Search, ui.Input{
+				core.View{Class: "max-w-[560px] flex-1 flex-row", Children: []core.Node{field(lucide.Search, ui.Input{
 					TestID:      "query",
 					Ref:         ref,
 					AutoFocus:   true,
@@ -274,7 +274,7 @@ func (sh *shell) searchPage(cx *core.Scope, p *plugin.Plugin) core.Node {
 		}, 0, nil)
 	})
 	return core.View{
-		Style:    core.Style{FlexGrow: 1, FlexShrink: 1},
+		Style:    core.Style{FlexGrow: 1},
 		Children: []core.Node{head, body, list},
 	}
 }

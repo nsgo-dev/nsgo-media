@@ -245,7 +245,7 @@ func row(testID, title, detail string, last bool, control core.Node) core.Node {
 		class += " border-b border-border"
 	}
 	return core.View{TestID: testID, Class: class, Children: []core.Node{
-		core.View{Class: "flex-1 gap-0.5", Style: core.Style{FlexShrink: 1}, Children: text},
+		core.View{Class: "flex-1 gap-0.5", Children: text},
 		core.View{Class: "flex-row items-center gap-2", Children: []core.Node{control}},
 	}}
 }
@@ -271,7 +271,7 @@ func banner(testID string, warn bool, icon func() *core.SVG, title, message stri
 	text = append(text, core.Text{Content: message, Class: "text-[13px] " + ink})
 	children := []core.Node{
 		core.Icon{SVG: icon(), Class: "mt-0.5 size-4 " + tint},
-		core.View{Class: "flex-1 gap-0.5", Style: core.Style{FlexShrink: 1}, Children: text},
+		core.View{Class: "flex-1 gap-0.5", Children: text},
 	}
 	if action != nil {
 		children = append(children, action)

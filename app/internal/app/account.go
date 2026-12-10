@@ -121,7 +121,7 @@ func (sh *shell) accountRow(cx *core.Scope, p *plugin.Plugin) core.Node {
 		if status != "" {
 			text = append(text, core.Text{Content: status, Class: "text-xs text-muted-foreground"})
 		}
-		children := []core.Node{lead, core.View{Class: "flex-1", Style: core.Style{FlexShrink: 1}, Children: text}}
+		children := []core.Node{lead, core.View{Class: "flex-1", Children: text}}
 		if action != nil {
 			children = append(children, action)
 		}

@@ -270,7 +270,7 @@ func (sh *shell) updateContent(cx *core.Scope, p *plugin.Plugin, u *update, conf
 	head := func(title, sub string) core.Node {
 		return core.View{Class: "flex-row items-center gap-3.5", Children: []core.Node{
 			tile(p.Name(), "size-12 rounded-2xl shadow-md", "text-xl", colorsOf(u.id)),
-			core.View{Class: "flex-1 gap-0.5", Style: core.Style{FlexShrink: 1}, Children: []core.Node{
+			core.View{Class: "flex-1 gap-0.5", Children: []core.Node{
 				core.Text{TestID: "update-title", Content: title, Class: "text-[17px] font-bold text-foreground"},
 				core.Text{Content: sub, MaxLines: 1, Class: "text-xs text-muted-foreground"},
 			}},
@@ -300,7 +300,7 @@ func (sh *shell) updateContent(cx *core.Scope, p *plugin.Plugin, u *update, conf
 				head(locales.CannotUpdate(cx, p.Name()), locales.StaysInstalled(cx, have)),
 				core.View{TestID: "update-error", Class: "flex-row gap-2.5 rounded-xl border border-error-line bg-error-soft px-4 py-3.5", Children: []core.Node{
 					core.Icon{SVG: lucide.CircleAlert(), Class: "size-4 text-error-icon"},
-					core.Text{Content: installError(cx, failed), Class: "flex-1 text-[13px] leading-relaxed text-error-ink", Style: core.Style{FlexShrink: 1}},
+					core.Text{Content: installError(cx, failed), Class: "flex-1 text-[13px] leading-relaxed text-error-ink"},
 				}},
 			}
 		default:
@@ -401,7 +401,7 @@ func (sh *shell) updateBanner(cx *core.Scope, p *plugin.Plugin) core.Node {
 		}
 		return core.View{TestID: "update-banner", Class: "flex-row items-center gap-3 rounded-xl bg-accent/[0.08] px-4 py-3", Children: []core.Node{
 			core.Icon{SVG: lucide.CircleArrowUp(), Class: "size-5 text-accent"},
-			core.View{Class: "flex-1 gap-0.5", Style: core.Style{FlexShrink: 1}, Children: []core.Node{
+			core.View{Class: "flex-1 gap-0.5", Children: []core.Node{
 				core.Text{Content: locales.VersionAvailable(cx, u.version()), Class: "text-[13px] font-semibold text-foreground"},
 				core.Text{Content: locales.Released(cx, u.release.Published), Class: "text-xs text-muted-foreground"},
 			}},
@@ -469,7 +469,7 @@ func (sh *shell) checkFailed(cx *core.Scope) core.Node {
 		}
 		return core.View{TestID: "check-failed", Class: "flex-row items-center gap-2.5 rounded-xl border border-warn-line bg-warn-soft px-3.5 py-2.5", Children: []core.Node{
 			core.Icon{SVG: lucide.CloudOff(), Class: "size-4 text-warn-icon"},
-			core.Text{Content: locales.CouldNotCheck(cx, reason), Class: "flex-1 text-[13px] text-warn-ink", Style: core.Style{FlexShrink: 1}},
+			core.Text{Content: locales.CouldNotCheck(cx, reason), Class: "flex-1 text-[13px] text-warn-ink"},
 			ui.Button{TestID: "check-again", Text: locales.Retry(cx), Variant: ui.ButtonGhost, Size: ui.SizeSmall, OnPress: func() { sh.checkNow() }},
 		}}
 	})

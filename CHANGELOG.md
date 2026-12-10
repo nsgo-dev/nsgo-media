@@ -40,7 +40,7 @@
 
 ### Changed
 
-- The module path is `github.com/nsgo-dev/nsgo-media`, which was `github.com/oneo-me/nsgo-media`; it requires NSGo v0.4.0, and installs with `go get`.
+- The module path is `github.com/nsgo-dev/nsgo-media`, which was `github.com/oneo-me/nsgo-media`; it requires NSGo v0.5.0, and installs with `go get`.
 
 ### Removed
 

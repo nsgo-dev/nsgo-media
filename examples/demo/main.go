@@ -86,7 +86,7 @@ func Root(cx *core.Scope) core.Node {
 				Player:  p,
 				FitFunc: fit.Get,
 				TestID:  "video",
-				Style:   core.Style{FlexGrow: 1, FlexShrink: 1},
+				Style:   core.Style{FlexGrow: 1},
 				Children: []core.Node{
 					tapToPlay(p, touch),
 					bitmapSubtitles(cx, p, fit.Get),

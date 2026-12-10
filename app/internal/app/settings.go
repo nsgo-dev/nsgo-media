@@ -57,7 +57,7 @@ func (sh *shell) settingsPage(cx *core.Scope) core.Node {
 func page(testID string, children ...core.Node) core.Node {
 	return ui.ScrollView{
 		TestID:       testID,
-		Style:        core.Style{FlexGrow: 1, FlexShrink: 1},
+		Style:        core.Style{FlexGrow: 1},
 		ContentStyle: core.Style{Padding: core.Symmetric(24, 28), AlignItems: core.AlignCenter},
 		Children: []core.Node{core.View{
 			Style:    core.Style{Width: core.Pct(100), MaxWidth: core.Pt(680), Gap: 24},
@@ -199,7 +199,7 @@ func (sh *shell) pluginRow(cx *core.Scope, p *plugin.Plugin, last func() bool) c
 				}
 				return ""
 			}, Children: []core.Node{tile(p.Name(), "size-9 rounded-xl", "text-[15px]", colorsOf(id))}},
-			core.View{Class: "flex-1 gap-0.5", Style: core.Style{FlexShrink: 1}, Children: []core.Node{
+			core.View{Class: "flex-1 gap-0.5", Children: []core.Node{
 				core.View{Class: "flex-row items-center gap-2", Children: []core.Node{
 					core.Text{Content: p.Name(), MaxLines: 1, ClassFunc: func() string {
 						if off() {
@@ -211,7 +211,7 @@ func (sh *shell) pluginRow(cx *core.Scope, p *plugin.Plugin, last func() bool) c
 				}},
 				core.View{Class: "flex-row items-center gap-1", Children: []core.Node{
 					core.Icon{SVG: icon(), Class: "size-3 text-faint-ink"},
-					core.Text{TestID: "plugin-source-" + id, Content: from, MaxLines: 1, Class: "text-xs text-muted-foreground", Style: core.Style{FlexShrink: 1}},
+					core.Text{TestID: "plugin-source-" + id, Content: from, MaxLines: 1, Class: "text-xs text-muted-foreground", Style: core.Style{FlexShrink: core.Shrink(1)}},
 				}},
 			}},
 			sh.updatePill(cx, p),
@@ -246,14 +246,14 @@ func (sh *shell) refusedRow(cx *core.Scope, r *refusal, last func() bool) core.N
 		},
 		Children: []core.Node{
 			tile(name, "size-9 rounded-xl", "text-[15px]", greyTile),
-			core.View{Class: "flex-1 gap-0.5", Style: core.Style{FlexShrink: 1}, Children: []core.Node{
+			core.View{Class: "flex-1 gap-0.5", Children: []core.Node{
 				core.View{Class: "flex-row items-center gap-2", Children: []core.Node{
 					core.Text{Content: name, MaxLines: 1, Class: "text-[13px] font-semibold text-foreground"},
 					core.Text{Content: r.version, Class: "text-xs text-faint-ink"},
 				}},
 				core.View{Class: "flex-row items-center gap-1", Children: []core.Node{
 					core.Icon{SVG: lucide.Folder(), Class: "size-3 text-faint-ink"},
-					core.Text{Content: r.where(sh), MaxLines: 1, Class: "text-xs text-muted-foreground", Style: core.Style{FlexShrink: 1}},
+					core.Text{Content: r.where(sh), MaxLines: 1, Class: "text-xs text-muted-foreground", Style: core.Style{FlexShrink: core.Shrink(1)}},
 				}},
 			}},
 			core.View{Class: "h-6 flex-row items-center gap-1 rounded-full bg-warn-soft px-2.5", Children: []core.Node{
@@ -442,12 +442,12 @@ func (sh *shell) pluginPage(cx *core.Scope, p *plugin.Plugin) core.Node {
 	if p.Builtin {
 		line = append(line, core.Text{Content: locales.BuiltIntoApp(cx), Class: "text-[13px] text-muted-foreground"})
 	} else {
-		source := core.Node(core.Text{Content: from, MaxLines: 1, Class: "text-[13px] font-medium text-muted-foreground", Style: core.Style{FlexShrink: 1}})
+		source := core.Node(core.Text{Content: from, MaxLines: 1, Class: "text-[13px] font-medium text-muted-foreground", Style: core.Style{FlexShrink: core.Shrink(1)}})
 		if r, ok := sh.library.releaseOf(p); ok {
 			// The repository opens in the browser.
 			source = core.Text{TestID: "repository-link", Content: r.Repo, MaxLines: 1, Role: core.RoleLink, Label: r.Repo,
 				OnPress: func(core.PressEvent) { cx.OpenURL("https://github.com/"+r.Repo, nil) },
-				Class:   "text-[13px] font-medium text-accent", Style: core.Style{FlexShrink: 1, Cursor: core.CursorPointer}}
+				Class:   "text-[13px] font-medium text-accent", Style: core.Style{FlexShrink: core.Shrink(1), Cursor: core.CursorPointer}}
 		}
 		line = append(line,
 			core.Text{Content: locales.VersionN(cx, p.Manifest.Version), Class: "text-[13px] text-muted-foreground"},
@@ -459,7 +459,7 @@ func (sh *shell) pluginPage(cx *core.Scope, p *plugin.Plugin) core.Node {
 	children := []core.Node{
 		core.View{Class: "flex-row items-center gap-4", Children: []core.Node{
 			tile(p.Name(), "size-14 rounded-2xl shadow-md", "text-2xl", colorsOf(id)),
-			core.View{Class: "flex-1 gap-1", Style: core.Style{FlexShrink: 1}, Children: []core.Node{
+			core.View{Class: "flex-1 gap-1", Children: []core.Node{
 				core.Text{Content: p.Name(), Class: "text-xl font-bold text-foreground"},
 				core.View{Class: "flex-row items-center gap-1.5", Children: line},
 			}},
@@ -527,7 +527,7 @@ func (sh *shell) refusedPage(cx *core.Scope, r *refusal) core.Node {
 	}
 	line = append(line,
 		core.Icon{SVG: lucide.Folder(), Class: "size-3.5 text-faint-ink"},
-		core.Text{Content: r.where(sh), MaxLines: 1, Class: "text-[13px] font-medium text-muted-foreground", Style: core.Style{FlexShrink: 1}},
+		core.Text{Content: r.where(sh), MaxLines: 1, Class: "text-[13px] font-medium text-muted-foreground", Style: core.Style{FlexShrink: core.Shrink(1)}},
 	)
 	why := r.err.Error()
 	var tooNew *plugin.TooNewError
@@ -537,7 +537,7 @@ func (sh *shell) refusedPage(cx *core.Scope, r *refusal) core.Node {
 	return page("plugin-page",
 		core.View{Class: "flex-row items-center gap-4", Children: []core.Node{
 			tile(name, "size-14 rounded-2xl", "text-2xl", greyTile),
-			core.View{Class: "flex-1 gap-1", Style: core.Style{FlexShrink: 1}, Children: []core.Node{
+			core.View{Class: "flex-1 gap-1", Children: []core.Node{
 				core.Text{Content: name, Class: "text-xl font-bold text-foreground"},
 				core.View{Class: "flex-row items-center gap-1.5", Children: line},
 			}},

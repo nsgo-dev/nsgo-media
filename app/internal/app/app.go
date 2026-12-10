@@ -167,7 +167,7 @@ func (a App) Render(cx *core.Scope) core.Node {
 			Busy: func() bool { return pl.playing.Get() != nil }})
 	}
 	return core.View{
-		Style:           core.Style{FlexGrow: 1, FlexShrink: 1},
+		Style:           core.Style{FlexGrow: 1},
 		OnFileDragEnter: func() { sh.dragging.Set(true) },
 		OnFileDragLeave: func() { sh.dragging.Set(false) },
 		OnFileDrop: func(uris []string) {
@@ -180,7 +180,7 @@ func (a App) Render(cx *core.Scope) core.Node {
 			}
 		},
 		Children: []core.Node{
-			core.View{TestID: "shell", Class: "flex-row", Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{
+			core.View{TestID: "shell", Class: "flex-row", Style: core.Style{FlexGrow: 1}, Children: []core.Node{
 				sh.rail(cx),
 				sh.content(cx, pl),
 			}},
@@ -491,13 +491,13 @@ func (sh *shell) active() []*plugin.Plugin {
 func (sh *shell) content(cx *core.Scope, pl *player) core.Node {
 	return core.View{
 		TestID: "content",
-		Style:  core.Style{FlexGrow: 1, FlexShrink: 1},
+		Style:  core.Style{FlexGrow: 1},
 		Children: []core.Node{core.Each(sh.visited.Get, func(k string) string { return k }, func(cx *core.Scope, item func() string, _ func() int) core.Node {
 			key := item()
 			return core.View{
 				StyleFunc: func() core.Style {
 					if sh.area.Get() == key {
-						return core.Style{FlexGrow: 1, FlexShrink: 1}
+						return core.Style{FlexGrow: 1}
 					}
 					return core.Style{Display: core.DisplayNone}
 				},
@@ -517,7 +517,7 @@ func (sh *shell) areaView(cx *core.Scope, pl *player, key string) core.Node {
 		return core.View{
 			StyleFunc: func() core.Style {
 				if index() == len(st.Get())-1 {
-					return core.Style{FlexGrow: 1, FlexShrink: 1}
+					return core.Style{FlexGrow: 1}
 				}
 				return core.Style{Display: core.DisplayNone}
 			},
@@ -525,9 +525,9 @@ func (sh *shell) areaView(cx *core.Scope, pl *player, key string) core.Node {
 		}
 	})
 	if !inPlugin {
-		return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{pages}}
+		return core.View{Style: core.Style{FlexGrow: 1}, Children: []core.Node{pages}}
 	}
-	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{
+	return core.View{Style: core.Style{FlexGrow: 1}, Children: []core.Node{
 		pages,
 		core.Dynamic(func(cx *core.Scope) core.Node {
 			if p := sh.pluginOf(key); p != nil {
@@ -546,7 +546,7 @@ func (sh *shell) routeView(cx *core.Scope, pl *player, st *core.Signal[[]route],
 	if inPlugin && (r.kind == routeHome || r.kind == routeVideo) {
 		return page
 	}
-	style := core.Style{FlexGrow: 1, FlexShrink: 1}
+	style := core.Style{FlexGrow: 1}
 	if inPlugin {
 		style.Padding = core.Edges{Top: pluginBarHeight}
 	}
@@ -674,7 +674,7 @@ func field(icon func() *core.SVG, in ui.Input, more ...core.Node) core.Node {
 	for _, m := range more {
 		children = append(children, core.View{Class: "absolute top-0 right-3 bottom-0 justify-center", Children: []core.Node{m}})
 	}
-	return core.View{Class: "flex-1", Style: core.Style{FlexShrink: 1}, Children: children}
+	return core.View{Class: "flex-1", Children: children}
 }
 
 // player is the player page over the window and what it plays: a local
