@@ -17,7 +17,7 @@ import (
 // and iOS frameworks are published under, which nsgo-natives.yaml downloads
 // them from. Its assets never change: libraries built again, or published
 // for another target, go out under a new tag.
-const releaseTag = "ffmpeg-" + FFmpegVersion + "-5"
+const releaseTag = "ffmpeg-" + FFmpegVersion + "-1"
 
 // releaseRepo is the repository releaseTag is a release of.
 const releaseRepo = "nsgo-dev/nsgo-media"
