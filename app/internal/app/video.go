@@ -47,7 +47,7 @@ func (sh *shell) videoPage(cx *core.Scope, r route) core.Node {
 			} else {
 				shown = sh.failure(cx, p, err, load)
 			}
-			return belowBar(core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{
+			return belowBar(core.View{Style: core.Style{FlexGrow: 1}, Children: []core.Node{
 				sh.subpageBar(cx, func() string { return r.title }),
 				shown,
 			}})
@@ -209,7 +209,7 @@ func (sh *shell) videoDetails(cx *core.Scope, p *plugin.Plugin, v *plugin.Video)
 	}
 	return ui.ScrollView{
 		TestID:       "video-page",
-		Style:        core.Style{FlexGrow: 1, FlexShrink: 1},
+		Style:        core.Style{FlexGrow: 1},
 		ContentStyle: core.Style{Padding: core.Edges{Bottom: 24}, Gap: 8},
 		Children:     children,
 	}
@@ -248,7 +248,7 @@ func (sh *shell) partRow(cx *core.Scope, p *plugin.Plugin, v *plugin.Video, i in
 			core.View{Class: "h-7 min-w-9 items-center justify-center rounded-lg bg-chip px-1.5 group-selected:bg-accent", Children: []core.Node{
 				core.Text{Content: number, Class: "text-xs font-semibold text-muted-foreground group-selected:text-white"},
 			}},
-			core.View{Class: "flex-1 gap-0.5", Style: core.Style{FlexShrink: 1}, Children: text},
+			core.View{Class: "flex-1 gap-0.5", Children: text},
 			core.Show{When: current, Then: func(*core.Scope) core.Node {
 				return core.Icon{SVG: lucide.AudioLines(), Class: "size-4 text-accent"}
 			}},

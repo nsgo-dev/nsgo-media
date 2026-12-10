@@ -122,7 +122,7 @@ func (sh *shell) followingPage(cx *core.Scope, p *plugin.Plugin) core.Node {
 			OnChange: status.Set,
 		}
 	})
-	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{
+	return core.View{Style: core.Style{FlexGrow: 1}, Children: []core.Node{
 		core.Show{
 			When: func() bool { return len(statuses(plugins)) > 1 },
 			Then: func(*core.Scope) core.Node {

@@ -143,7 +143,7 @@ func (sh *shell) fromGitHubDialog(cx *core.Scope) core.Node {
 								}
 								return core.View{Class: "flex-row items-start gap-1.5", Children: []core.Node{
 									core.Icon{SVG: icon(), Class: "mt-px size-3.5 " + ink},
-									core.Text{TestID: "from-github-error", Content: installError(cx, st.err), Class: "flex-1 text-xs " + ink, Style: core.Style{FlexShrink: 1}},
+									core.Text{TestID: "from-github-error", Content: installError(cx, st.err), Class: "flex-1 text-xs " + ink},
 								}}
 							}
 							return nil

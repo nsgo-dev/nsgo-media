@@ -107,7 +107,7 @@ func (sh *shell) approve(cx *core.Scope, c *candidate, install, cancel func()) c
 	head := func(title string, sub core.Node) core.Node {
 		return core.View{Class: "flex-row items-center gap-3.5", Children: []core.Node{
 			tile(m.Name, "size-12 rounded-2xl shadow-md", "text-xl", colorsOf(m.ID)),
-			core.View{Class: "flex-1 gap-0.5", Style: core.Style{FlexShrink: 1}, Children: []core.Node{
+			core.View{Class: "flex-1 gap-0.5", Children: []core.Node{
 				core.Text{TestID: "install-title", Content: title, Class: "text-[17px] font-bold text-foreground"},
 				sub,
 			}},
@@ -123,7 +123,7 @@ func (sh *shell) approve(cx *core.Scope, c *candidate, install, cancel func()) c
 		}
 		return core.View{Class: "flex-row items-center gap-1", Children: []core.Node{
 			core.Icon{SVG: icon(), Class: "size-3 text-faint-ink"},
-			core.Text{Content: text, MaxLines: 1, Class: "text-xs text-muted-foreground", Style: core.Style{FlexShrink: 1}},
+			core.Text{Content: text, MaxLines: 1, Class: "text-xs text-muted-foreground", Style: core.Style{FlexShrink: core.Shrink(1)}},
 		}}
 	}
 	return core.Dynamic(func(cx *core.Scope) core.Node {
@@ -152,7 +152,7 @@ func (sh *shell) approve(cx *core.Scope, c *candidate, install, cancel func()) c
 				head(locales.CannotInstall(cx), core.Text{Content: sub, MaxLines: 1, Class: "text-xs text-muted-foreground"}),
 				core.View{TestID: "install-error", Class: "flex-row gap-2.5 rounded-xl border border-error-line bg-error-soft px-4 py-3.5", Children: []core.Node{
 					core.Icon{SVG: lucide.CircleAlert(), Class: "size-4 text-error-icon"},
-					core.Text{Content: installError(cx, st.err), Class: "flex-1 text-[13px] leading-relaxed text-error-ink", Style: core.Style{FlexShrink: 1}},
+					core.Text{Content: installError(cx, st.err), Class: "flex-1 text-[13px] leading-relaxed text-error-ink"},
 				}},
 			}
 		default:

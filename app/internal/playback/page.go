@@ -365,7 +365,7 @@ func (v *view) picture(bars func() bool) core.Node {
 	pv := player.View{
 		Player:   v.p,
 		TestID:   "video",
-		Style:    core.Style{FlexGrow: 1, FlexShrink: 1, Background: core.RGB(0x000000)},
+		Style:    core.Style{FlexGrow: 1, Background: core.RGB(0x000000)},
 		Children: []core.Node{subtitles(v.p, bars)},
 	}
 	if !v.pg.Window {
@@ -466,7 +466,7 @@ func (v *view) topBar(pin func()) core.Node {
 	closeButton.Desktop = core.DesktopViewProps{WindowDrag: core.WindowDragOff}
 	title := core.View{
 		Class:     "max-w-[520px] flex-row items-center gap-2 rounded-full border border-white/15 bg-black/30 py-1 pr-3",
-		StyleFunc: func() core.Style { return core.Style{FlexShrink: 1, MinWidth: core.Pt(0)} },
+		StyleFunc: func() core.Style { return core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)} },
 		ClassFunc: func() string {
 			if v.src().Badge == nil {
 				return "pl-3"
@@ -480,7 +480,7 @@ func (v *view) topBar(pin func()) core.Node {
 					return v.src().partTitle()
 				}
 				return v.src().title()
-			}, MaxLines: 1, Class: "text-xs font-medium text-white/95", Style: core.Style{FlexShrink: 1}},
+			}, MaxLines: 1, Class: "text-xs font-medium text-white/95", Style: core.Style{FlexShrink: core.Shrink(1)}},
 		},
 	}
 	children := []core.Node{closeButton, title, core.View{Class: "flex-1"}}

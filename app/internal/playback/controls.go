@@ -437,7 +437,7 @@ func choice(testID, label string, checked func() bool, choose func()) core.Node 
 // or else its number.
 func tracksPanel(cx *core.Scope, p *player.Player, place func() core.Style) core.Node {
 	column := func(title string, rows []core.Node) core.Node {
-		return core.View{Class: "flex-1 gap-0.5", Style: core.Style{FlexShrink: 1, MinWidth: core.Pt(0)}, Children: append([]core.Node{
+		return core.View{Class: "flex-1 gap-0.5", Style: core.Style{MinWidth: core.Pt(0)}, Children: append([]core.Node{
 			core.Text{Content: title, Class: "px-2.5 pt-1 pb-1 text-[11px] font-semibold text-white/50"},
 		}, rows...)}
 	}
@@ -502,7 +502,7 @@ func partsPanel(cx *core.Scope, src func() Source, menu *core.Signal[string], pg
 		}
 		children := []core.Node{
 			core.Text{Content: pt.Label, Class: label},
-			core.View{Class: "flex-1 gap-0.5", Style: core.Style{FlexShrink: 1}, Children: text},
+			core.View{Class: "flex-1 gap-0.5", Children: text},
 		}
 		if current {
 			children = append(children, core.Icon{SVG: lucide.AudioLines(), Class: "size-3.5 text-white"})
@@ -528,7 +528,7 @@ func partsPanel(cx *core.Scope, src func() Source, menu *core.Signal[string], pg
 		StyleFunc: menuGlass(cx, place),
 		Children: []core.Node{
 			core.Text{Content: locales.PartsN(cx, len(s.Parts)), Class: "px-2.5 pt-1 pb-1.5 text-xs font-semibold text-white"},
-			ui.ScrollView{Style: core.Style{FlexGrow: 1, FlexShrink: 1}, ContentStyle: core.Style{Gap: 4}, Children: rows},
+			ui.ScrollView{Style: core.Style{FlexGrow: 1}, ContentStyle: core.Style{Gap: 4}, Children: rows},
 		},
 	}
 }

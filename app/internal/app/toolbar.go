@@ -154,7 +154,7 @@ func (sh *shell) pluginBar(cx *core.Scope, p *plugin.Plugin) core.Node {
 	}
 	children := []core.Node{
 		core.Text{TestID: "plugin-name", Content: p.Name(), MaxLines: 1, Class: "text-[15px] font-semibold text-foreground"},
-		core.View{TestID: "tabs", Role: core.RoleTabList, Class: "flex-row items-center gap-1", Style: core.Style{FlexShrink: 1}, Children: tabs},
+		core.View{TestID: "tabs", Role: core.RoleTabList, Class: "flex-row items-center gap-1", Style: core.Style{FlexShrink: core.Shrink(1)}, Children: tabs},
 		core.View{Class: "flex-1"},
 	}
 	if p.Has(plugin.ExportSearch) {
@@ -164,7 +164,7 @@ func (sh *shell) pluginBar(cx *core.Scope, p *plugin.Plugin) core.Node {
 			OnPress:  func(core.PressEvent) { sh.startSearch() },
 			Desktop:  core.DesktopViewProps{WindowDrag: core.WindowDragOff},
 			Class:    "group h-8 w-[220px] flex-row items-center gap-2 rounded-lg border border-border bg-background/80 px-2.5 hover:border-faint-ink selected:border-accent/60",
-			Style:    core.Style{FlexShrink: 1},
+			Style:    core.Style{FlexShrink: core.Shrink(1)},
 			Children: []core.Node{
 				core.Icon{SVG: lucide.Search(), Class: "size-3.5 text-faint-ink group-selected:text-accent"},
 				core.Text{Content: locales.SearchTitle(cx, p.Name()), MaxLines: 1, Class: "flex-1 text-xs text-faint-ink"},

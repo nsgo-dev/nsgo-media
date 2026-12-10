@@ -13,7 +13,7 @@ In your app's directory:
 go get github.com/nsgo-dev/nsgo-media@v0.1.0
 ```
 
-It requires NSGo v0.4.0 or later, and moves your app onto it if it is older.
+It requires NSGo v0.5.0 or later, and moves your app onto it if it is older.
 
 The module was `github.com/oneo-me/nsgo-media` before v0.1.0. If your app imports that path, change its imports to `github.com/nsgo-dev/nsgo-media/...`, drop the `require` and `replace` lines of the old path from `go.mod`, and run the `go get` above. An app pinned to a version of the old path keeps building.
 

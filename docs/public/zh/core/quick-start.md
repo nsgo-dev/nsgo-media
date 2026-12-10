@@ -13,7 +13,7 @@ description: 把 NSGo Media 加进 NSGo 应用，准备好 FFmpeg 库，打开�
 go get github.com/nsgo-dev/nsgo-media@v0.1.0
 ```
 
-它需要 NSGo v0.4.0 或更高版本，应用的 NSGo 较旧时会随之升级。
+它需要 NSGo v0.5.0 或更高版本，应用的 NSGo 较旧时会随之升级。
 
 v0.1.0 之前，模块路径是 `github.com/oneo-me/nsgo-media`。如果应用导入的是这个路径，把导入改成 `github.com/nsgo-dev/nsgo-media/...`，删掉 `go.mod` 里旧路径的 `require` 和 `replace` 两行，再运行上面的 `go get`。钉在旧路径某个版本上的应用仍能构建。
 
