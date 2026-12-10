@@ -1,6 +1,6 @@
 # NSGo Media architecture
 
-NSGo Media is a Go module that NSGo apps import. A player reads a source with FFmpeg on its own workers. It decodes audio into the system's output and video into frames that a view draws at the display's pace. The app owns every control and reads the player's state as NSGo signals. The [roadmap](https://github.com/nsgo-dev/nsgo-media/issues/2), whose sub-issues are its stages, theirs the tasks by area and theirs the subtasks, orders what remains; the website shows it.
+NSGo Media is a Go module that NSGo apps import. A player reads a source with FFmpeg on its own workers. It decodes audio into the system's output and video into frames that a view draws at the display's pace. The app owns every control and reads the player's state as NSGo signals. The [roadmap](https://github.com/nsgo-dev/nsgo-media/issues/2), whose sub-issues are its stages, theirs the tasks by area and theirs the subtasks, orders what remains.
 
 ## Code map
 
@@ -14,10 +14,9 @@ NSGo Media is a Go module that NSGo apps import. A player reads a source with FF
 | `internal/pipeline` | HTTP and HLS and DASH resources read in Go, choosing the variant, demuxing, bounded packet queues, decoders and their hardware fallback, the frame queue, hardware pictures shared with the views (D3D11 textures through `syscall`, VAAPI's DMA-BUFs through libva), the history for stepping backward, snapshots and the clock |
 | `internal/audioout` | Audio output, one backend per target: CoreAudio on macOS, WASAPI on Windows, PulseAudio on Linux, whose package its `nsgo-natives.yaml` names, each with PCM and an IEC 61937 stream for passthrough; CoreAudio's AudioQueue for PCM on iOS, and what iOS does to the output under the app |
 | `tools/ffmpeg` | The command that builds FFmpeg's LGPL shared libraries for each desktop target, and frameworks for iOS, at the pinned version, and writes the files of the release they are published in and the manifest declaring them |
-| `internal/stats` | Counting the demo's and NSGo Player's use in the website's Umami, tagged `demo` and `app` beside the site's `website`: a pageview per page and heartbeats while in use, with a random install ID; `nsgo dev` builds and tests send nothing |
+| `internal/stats` | Counting the demo's and NSGo Player's use in NSGo Media's Umami website, tagged `demo` and `app`: a pageview per page and heartbeats while in use, with a random install ID; `nsgo dev` builds and tests send nothing |
 | `examples/demo` | A player app with its own controls, showing how an app drives the core |
 | `app` | NSGo Player, the first-party desktop app on plugins, a Go module of its own ([NSGo Player](docs/app.md)) |
-| `website` | The official site, Astro with Starlight, whose docs it reads from `docs/public/<language>/` and GitHub Pages serves at media.nsgo.dev |
 
 ## Boundaries
 
