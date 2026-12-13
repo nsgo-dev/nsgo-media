@@ -1,207 +1,207 @@
 # Written by go run ./tools/ffmpeg -natives: the FFmpeg libraries and
-# frameworks NSGo's tool puts into an app, published as release ffmpeg-9.0.2-5,
+# frameworks NSGo's tool puts into an app, published as release ffmpeg-9.1-1,
 # and the Linux packages they need.
 version: 2
 libraries:
   macos_arm64:
     - name: libavutil.61.dylib
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/macos_arm64-libavutil.61.dylib
-      sha256: "7d4c4a3c261592b3c656679c4b1c635fc8f40f01ecd84134a0af926c60cfbaf1"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/macos_arm64-libavutil.61.dylib
+      sha256: "ac19555ebd10b332851f420923817e3e4a1038d38dde79a24d9a10d400634e67"
       licenses: [notices/COPYING.LGPLv2.1, notices/macos_arm64/NOTICE-BUILD.txt]
     - name: libswresample.7.dylib
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/macos_arm64-libswresample.7.dylib
-      sha256: "f20bedb284d7f72cc914ba12e5121fe813ddf0861375ddf18abfc1d8a997810c"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/macos_arm64-libswresample.7.dylib
+      sha256: "23488c87567c09264cf1a2cb2ccc328a58c95b245bb0fe28b1215f3a1efab112"
       licenses: [notices/COPYING.LGPLv2.1, notices/macos_arm64/NOTICE-BUILD.txt]
     - name: libswscale.10.dylib
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/macos_arm64-libswscale.10.dylib
-      sha256: "0700235d90983bb4f4601577d428d9594ef64e81d3a4ca981e4ddcb323c657c1"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/macos_arm64-libswscale.10.dylib
+      sha256: "296c2f6da9553f418736138a207f4d3eeff8054cb8c27a5e2e011fc380b93dd9"
       licenses: [notices/COPYING.LGPLv2.1, notices/macos_arm64/NOTICE-BUILD.txt]
     - name: libavcodec.63.dylib
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/macos_arm64-libavcodec.63.dylib
-      sha256: "fe7431271b8d4587adace8a44e16054a153493e9aaca48c1c0a16e47ac5358b6"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/macos_arm64-libavcodec.63.dylib
+      sha256: "4815e1792ab7f419e47161eab791c027b5a1252656fa059709add2949b2dbeae"
       licenses: [notices/COPYING.LGPLv2.1, notices/macos_arm64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame]
     - name: libavformat.63.dylib
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/macos_arm64-libavformat.63.dylib
-      sha256: "3a5d224abc6ad29a6da51bda12b333abf53b6e3e8f6f6051676f401e4e724c2c"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/macos_arm64-libavformat.63.dylib
+      sha256: "70b98e8b18ba9eedcc6549d89dfe59542b5ee11c41b558490ffa3ec1d33b143a"
       licenses: [notices/COPYING.LGPLv2.1, notices/macos_arm64/NOTICE-BUILD.txt, notices/COPYING.libxml2, notices/NOTICE-ffmpeg.patch]
     - name: libavfilter.12.dylib
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/macos_arm64-libavfilter.12.dylib
-      sha256: "c273373a721c65d88685d868501adb723d16e5225603cdab73b5b6594fdd2416"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/macos_arm64-libavfilter.12.dylib
+      sha256: "3b7b2ec6b723114418f69a270010ea7520edc52147331a296b635100e9f63647"
       licenses: [notices/COPYING.LGPLv2.1, notices/macos_arm64/NOTICE-BUILD.txt]
   macos_x64:
     - name: libavutil.61.dylib
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/macos_x64-libavutil.61.dylib
-      sha256: "165a025a9f9b79c169cd0fc5f87f4acf93e7f48f2691c95b58433a5f2e14f0e1"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/macos_x64-libavutil.61.dylib
+      sha256: "919e71949df6bda09c9e947dfd97f8e04d15cf6914f18d8b0e1e3ee2e4b69eea"
       licenses: [notices/COPYING.LGPLv2.1, notices/macos_x64/NOTICE-BUILD.txt]
     - name: libswresample.7.dylib
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/macos_x64-libswresample.7.dylib
-      sha256: "a4eeb1fa84630a560808872cf4db678c6be3e759249f75b56c995904845c31a9"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/macos_x64-libswresample.7.dylib
+      sha256: "78ad3a30ab1a2ffa072f070bfe685e110dabda37925b9d0c0b976afdd8c84b76"
       licenses: [notices/COPYING.LGPLv2.1, notices/macos_x64/NOTICE-BUILD.txt]
     - name: libswscale.10.dylib
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/macos_x64-libswscale.10.dylib
-      sha256: "03b7d020c037c20f5718705df4911b96f19a9742be23edfa2aede6b89bd0f2e9"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/macos_x64-libswscale.10.dylib
+      sha256: "ccdfad954071606baf2bfb7b2edbfa2e09e79a157b4b246b223dad4e64c3787a"
       licenses: [notices/COPYING.LGPLv2.1, notices/macos_x64/NOTICE-BUILD.txt]
     - name: libavcodec.63.dylib
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/macos_x64-libavcodec.63.dylib
-      sha256: "6229c754a16f9048d47d84be051fbc466730d308cafde9e2d84cfa634892ce6b"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/macos_x64-libavcodec.63.dylib
+      sha256: "431a9867c5038337b7c0897f1cba7d667c8ee1c523fbfb14a38e54d9fb3ea49b"
       licenses: [notices/COPYING.LGPLv2.1, notices/macos_x64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame]
     - name: libavformat.63.dylib
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/macos_x64-libavformat.63.dylib
-      sha256: "38b48dc63dd463cfda46fc1d0ad33843e69f2d39946762267b98f823bda426ba"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/macos_x64-libavformat.63.dylib
+      sha256: "55555ecd407ed52b37bc74303719a36dd25e44d1bed32fa2bfb003671628812a"
       licenses: [notices/COPYING.LGPLv2.1, notices/macos_x64/NOTICE-BUILD.txt, notices/COPYING.libxml2, notices/NOTICE-ffmpeg.patch]
     - name: libavfilter.12.dylib
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/macos_x64-libavfilter.12.dylib
-      sha256: "ed1eb3c373535c2c7c0689c96f37086535711818f1b91dfbb136a45b844d948b"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/macos_x64-libavfilter.12.dylib
+      sha256: "c8e02ba1cde79dcf9ebd268a6679812ff11989be16aa020299ab8d1d21742900"
       licenses: [notices/COPYING.LGPLv2.1, notices/macos_x64/NOTICE-BUILD.txt]
   windows_arm64:
     - name: avutil-61.dll
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/windows_arm64-avutil-61.dll
-      sha256: "36d0150badd82b46a8bf968cc1fa7d041b68d55af23987ad39cd4be4084facc6"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/windows_arm64-avutil-61.dll
+      sha256: "43758e372e025b95576fd96279dcf1ce58802c83463e92a1f91938e5ee884eb2"
       licenses: [notices/COPYING.LGPLv2.1, notices/windows_arm64/NOTICE-BUILD.txt]
     - name: swresample-7.dll
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/windows_arm64-swresample-7.dll
-      sha256: "1be4f010fc29f8fc55e61b51a119dcc199f283e622d87bbe3f0e92424198407b"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/windows_arm64-swresample-7.dll
+      sha256: "843f86c76c43136083e4d36b8be906cec92a3013cd75de21030ddd7659877223"
       licenses: [notices/COPYING.LGPLv2.1, notices/windows_arm64/NOTICE-BUILD.txt]
     - name: swscale-10.dll
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/windows_arm64-swscale-10.dll
-      sha256: "f577b4d03871e281894aebefbae254a13a0cb39d32f045fea4f86161eb68f884"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/windows_arm64-swscale-10.dll
+      sha256: "18a02982cb894bf5e3ae073b8a4b00a640be4cb50aee1968f014b020d06d7408"
       licenses: [notices/COPYING.LGPLv2.1, notices/windows_arm64/NOTICE-BUILD.txt]
     - name: avcodec-63.dll
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/windows_arm64-avcodec-63.dll
-      sha256: "eac781c3364ba4af949570c53909eeaf69ad13b4d42d9e6466e8ecc4b43015d7"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/windows_arm64-avcodec-63.dll
+      sha256: "ce037488102342d740806b46903c1acd47c0fa966499878d47ba100cd4d0db6b"
       licenses: [notices/COPYING.LGPLv2.1, notices/windows_arm64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame]
     - name: avformat-63.dll
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/windows_arm64-avformat-63.dll
-      sha256: "317870a9cd69dcec8112bd356a77b6c360e6479de12ec49dfbb612b2bc1715f0"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/windows_arm64-avformat-63.dll
+      sha256: "a5ec366e295ab88042308c25e9771d49b1721fa21f63336d1e229ab742e87aac"
       licenses: [notices/COPYING.LGPLv2.1, notices/windows_arm64/NOTICE-BUILD.txt, notices/COPYING.libxml2, notices/NOTICE-ffmpeg.patch]
     - name: avfilter-12.dll
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/windows_arm64-avfilter-12.dll
-      sha256: "4c992d48b952c11185242b1c64518b5208f5e0872bf6d07fc664075ea054ec9f"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/windows_arm64-avfilter-12.dll
+      sha256: "774017dbcf9f91c3d29a475d3ea2cd9462ceb82c75366629f67d378edbd3309a"
       licenses: [notices/COPYING.LGPLv2.1, notices/windows_arm64/NOTICE-BUILD.txt]
   windows_x64:
     - name: avutil-61.dll
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/windows_x64-avutil-61.dll
-      sha256: "cc114bd9fa3ac6e21ba2152873c616e3ddb88ffa05189095eac6233a2dc29f38"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/windows_x64-avutil-61.dll
+      sha256: "1e9766bf4b138c27ba843f188f1b95a21aff9611f3611acf558c16114fb1ab1c"
       licenses: [notices/COPYING.LGPLv2.1, notices/windows_x64/NOTICE-BUILD.txt]
     - name: swresample-7.dll
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/windows_x64-swresample-7.dll
-      sha256: "10511c4cd187c2487b0f08ffa86c641c3bb2f4612f5ad85c4e8764653bd53683"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/windows_x64-swresample-7.dll
+      sha256: "61a6219106b5f88f8d53fe2d0bff2ed4b87485bb42df33695529f1720371775c"
       licenses: [notices/COPYING.LGPLv2.1, notices/windows_x64/NOTICE-BUILD.txt]
     - name: swscale-10.dll
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/windows_x64-swscale-10.dll
-      sha256: "f930f70f6f968c9879cfc328280581f8107abd20b5e815909101bc22d7e76d8f"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/windows_x64-swscale-10.dll
+      sha256: "6f1119ab3e0ee9c7964327f4f814384bf7380cd5ec285181f0596dd30943185b"
       licenses: [notices/COPYING.LGPLv2.1, notices/windows_x64/NOTICE-BUILD.txt]
     - name: avcodec-63.dll
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/windows_x64-avcodec-63.dll
-      sha256: "f2af63e58f2b47c658baac707201e2b5ed12b4d67e5668dd78b3a33e366e7f96"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/windows_x64-avcodec-63.dll
+      sha256: "90fef6a7eef3c1faef52e7e0639a238a5bccf2dc8deb9a69a23704c595310cb9"
       licenses: [notices/COPYING.LGPLv2.1, notices/windows_x64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame, notices/COPYING.libvpl]
     - name: avformat-63.dll
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/windows_x64-avformat-63.dll
-      sha256: "5298b554d30517afdb12a75cd83cc55274bf21e594ca001383474bba2c7ce934"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/windows_x64-avformat-63.dll
+      sha256: "47aaf14680ad01b73534fee08479d67d304271670a67ff0829af9505707476d1"
       licenses: [notices/COPYING.LGPLv2.1, notices/windows_x64/NOTICE-BUILD.txt, notices/COPYING.libxml2, notices/NOTICE-ffmpeg.patch]
     - name: avfilter-12.dll
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/windows_x64-avfilter-12.dll
-      sha256: "905c4a9fe36237420e0d0388ee185c006f7e0ff08f530f86444802deaba9ee93"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/windows_x64-avfilter-12.dll
+      sha256: "772b521cbd3d6c14e19bd9f4c3f6d78e0f7d0c87606deac219462a50ad678898"
       licenses: [notices/COPYING.LGPLv2.1, notices/windows_x64/NOTICE-BUILD.txt]
   linux_arm64:
     - name: libavutil.so.61
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/linux_arm64-libavutil.so.61
-      sha256: "821565708987e50afad97f12f7b78e6ce2506c9f5cd9494a7d622dfd250017e2"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/linux_arm64-libavutil.so.61
+      sha256: "a41d0af3bd47960b2596b040a8a95c809bc9518adf2b4c109578b4d41847262f"
       licenses: [notices/COPYING.LGPLv2.1, notices/linux_arm64/NOTICE-BUILD.txt]
     - name: libswresample.so.7
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/linux_arm64-libswresample.so.7
-      sha256: "90609b0ec13f513ac63d3aed1dee022509dee5d79867802df26b4b9ef1a3665e"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/linux_arm64-libswresample.so.7
+      sha256: "91789e17475042da25a5bce4184ae888d13e6fad8df002f017c7da381927dff5"
       licenses: [notices/COPYING.LGPLv2.1, notices/linux_arm64/NOTICE-BUILD.txt]
     - name: libswscale.so.10
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/linux_arm64-libswscale.so.10
-      sha256: "1c79823b94f99fa8c569f1c2c1f51b8d626bd06c7e9dd9f82cd6ec9e362e2d08"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/linux_arm64-libswscale.so.10
+      sha256: "f688e9ae6ea84856d07d4ebbbb29e88cab884da0d8c4b905e1d9ea89bb561392"
       licenses: [notices/COPYING.LGPLv2.1, notices/linux_arm64/NOTICE-BUILD.txt]
     - name: libavcodec.so.63
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/linux_arm64-libavcodec.so.63
-      sha256: "f0813ff4775f55f81e65471897e89e066b9d9e164c632540eaa473f31194e2a7"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/linux_arm64-libavcodec.so.63
+      sha256: "951a7f7cdff803d4cee92c37916f2bfac3642e29f95707fd1ad4b807c46d2756"
       licenses: [notices/COPYING.LGPLv2.1, notices/linux_arm64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame, notices/COPYING.openh264]
     - name: libavformat.so.63
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/linux_arm64-libavformat.so.63
-      sha256: "ceb8b21809903382cff5e2143c1e5bad1952a2260f402c8043391938826af216"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/linux_arm64-libavformat.so.63
+      sha256: "f72a95a7166bcc5e1e4d685653caac4f48bdcc59619b91e93addd8d4e1c95913"
       licenses: [notices/COPYING.LGPLv2.1, notices/linux_arm64/NOTICE-BUILD.txt, notices/COPYING.libxml2, notices/NOTICE-ffmpeg.patch]
     - name: libavfilter.so.12
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/linux_arm64-libavfilter.so.12
-      sha256: "b6975acb6c015f2f2af5eae04ac9219d7d361d67529621c608f895c26a2d5f5f"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/linux_arm64-libavfilter.so.12
+      sha256: "5f185763f088ee96fd42105b2d441f7a106748f0f9fbb946dece29f4dc5013c9"
       licenses: [notices/COPYING.LGPLv2.1, notices/linux_arm64/NOTICE-BUILD.txt]
   linux_x64:
     - name: libavutil.so.61
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/linux_x64-libavutil.so.61
-      sha256: "f085e69a39316d3053f894b9afa6ae9990f0ee695965f79f472da4fa7ab677a6"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/linux_x64-libavutil.so.61
+      sha256: "9734d3a3f43c00ddb30af50a4e32867d89fcae1de83fd8ea899d55102a7c17f1"
       licenses: [notices/COPYING.LGPLv2.1, notices/linux_x64/NOTICE-BUILD.txt]
     - name: libswresample.so.7
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/linux_x64-libswresample.so.7
-      sha256: "47021605c741696ebe28d06580076d50e3e5dccb4cffd3590156e7436e400ba1"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/linux_x64-libswresample.so.7
+      sha256: "420fa2ab62e47b48a6a130722ca09b3b746e068478d7abb02ee09846de6c6cda"
       licenses: [notices/COPYING.LGPLv2.1, notices/linux_x64/NOTICE-BUILD.txt]
     - name: libswscale.so.10
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/linux_x64-libswscale.so.10
-      sha256: "61670c0f1926bdb8c327f2b251b30bd87f2d5060140084c1b35a8ecfc18c5bf7"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/linux_x64-libswscale.so.10
+      sha256: "4f36f0a11058a118281d1363ad00d96beec9e34442e3bf1038dbfce3ac6d307e"
       licenses: [notices/COPYING.LGPLv2.1, notices/linux_x64/NOTICE-BUILD.txt]
     - name: libavcodec.so.63
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/linux_x64-libavcodec.so.63
-      sha256: "bb9eee3b91b2fc7c44b4ff84606501f3285e1eb497e7724603c8f6670893f5f2"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/linux_x64-libavcodec.so.63
+      sha256: "96a3dc2c484aefd3478ad41004527defebec5508f01045854eb17d1a77f3607d"
       licenses: [notices/COPYING.LGPLv2.1, notices/linux_x64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame, notices/COPYING.openh264]
     - name: libavformat.so.63
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/linux_x64-libavformat.so.63
-      sha256: "0507d2e0afb5b0e6c1f107d6778d7465c57316c55a8cd6bac3b6684e055730fd"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/linux_x64-libavformat.so.63
+      sha256: "1b233259601ab9e1b2408d198d5993596266f380583e3ea8fe6130b4b1234b69"
       licenses: [notices/COPYING.LGPLv2.1, notices/linux_x64/NOTICE-BUILD.txt, notices/COPYING.libxml2, notices/NOTICE-ffmpeg.patch]
     - name: libavfilter.so.12
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/linux_x64-libavfilter.so.12
-      sha256: "b752374dce612ed4e7929a013267c19d66bbc7384e8d2d6992a1913227722688"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/linux_x64-libavfilter.so.12
+      sha256: "9184de3e136ef7c5514278f3f9926673c51232d3fbf6aef120b55397ae95f8d6"
       licenses: [notices/COPYING.LGPLv2.1, notices/linux_x64/NOTICE-BUILD.txt]
   ios:
     - name: libavutil.framework
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/ios-libavutil
-      sha256: "4cfa4a1a356e2e1efd2f2546217185bb3061d9367ca93f0c2d7b6ade043ca226"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/ios-libavutil
+      sha256: "394f22c010ba5c453871aa0116f3170b54f95781388b7ace85a88f279335d30e"
       licenses: [notices/COPYING.LGPLv2.1, notices/ios/NOTICE-BUILD.txt]
     - name: libswresample.framework
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/ios-libswresample
-      sha256: "cbbca665455472faf0c48b7fbcc6d3463f0e562657f8ab845db6e0606f5b431b"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/ios-libswresample
+      sha256: "514452e7a78695c36992672319e44f89a3476ab54c0c1841c0f78b273b586afd"
       licenses: [notices/COPYING.LGPLv2.1, notices/ios/NOTICE-BUILD.txt]
     - name: libswscale.framework
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/ios-libswscale
-      sha256: "44c150821bea75dc36264afa3923d4e8a8e8256f1f57d5b7302c72edc1a2112b"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/ios-libswscale
+      sha256: "c42e7a1e1f342dd9a2350090c93319855e05f698673d84b24db55e674860f6bd"
       licenses: [notices/COPYING.LGPLv2.1, notices/ios/NOTICE-BUILD.txt]
     - name: libavcodec.framework
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/ios-libavcodec
-      sha256: "bdd53a430a16b38883f556a9f2a8cc92910a8f6cd58145ed34a968e9b1ae2f9e"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/ios-libavcodec
+      sha256: "2ed224536fafcf4b48292b03cf021305a5c03b686ec7fba11481b402bf2e345a"
       licenses: [notices/COPYING.LGPLv2.1, notices/ios/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame]
     - name: libavformat.framework
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/ios-libavformat
-      sha256: "f088cc576874cf1b92085b5df24363f664701b26b9ae7ac6b3bf3b2fd0212c9b"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/ios-libavformat
+      sha256: "48a1b1f61bdf6acc06fdf31626d5470d26e36ec62ab3d6d6072174ec4fec5b79"
       licenses: [notices/COPYING.LGPLv2.1, notices/ios/NOTICE-BUILD.txt, notices/COPYING.libxml2, notices/NOTICE-ffmpeg.patch]
     - name: libavfilter.framework
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/ios-libavfilter
-      sha256: "40cbce4a4f430cc95362bd6e543f9615b7aa36cc29ce039e75e9ebbcd75153e1"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/ios-libavfilter
+      sha256: "c69f0b8437d4e77bbafca7b390a6bf5f3a992800037fb78dfd505323718d2bd7"
       licenses: [notices/COPYING.LGPLv2.1, notices/ios/NOTICE-BUILD.txt]
   ios_simulator:
     - name: libavutil.framework
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/ios_simulator-libavutil
-      sha256: "095a28aef4d58ef976f60c04a658524182b619e9b90d519b36e4891481997841"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/ios_simulator-libavutil
+      sha256: "9c30b8ef098127542b686d3b607ac739f9dcfd6d4ea189fa975c177e77dd40e0"
       licenses: [notices/COPYING.LGPLv2.1, notices/ios_simulator/NOTICE-BUILD.txt]
     - name: libswresample.framework
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/ios_simulator-libswresample
-      sha256: "350d3e0f0e9e348dd65c65e8596ba7ef7cde30370b384d9124f73bf6ed5e2ad8"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/ios_simulator-libswresample
+      sha256: "741cf72cd7d55dee6d8a7372409f59842063cb83aedb7b1114bd15912dfee611"
       licenses: [notices/COPYING.LGPLv2.1, notices/ios_simulator/NOTICE-BUILD.txt]
     - name: libswscale.framework
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/ios_simulator-libswscale
-      sha256: "84576b9bfda4820e7ed8c576254ae11312a00846a022b4263c01673a3ce0159c"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/ios_simulator-libswscale
+      sha256: "276234a216142f11d08e761739a66898fc2cc39b40d6de8a33332c1f134d91d9"
       licenses: [notices/COPYING.LGPLv2.1, notices/ios_simulator/NOTICE-BUILD.txt]
     - name: libavcodec.framework
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/ios_simulator-libavcodec
-      sha256: "04245cf6460b1ecc3ca60f9669a712651cb5ff0acdc41d8b40878c46e3a0c668"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/ios_simulator-libavcodec
+      sha256: "2db31635de8b70df226efb649455d9de48917aa7bfbf7f5b12f0fbda35202cfb"
       licenses: [notices/COPYING.LGPLv2.1, notices/ios_simulator/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame]
     - name: libavformat.framework
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/ios_simulator-libavformat
-      sha256: "51c63faa84a2ecb69143557ec9760a08934b2293704175aa86a8c8c88a3a1fa6"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/ios_simulator-libavformat
+      sha256: "d1e62f7f80e3a180cb0f802e0c6d37c19731820189a89a4f0e3a05fb171ea637"
       licenses: [notices/COPYING.LGPLv2.1, notices/ios_simulator/NOTICE-BUILD.txt, notices/COPYING.libxml2, notices/NOTICE-ffmpeg.patch]
     - name: libavfilter.framework
-      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.0.2-5/ios_simulator-libavfilter
-      sha256: "b5b0230cd528a2d29c47c5feb3778aa05f3cd79b0b0b05aab5656ae2209f3379"
+      url: https://github.com/nsgo-dev/nsgo-media/releases/download/ffmpeg-9.1-1/ios_simulator-libavfilter
+      sha256: "bdfd6b54b5beae2f760838f998cdd6d8284aa6e450ec8f12df8d2bbd4f93d407"
       licenses: [notices/COPYING.LGPLv2.1, notices/ios_simulator/NOTICE-BUILD.txt]
   tvos: []
   tvos_simulator: []
