@@ -57,6 +57,8 @@ Frames show a little before their time (`lead`, half a frame at most 8 ms). When
 | Windows 11 PC (Core Ultra 9 285K, RTX 5080) | `h264_nvenc` (hw) | 1.82 ms | 1.73 ms | 2.34 ms | 0.52 – 3.82 ms |
 | Ryzen 9 6900HX, Radeon 680M, Omarchy | `h264_vaapi` (hw) | 6.52 ms | 6.36 ms | 7.84 ms | 4.52 – 9.80 ms |
 
+`TestMeasureDecodeNV12` decodes 30 such 1080p H.264 frames on the default decoder: on a MacBook Pro (M1 Max) with VideoToolbox, `Decode` took 6.69 ms a picture and `DecodeNV12`, which skips the conversion to RGBA, 3.51 ms (2026-12-17).
+
 ## Writing video files (`mediafile`)
 
 `BenchmarkWrite1080p` in `mediafile` writes a 1920×1080 BGRA frame with padded rows, as screen capture gives it, to an MP4 on the platform's first H.264 encoder, and reports the process's CPU time a frame, the encoder's threads included. `WriteFrame` hands the rows to swscale as they are; swapping B and R into an `*image.RGBA` for `WriteVideo` costs a pass over the frame in Go on top (2026-12-01, `h264_videotoolbox`, under load):

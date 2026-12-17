@@ -12,7 +12,8 @@ import (
 
 // EncoderConfig configures a low-latency video encoder.
 type EncoderConfig struct {
-	// Codec is the target codec name; defaults to H264 when empty.
+	// Codec is the target codec name: H264, HEVC or AV1; defaults to H264
+	// when empty.
 	Codec string
 	// Width and Height are the picture dimensions in pixels (must be positive
 	// and even for 4:2:0 encoding).
@@ -25,7 +26,7 @@ type EncoderConfig struct {
 	// SoftwareOnly skips hardware encoders and opens a software encoder.
 	SoftwareOnly bool
 	// Name, when non-empty, forces a specific FFmpeg encoder backend
-	// (e.g. "h264_nvenc", "h264_mf", "libopenh264").
+	// (e.g. "h264_nvenc", "hevc_videotoolbox", "av1_qsv", "libopenh264").
 	Name string
 }
 
@@ -59,7 +60,7 @@ func NewEncoder(cfg EncoderConfig) (*Encoder, error) {
 	if cfg.Codec == "" {
 		cfg.Codec = H264
 	}
-	if cfg.Codec != H264 {
+	if !supported(cfg.Codec) {
 		return nil, fmt.Errorf("codec: unsupported codec %q", cfg.Codec)
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width%2 != 0 || cfg.Height%2 != 0 {
@@ -88,7 +89,7 @@ func NewEncoder(cfg EncoderConfig) (*Encoder, error) {
 			errs = append(errs, spec.name+": not compiled in")
 			continue
 		}
-		opened, err := openSpec(spec, cfg.Width, cfg.Height, cfg.FPS, int64(cfg.BitRate))
+		opened, err := openChecked(spec, cfg.Width, cfg.Height, cfg.FPS, int64(cfg.BitRate))
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("%s (hw=%v): %v", spec.name, spec.hardware, err))
 			continue
@@ -181,8 +182,8 @@ func (e *Encoder) SetBitRate(bps int) error {
 }
 
 // Encode encodes frame into a single AccessUnit. Setting keyframe forces an
-// IDR keyframe with inline SPS/PPS so a remote decoder can recover after
-// packet or frame loss.
+// IDR keyframe (an AV1 key frame) with inline parameter sets or sequence
+// header so a remote decoder can recover after packet or frame loss.
 func (e *Encoder) Encode(frame Frame, keyframe bool) (AccessUnit, error) {
 	if e.closed {
 		return AccessUnit{}, errors.New("codec: encoder is closed")

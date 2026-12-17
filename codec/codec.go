@@ -2,23 +2,35 @@
 // hardware capability probing on top of NSGo Media's bundled FFmpeg
 // libraries.
 //
-// Video encoders are configured for interactive streaming: no B-frames,
-// low-delay settings, on-demand keyframes with inline parameter sets
-// (Annex B), and dynamic bit-rate updates. Video decoders prefer platform
-// hardware acceleration and fall back to software automatically.
+// Video encoders handle H.264, HEVC and AV1, configured for interactive
+// streaming: no B-frames, low-delay settings, on-demand keyframes with inline
+// parameter sets or sequence headers, and dynamic bit-rate updates. Video
+// decoders prefer platform hardware acceleration and fall back to software
+// automatically, and give pictures as RGBA images or as NV12 planes.
 //
 // AudioEncoder and AudioDecoder carry interleaved float32 or int16 PCM
 // through Opus in libopus' restricted low-delay mode, in frames of 2.5 to
 // 60 ms.
 package codec
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // Codec names match FFmpeg's short codec names, for use in capability
 // negotiation handshakes.
 const (
 	H264 = "h264"
+	HEVC = "hevc"
+	AV1  = "av1"
 )
+
+// codecs are the codecs the package handles, in the order Encoders and
+// Decoders report them.
+var codecs = []string{H264, HEVC, AV1}
+
+func supported(codec string) bool { return slices.Contains(codecs, codec) }
 
 // PixelFormat identifies the layout of an uncompressed input Frame.
 type PixelFormat int
@@ -43,7 +55,8 @@ func (f PixelFormat) String() string {
 	}
 }
 
-// Frame is an uncompressed video frame passed to Encoder.Encode.
+// Frame is an uncompressed video frame passed to Encoder.Encode or returned
+// by Decoder.DecodeNV12.
 type Frame struct {
 	Format PixelFormat
 	Width  int
@@ -62,8 +75,10 @@ type Frame struct {
 	UVStride int
 }
 
-// AccessUnit is one encoded video frame in Annex B format. Keyframes carry
-// inline SPS/PPS so a decoder can recover immediately after dropped frames.
+// AccessUnit is one encoded video frame: H.264 and HEVC in Annex B format,
+// AV1 as a temporal unit of low-overhead OBUs. Keyframes carry inline
+// parameter sets (H.264's SPS and PPS, HEVC's VPS, SPS and PPS) or AV1's
+// sequence header, so a decoder can recover immediately after dropped frames.
 type AccessUnit struct {
 	Data     []byte
 	Keyframe bool
@@ -72,10 +87,11 @@ type AccessUnit struct {
 
 // Capability describes an encoder or decoder available on this machine.
 type Capability struct {
-	// Codec is the standard codec name, such as H264 ("h264").
+	// Codec is the standard codec name: H264, HEVC or AV1.
 	Codec string
-	// Name is the underlying FFmpeg codec or hardware backend name
-	// (e.g. "h264_videotoolbox", "h264_nvenc", "h264_vaapi", "libopenh264").
+	// Name is the underlying FFmpeg encoder, decoder or hardware device
+	// name (e.g. "h264_videotoolbox", "hevc_nvenc", "av1_qsv",
+	// "libopenh264", "videotoolbox", "hevc").
 	Name string
 	// Hardware reports whether the implementation uses hardware acceleration.
 	Hardware bool
