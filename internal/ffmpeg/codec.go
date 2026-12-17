@@ -98,6 +98,31 @@ func NewRawDecoder(codecName string, threads int, hwDevice string) (*Decoder, er
 	return d, nil
 }
 
+// NewRawAudioDecoder opens an audio decoder by codec name (such as "opus")
+// without container parameters, for raw packet streams of channels
+// channels at sampleRate.
+func NewRawAudioDecoder(codecName string, sampleRate, channels int) (*Decoder, error) {
+	codec := avcodecFindDecoderByNm(codecName)
+	if codec == nil {
+		return nil, fmt.Errorf("ffmpeg: no decoder for %s", codecName)
+	}
+	d := &Decoder{}
+	d.ctx = avcodecAllocContext3(codec)
+	if d.ctx == nil {
+		return nil, errors.New("ffmpeg: out of memory")
+	}
+	c := unsafe.Pointer(d.ctx)
+	*(*int32)(at(c, offAVCodecContextSampleRate)) = int32(sampleRate)
+	avChannelLayoutDefault(at(c, offAVCodecContextChLayout), int32(channels))
+	*(*int32)(at(c, offAVCodecContextFlags)) |= codecFlagLowDelay
+	*(*int32)(at(c, offAVCodecContextThreadCount)) = 1
+	if err := check(avcodecOpen2(d.ctx, codec, nil)); err != nil {
+		d.Close()
+		return nil, fmt.Errorf("ffmpeg: open %s decoder: %w", codecName, err)
+	}
+	return d, nil
+}
+
 func codecSupportsDevice(c *Codec, typ int32) bool {
 	for i := int32(0); ; i++ {
 		cfg := avcodecGetHWConfig(c, i)

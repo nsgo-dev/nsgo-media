@@ -1,10 +1,15 @@
-// Package codec provides low-latency video encoding, decoding and hardware
-// capability probing on top of NSGo Media's bundled FFmpeg libraries.
+// Package codec provides low-latency video and audio encoding, decoding and
+// hardware capability probing on top of NSGo Media's bundled FFmpeg
+// libraries.
 //
-// Encoders are configured for interactive streaming: no B-frames, low-delay
-// settings, on-demand keyframes with inline parameter sets (Annex B), and
-// dynamic bit-rate updates. Decoders prefer platform hardware acceleration
-// and fall back to software automatically.
+// Video encoders are configured for interactive streaming: no B-frames,
+// low-delay settings, on-demand keyframes with inline parameter sets
+// (Annex B), and dynamic bit-rate updates. Video decoders prefer platform
+// hardware acceleration and fall back to software automatically.
+//
+// AudioEncoder and AudioDecoder carry interleaved float32 or int16 PCM
+// through Opus in libopus' restricted low-delay mode, in frames of 2.5 to
+// 60 ms.
 package codec
 
 import "fmt"
