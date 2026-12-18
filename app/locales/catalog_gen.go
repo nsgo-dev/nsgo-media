@@ -5,7 +5,10 @@ package locales
 import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/i18n"
+	"maps"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,11 +29,19 @@ func init() {
 type Messages struct {
 	lang, hc string
 	mark     bool
+	overlay  *i18n.Overlay
 }
 
 // In returns the messages in the catalog's language that suits locale
 // best, as zh-Hant suits zh-TW, else in the source language.
 func In(locale string) Messages { return Messages{lang: Catalog.Match(locale)} }
+
+// In returns the messages in the catalog's language that suits locale
+// best, keeping msgs's surface overrides and hour cycle.
+func (msgs Messages) In(locale string) Messages {
+	msgs.lang = Catalog.MatchOverlay(msgs.overlay, locale)
+	return msgs
+}
 
 // For returns the messages in the language the app shows under cx
 // (i18n.Language), their times as the user reads them; a binding that
@@ -38,9 +49,12 @@ func In(locale string) Messages { return Messages{lang: Catalog.Match(locale)} }
 //
 //go:noinline
 func For(cx *core.Scope) Messages {
-	msgs := In(i18n.Language(cx))
-	msgs.hc = cx.Env().LocaleSettings().HourCycle
-	return msgs
+	overlay := Catalog.Overlay(cx)
+	return Messages{
+		lang:    Catalog.MatchFor(cx, i18n.Language(cx)),
+		hc:      cx.Env().LocaleSettings().HourCycle,
+		overlay: overlay,
+	}
 }
 
 // Parameters names the parameters of each message that has some, by
@@ -151,7 +165,9 @@ type Translation struct {
 	WatchEpisode        func(n int) string
 }
 
-var supplied = map[string]Translation{}
+var supplyMu sync.Mutex
+
+var supplied atomic.Pointer[map[string]Translation]
 
 // The indexes of the messages without arguments in the tables.
 const (
@@ -509,7 +525,7 @@ func texts(lang string) *i18n.Texts {
 
 // suppliedTexts are the messages without arguments other packages
 // supply, by language and index.
-var suppliedTexts = map[string]*[numTexts]string{}
+var suppliedTexts atomic.Pointer[map[string]*[numTexts]string]
 
 // text says the message without arguments at i in the language of msgs,
 // else of the languages it falls back to, else of the source.
@@ -519,11 +535,30 @@ func (msgs Messages) text(i int) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, textsEn.At(i))
 	}
+	st := suppliedTexts.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if t := suppliedTexts[lang]; t != nil && t[i] != "" {
-			return t[i]
-		}
-		if lang == "" {
+		if lang != "" {
+			if msgs.overlay != nil {
+				if s, ok := msgs.overlay.Text(lang, keyOfText[i]); ok {
+					return s
+				}
+			}
+			if st != nil {
+				if t := (*st)[lang]; t != nil && t[i] != "" {
+					return t[i]
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if s, ok := msgs.overlay.Text(Source, keyOfText[i]); ok {
+					return s
+				}
+			}
+			if st != nil {
+				if t := (*st)[Source]; t != nil && t[i] != "" {
+					return t[i]
+				}
+			}
 			return textsEn.At(i)
 		}
 		if t := texts(lang); t != nil {
@@ -539,26 +574,93 @@ func (msgs Messages) text(i int) string {
 //
 //go:noinline
 func textFor(cx *core.Scope, i int) string {
-	return In(i18n.Language(cx)).text(i)
+	overlay := Catalog.Overlay(cx)
+	return Messages{lang: Catalog.MatchFor(cx, i18n.Language(cx)), overlay: overlay}.text(i)
+}
+
+// Register the catalog's message schema for runtime partial merges.
+func init() {
+	Catalog.Define(keyOfText[:],
+		i18n.MessageSpec{Key: "track", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}}},
+		i18n.MessageSpec{Key: "resumeAt", Params: []i18n.Param{{Name: "time", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "signInTo", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "partTitle", Params: []i18n.Param{{Name: "video", Kind: i18n.ParamString}, {Name: "part", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "partLabel", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}, {Name: "title", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "usePlugin", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}, {Name: "version", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "installPlugin", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}, {Name: "version", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "needsNewerApp", Params: []i18n.Param{{Name: "version", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "removePlugin", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "searchPlaceholder", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "homeEmpty", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "couldNotAnswer", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "couldNotAnswerShort", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "needsSetup", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "searchTitle", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "nothingMatches", Params: []i18n.Param{{Name: "query", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "cannotBePlayed", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "partsCount", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}}},
+		i18n.MessageSpec{Key: "partNumber", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}}},
+		i18n.MessageSpec{Key: "partsN", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}}},
+		i18n.MessageSpec{Key: "resumePartAt", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}, {Name: "time", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "needsApp", Params: []i18n.Param{{Name: "version", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "needsNewerAppToUse", Params: []i18n.Param{{Name: "version", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "versionN", Params: []i18n.Param{{Name: "version", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "installing", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}, {Name: "version", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "noRepository", Params: []i18n.Param{{Name: "repo", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "repoReason", Params: []i18n.Param{{Name: "repo", Kind: i18n.ParamString}, {Name: "reason", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "repoReleased", Params: []i18n.Param{{Name: "repo", Kind: i18n.ParamString}, {Name: "date", Kind: i18n.ParamTime}}},
+		i18n.MessageSpec{Key: "updateTo", Params: []i18n.Param{{Name: "version", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "updatePlugin", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}, {Name: "version", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "youHaveReleased", Params: []i18n.Param{{Name: "version", Kind: i18n.ParamString}, {Name: "date", Kind: i18n.ParamTime}}},
+		i18n.MessageSpec{Key: "youHave", Params: []i18n.Param{{Name: "version", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "updatingPlugin", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}, {Name: "version", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "cannotUpdate", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "staysInstalled", Params: []i18n.Param{{Name: "version", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "versionAvailable", Params: []i18n.Param{{Name: "version", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "released", Params: []i18n.Param{{Name: "date", Kind: i18n.ParamTime}}},
+		i18n.MessageSpec{Key: "checkedMinutesAgo", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}}},
+		i18n.MessageSpec{Key: "checkedHoursAgo", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}}},
+		i18n.MessageSpec{Key: "couldNotCheck", Params: []i18n.Param{{Name: "reason", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "followingEmpty", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "watchedEpisode", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}}},
+		i18n.MessageSpec{Key: "updatedTo", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}}},
+		i18n.MessageSpec{Key: "episodesCount", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}}},
+		i18n.MessageSpec{Key: "episodeNumber", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}}},
+		i18n.MessageSpec{Key: "episodeLabel", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}, {Name: "title", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "watchEpisode", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}}},
+	)
 }
 
 // Supply adds the messages t has in lang to the catalog, over its own.
 // nsgo writes the calls, in the package that supplies them, which runs
 // them as it initializes.
 func Supply(lang string, t Translation) {
+	supplyMu.Lock()
+	defer supplyMu.Unlock()
 	if len(t.Texts) > 0 {
-		st := suppliedTexts[lang]
-		if st == nil {
-			st = new([numTexts]string)
-			suppliedTexts[lang] = st
+		next := map[string]*[numTexts]string{}
+		if old := suppliedTexts.Load(); old != nil {
+			next = make(map[string]*[numTexts]string, len(*old)+1)
+			maps.Copy(next, *old)
+		}
+		var st [numTexts]string
+		if prev := next[lang]; prev != nil {
+			st = *prev
 		}
 		for i, key := range keyOfText {
 			if s, ok := t.Texts[key]; ok {
 				st[i] = s
 			}
 		}
+		next[lang] = &st
+		suppliedTexts.Store(&next)
 	}
-	s := supplied[lang]
+	next := map[string]Translation{}
+	if old := supplied.Load(); old != nil {
+		next = make(map[string]Translation, len(*old)+1)
+		maps.Copy(next, *old)
+	}
+	s := next[lang]
 	if t.Track != nil {
 		s.Track = t.Track
 	}
@@ -700,7 +802,8 @@ func Supply(lang string, t Translation) {
 	if t.WatchEpisode != nil {
 		s.WatchEpisode = t.WatchEpisode
 	}
-	supplied[lang] = s
+	next[lang] = s
+	supplied.Store(&next)
 	Catalog.Add(lang)
 }
 
@@ -842,9 +945,30 @@ func (msgs Messages) Track(n int) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.Track(n))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].Track; f != nil {
-			return f(n)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "track", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].Track; f != nil {
+					return f(n)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "track", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].Track; f != nil {
+					return f(n)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -880,9 +1004,30 @@ func (msgs Messages) ResumeAt(time_ string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.ResumeAt(time_))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].ResumeAt; f != nil {
-			return f(time_)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "resumeAt", time_); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].ResumeAt; f != nil {
+					return f(time_)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "resumeAt", time_); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].ResumeAt; f != nil {
+					return f(time_)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -978,9 +1123,30 @@ func (msgs Messages) SignInTo(name string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.SignInTo(name))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].SignInTo; f != nil {
-			return f(name)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "signInTo", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].SignInTo; f != nil {
+					return f(name)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "signInTo", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].SignInTo; f != nil {
+					return f(name)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1032,9 +1198,30 @@ func (msgs Messages) PartTitle(video string, part string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.PartTitle(video, part))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].PartTitle; f != nil {
-			return f(video, part)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "partTitle", video, part); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].PartTitle; f != nil {
+					return f(video, part)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "partTitle", video, part); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].PartTitle; f != nil {
+					return f(video, part)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1056,9 +1243,30 @@ func (msgs Messages) PartLabel(n int, title string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.PartLabel(n, title))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].PartLabel; f != nil {
-			return f(n, title)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "partLabel", n, title); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].PartLabel; f != nil {
+					return f(n, title)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "partLabel", n, title); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].PartLabel; f != nil {
+					return f(n, title)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1160,9 +1368,30 @@ func (msgs Messages) UsePlugin(name string, version string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.UsePlugin(name, version))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].UsePlugin; f != nil {
-			return f(name, version)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "usePlugin", name, version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].UsePlugin; f != nil {
+					return f(name, version)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "usePlugin", name, version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].UsePlugin; f != nil {
+					return f(name, version)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1186,9 +1415,30 @@ func (msgs Messages) InstallPlugin(name string, version string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.InstallPlugin(name, version))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].InstallPlugin; f != nil {
-			return f(name, version)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "installPlugin", name, version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].InstallPlugin; f != nil {
+					return f(name, version)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "installPlugin", name, version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].InstallPlugin; f != nil {
+					return f(name, version)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1231,9 +1481,30 @@ func (msgs Messages) NeedsNewerApp(version string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.NeedsNewerApp(version))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].NeedsNewerApp; f != nil {
-			return f(version)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "needsNewerApp", version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].NeedsNewerApp; f != nil {
+					return f(version)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "needsNewerApp", version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].NeedsNewerApp; f != nil {
+					return f(version)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1262,9 +1533,30 @@ func (msgs Messages) RemovePlugin(name string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.RemovePlugin(name))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].RemovePlugin; f != nil {
-			return f(name)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "removePlugin", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].RemovePlugin; f != nil {
+					return f(name)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "removePlugin", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].RemovePlugin; f != nil {
+					return f(name)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1323,9 +1615,30 @@ func (msgs Messages) SearchPlaceholder(name string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.SearchPlaceholder(name))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].SearchPlaceholder; f != nil {
-			return f(name)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "searchPlaceholder", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].SearchPlaceholder; f != nil {
+					return f(name)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "searchPlaceholder", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].SearchPlaceholder; f != nil {
+					return f(name)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1395,9 +1708,30 @@ func (msgs Messages) HomeEmpty(name string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.HomeEmpty(name))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].HomeEmpty; f != nil {
-			return f(name)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "homeEmpty", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].HomeEmpty; f != nil {
+					return f(name)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "homeEmpty", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].HomeEmpty; f != nil {
+					return f(name)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1426,9 +1760,30 @@ func (msgs Messages) CouldNotAnswer(name string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.CouldNotAnswer(name))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].CouldNotAnswer; f != nil {
-			return f(name)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "couldNotAnswer", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].CouldNotAnswer; f != nil {
+					return f(name)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "couldNotAnswer", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].CouldNotAnswer; f != nil {
+					return f(name)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1452,9 +1807,30 @@ func (msgs Messages) CouldNotAnswerShort(name string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.CouldNotAnswerShort(name))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].CouldNotAnswerShort; f != nil {
-			return f(name)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "couldNotAnswerShort", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].CouldNotAnswerShort; f != nil {
+					return f(name)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "couldNotAnswerShort", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].CouldNotAnswerShort; f != nil {
+					return f(name)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1476,9 +1852,30 @@ func (msgs Messages) NeedsSetup(name string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.NeedsSetup(name))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].NeedsSetup; f != nil {
-			return f(name)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "needsSetup", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].NeedsSetup; f != nil {
+					return f(name)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "needsSetup", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].NeedsSetup; f != nil {
+					return f(name)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1507,9 +1904,30 @@ func (msgs Messages) SearchTitle(name string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.SearchTitle(name))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].SearchTitle; f != nil {
-			return f(name)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "searchTitle", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].SearchTitle; f != nil {
+					return f(name)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "searchTitle", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].SearchTitle; f != nil {
+					return f(name)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1584,9 +2002,30 @@ func (msgs Messages) NothingMatches(query string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.NothingMatches(query))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].NothingMatches; f != nil {
-			return f(query)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "nothingMatches", query); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].NothingMatches; f != nil {
+					return f(query)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "nothingMatches", query); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].NothingMatches; f != nil {
+					return f(query)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1608,9 +2047,30 @@ func (msgs Messages) CannotBePlayed(name string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.CannotBePlayed(name))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].CannotBePlayed; f != nil {
-			return f(name)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "cannotBePlayed", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].CannotBePlayed; f != nil {
+					return f(name)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "cannotBePlayed", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].CannotBePlayed; f != nil {
+					return f(name)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1632,9 +2092,30 @@ func (msgs Messages) PartsCount(n int) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.PartsCount(n))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].PartsCount; f != nil {
-			return f(n)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "partsCount", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].PartsCount; f != nil {
+					return f(n)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "partsCount", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].PartsCount; f != nil {
+					return f(n)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1665,9 +2146,30 @@ func (msgs Messages) PartNumber(n int) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.PartNumber(n))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].PartNumber; f != nil {
-			return f(n)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "partNumber", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].PartNumber; f != nil {
+					return f(n)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "partNumber", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].PartNumber; f != nil {
+					return f(n)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1689,9 +2191,30 @@ func (msgs Messages) PartsN(n int) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.PartsN(n))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].PartsN; f != nil {
-			return f(n)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "partsN", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].PartsN; f != nil {
+					return f(n)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "partsN", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].PartsN; f != nil {
+					return f(n)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1713,9 +2236,30 @@ func (msgs Messages) ResumePartAt(n int, time_ string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.ResumePartAt(n, time_))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].ResumePartAt; f != nil {
-			return f(n, time_)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "resumePartAt", n, time_); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].ResumePartAt; f != nil {
+					return f(n, time_)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "resumePartAt", n, time_); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].ResumePartAt; f != nil {
+					return f(n, time_)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1815,9 +2359,30 @@ func (msgs Messages) NeedsApp(version string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.NeedsApp(version))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].NeedsApp; f != nil {
-			return f(version)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "needsApp", version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].NeedsApp; f != nil {
+					return f(version)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "needsApp", version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].NeedsApp; f != nil {
+					return f(version)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1857,9 +2422,30 @@ func (msgs Messages) NeedsNewerAppToUse(version string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.NeedsNewerAppToUse(version))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].NeedsNewerAppToUse; f != nil {
-			return f(version)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "needsNewerAppToUse", version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].NeedsNewerAppToUse; f != nil {
+					return f(version)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "needsNewerAppToUse", version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].NeedsNewerAppToUse; f != nil {
+					return f(version)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1881,9 +2467,30 @@ func (msgs Messages) VersionN(version string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.VersionN(version))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].VersionN; f != nil {
-			return f(version)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "versionN", version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].VersionN; f != nil {
+					return f(version)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "versionN", version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].VersionN; f != nil {
+					return f(version)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -1963,9 +2570,30 @@ func (msgs Messages) Installing(name string, version string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.Installing(name, version))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].Installing; f != nil {
-			return f(name, version)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "installing", name, version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].Installing; f != nil {
+					return f(name, version)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "installing", name, version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].Installing; f != nil {
+					return f(name, version)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2063,9 +2691,30 @@ func (msgs Messages) NoRepository(repo string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.NoRepository(repo))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].NoRepository; f != nil {
-			return f(repo)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "noRepository", repo); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].NoRepository; f != nil {
+					return f(repo)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "noRepository", repo); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].NoRepository; f != nil {
+					return f(repo)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2117,9 +2766,30 @@ func (msgs Messages) RepoReason(repo string, reason string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.RepoReason(repo, reason))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].RepoReason; f != nil {
-			return f(repo, reason)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "repoReason", repo, reason); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].RepoReason; f != nil {
+					return f(repo, reason)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "repoReason", repo, reason); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].RepoReason; f != nil {
+					return f(repo, reason)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2143,9 +2813,30 @@ func (msgs Messages) RepoReleased(repo string, date time.Time) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.RepoReleased(repo, date))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].RepoReleased; f != nil {
-			return f(msgs.hc, repo, date)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "repoReleased", repo, date); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].RepoReleased; f != nil {
+					return f(msgs.hc, repo, date)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "repoReleased", repo, date); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].RepoReleased; f != nil {
+					return f(msgs.hc, repo, date)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2167,9 +2858,30 @@ func (msgs Messages) UpdateTo(version string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.UpdateTo(version))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].UpdateTo; f != nil {
-			return f(version)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "updateTo", version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].UpdateTo; f != nil {
+					return f(version)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "updateTo", version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].UpdateTo; f != nil {
+					return f(version)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2193,9 +2905,30 @@ func (msgs Messages) UpdatePlugin(name string, version string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.UpdatePlugin(name, version))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].UpdatePlugin; f != nil {
-			return f(name, version)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "updatePlugin", name, version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].UpdatePlugin; f != nil {
+					return f(name, version)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "updatePlugin", name, version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].UpdatePlugin; f != nil {
+					return f(name, version)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2219,9 +2952,30 @@ func (msgs Messages) YouHaveReleased(version string, date time.Time) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.YouHaveReleased(version, date))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].YouHaveReleased; f != nil {
-			return f(msgs.hc, version, date)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "youHaveReleased", version, date); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].YouHaveReleased; f != nil {
+					return f(msgs.hc, version, date)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "youHaveReleased", version, date); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].YouHaveReleased; f != nil {
+					return f(msgs.hc, version, date)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2243,9 +2997,30 @@ func (msgs Messages) YouHave(version string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.YouHave(version))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].YouHave; f != nil {
-			return f(version)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "youHave", version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].YouHave; f != nil {
+					return f(version)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "youHave", version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].YouHave; f != nil {
+					return f(version)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2308,9 +3083,30 @@ func (msgs Messages) UpdatingPlugin(name string, version string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.UpdatingPlugin(name, version))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].UpdatingPlugin; f != nil {
-			return f(name, version)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "updatingPlugin", name, version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].UpdatingPlugin; f != nil {
+					return f(name, version)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "updatingPlugin", name, version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].UpdatingPlugin; f != nil {
+					return f(name, version)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2339,9 +3135,30 @@ func (msgs Messages) CannotUpdate(name string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.CannotUpdate(name))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].CannotUpdate; f != nil {
-			return f(name)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "cannotUpdate", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].CannotUpdate; f != nil {
+					return f(name)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "cannotUpdate", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].CannotUpdate; f != nil {
+					return f(name)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2363,9 +3180,30 @@ func (msgs Messages) StaysInstalled(version string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.StaysInstalled(version))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].StaysInstalled; f != nil {
-			return f(version)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "staysInstalled", version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].StaysInstalled; f != nil {
+					return f(version)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "staysInstalled", version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].StaysInstalled; f != nil {
+					return f(version)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2396,9 +3234,30 @@ func (msgs Messages) VersionAvailable(version string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.VersionAvailable(version))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].VersionAvailable; f != nil {
-			return f(version)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "versionAvailable", version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].VersionAvailable; f != nil {
+					return f(version)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "versionAvailable", version); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].VersionAvailable; f != nil {
+					return f(version)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2420,9 +3279,30 @@ func (msgs Messages) Released(date time.Time) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.Released(date))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].Released; f != nil {
-			return f(msgs.hc, date)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "released", date); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].Released; f != nil {
+					return f(msgs.hc, date)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "released", date); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].Released; f != nil {
+					return f(msgs.hc, date)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2476,9 +3356,30 @@ func (msgs Messages) CheckedMinutesAgo(n int) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.CheckedMinutesAgo(n))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].CheckedMinutesAgo; f != nil {
-			return f(n)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "checkedMinutesAgo", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].CheckedMinutesAgo; f != nil {
+					return f(n)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "checkedMinutesAgo", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].CheckedMinutesAgo; f != nil {
+					return f(n)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2511,9 +3412,30 @@ func (msgs Messages) CheckedHoursAgo(n int) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.CheckedHoursAgo(n))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].CheckedHoursAgo; f != nil {
-			return f(n)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "checkedHoursAgo", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].CheckedHoursAgo; f != nil {
+					return f(n)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "checkedHoursAgo", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].CheckedHoursAgo; f != nil {
+					return f(n)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2546,9 +3468,30 @@ func (msgs Messages) CouldNotCheck(reason string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.CouldNotCheck(reason))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].CouldNotCheck; f != nil {
-			return f(reason)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "couldNotCheck", reason); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].CouldNotCheck; f != nil {
+					return f(reason)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "couldNotCheck", reason); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].CouldNotCheck; f != nil {
+					return f(reason)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2636,9 +3579,30 @@ func (msgs Messages) FollowingEmpty(name string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.FollowingEmpty(name))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].FollowingEmpty; f != nil {
-			return f(name)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "followingEmpty", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].FollowingEmpty; f != nil {
+					return f(name)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "followingEmpty", name); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].FollowingEmpty; f != nil {
+					return f(name)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2669,9 +3633,30 @@ func (msgs Messages) WatchedEpisode(n int) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.WatchedEpisode(n))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].WatchedEpisode; f != nil {
-			return f(n)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "watchedEpisode", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].WatchedEpisode; f != nil {
+					return f(n)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "watchedEpisode", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].WatchedEpisode; f != nil {
+					return f(n)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2702,9 +3687,30 @@ func (msgs Messages) UpdatedTo(n int) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.UpdatedTo(n))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].UpdatedTo; f != nil {
-			return f(n)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "updatedTo", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].UpdatedTo; f != nil {
+					return f(n)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "updatedTo", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].UpdatedTo; f != nil {
+					return f(n)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2726,9 +3732,30 @@ func (msgs Messages) EpisodesCount(n int) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.EpisodesCount(n))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].EpisodesCount; f != nil {
-			return f(n)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "episodesCount", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].EpisodesCount; f != nil {
+					return f(n)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "episodesCount", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].EpisodesCount; f != nil {
+					return f(n)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2768,9 +3795,30 @@ func (msgs Messages) EpisodeNumber(n int) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.EpisodeNumber(n))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].EpisodeNumber; f != nil {
-			return f(n)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "episodeNumber", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].EpisodeNumber; f != nil {
+					return f(n)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "episodeNumber", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].EpisodeNumber; f != nil {
+					return f(n)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2792,9 +3840,30 @@ func (msgs Messages) EpisodeLabel(n int, title string) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.EpisodeLabel(n, title))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].EpisodeLabel; f != nil {
-			return f(n, title)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "episodeLabel", n, title); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].EpisodeLabel; f != nil {
+					return f(n, title)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "episodeLabel", n, title); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].EpisodeLabel; f != nil {
+					return f(n, title)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
@@ -2816,9 +3885,30 @@ func (msgs Messages) WatchEpisode(n int) string {
 	if i18n.IsPseudo(msgs.lang) {
 		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.WatchEpisode(n))
 	}
+	s := supplied.Load()
 	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
-		if f := supplied[lang].WatchEpisode; f != nil {
-			return f(n)
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "watchEpisode", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].WatchEpisode; f != nil {
+					return f(n)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "watchEpisode", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].WatchEpisode; f != nil {
+					return f(n)
+				}
+			}
 		}
 		switch lang {
 		case "", "en":
