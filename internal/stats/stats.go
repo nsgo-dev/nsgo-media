@@ -1,7 +1,7 @@
-// Package stats counts the use of the demo and NSGo Player in NSGo Media's
-// Umami website, as pages of a site: the demo's are tagged "demo" and the
-// app's "app". An install carries a random ID kept in the storage, so that
-// one install is one visitor.
+// Package stats counts the use of the demo and NSGo Player in the unified
+// nsgo.dev Umami website, as pages of a site: the demo's are tagged
+// "media-demo" and the app's "media-app". An install carries a random ID
+// kept in the storage, so that one install is one visitor.
 // Builds of nsgo dev and test binaries report nothing, nor an app whose
 // viewer turned it off (Options.On).
 package stats
@@ -19,12 +19,12 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// The website and hostname are those of the site once at media.nsgo.dev.
+// The website and hostname are those of the unified nsgo.dev Umami site.
 // They only label the counts; changing them would split the history.
 const (
 	sendURL  = "https://umami.oneo.me/api/send"
-	website  = "4cb99b9f-3529-4c88-9507-3607baaf15b3"
-	hostname = "media.nsgo.dev"
+	website  = "e8174058-eb31-40f8-bf9c-4ddc9ca5f4ac"
+	hostname = "nsgo.dev"
 	idKey    = "statsInstallID"
 )
 
@@ -38,7 +38,7 @@ const (
 
 // Options are what an app reports.
 type Options struct {
-	// Tag tells the app apart, as "demo" or "app".
+	// Tag tells the app apart, as "media-demo" or "media-app".
 	Tag string
 	// Page returns the page shown, its path under the site and its title;
 	// a pageview is sent each time it changes. It is read in an effect.

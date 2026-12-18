@@ -58,7 +58,7 @@ A search first asks the plugin's `resolve` whether it names a link or ID, then s
 
 The app keeps its data in the user's configuration directory: its settings, which list the folders of the plugins used where they are, the repository and release each plugin from GitHub came from, whether it sends usage statistics and how danmaku shows, the installed plugins' folders, each plugin's data folder with its storage and settings, the resume positions, and the 50 videos of plugins played last, as their plugins answered them, for Home to continue. Only the app writes them; a plugin writes only its own storage, through the host object.
 
-The installed app counts its use in NSGo Media's Umami website (`internal/stats`): a pageview for each kind of page, never a plugin's own, heartbeats while a page is new or a video is open, and a random ID kept in its storage, until the viewer turns it off in the settings.
+The installed app counts its use in the unified nsgo.dev Umami website (`internal/stats`): a pageview for each kind of page, never a plugin's own, heartbeats while a page is new or a video is open, and a random ID kept in its storage, until the viewer turns it off in the settings.
 
 ## Verification
 

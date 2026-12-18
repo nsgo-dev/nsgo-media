@@ -155,13 +155,13 @@ func (a App) Render(cx *core.Scope) core.Node {
 	sh.checkUpdates()
 	if a.report {
 		// Pages are counted by their kind, never a plugin's own.
-		stats.Report(cx, stats.Options{Tag: "app",
+		stats.Report(cx, stats.Options{Tag: "media-app",
 			Page: func() (string, string) {
 				if pl.playing.Get() != nil {
-					return "/app/player", "Player"
+					return "/media/app/player", "Player"
 				}
 				k := statsPages[sh.top().kind]
-				return "/app/" + k, k
+				return "/media/app/" + k, k
 			},
 			On:   settings.Stats,
 			Busy: func() bool { return pl.playing.Get() != nil }})
