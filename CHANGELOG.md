@@ -1,51 +1,36 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-12-02
+
+NSGo Media 0.2.0 is the first release under `github.com/nsgo-dev/nsgo-media`: a video player core, file and codec APIs, FFmpeg libraries `nsgo build` ships, and NSGo Player.
+
+### Highlights
+
+- **A player core with the app's own controls.** `player.Player` plays local files, HTTP(S), HLS and DASH with sound, and `player.View` draws its picture under the app's views.
+- **Hardware decoding and HDR.** VideoToolbox, D3D11VA and VAAPI pictures draw on the GPU, and HDR10 and HLG play natively or tone-mapped on macOS, Windows, Linux and iOS.
+- **Video files.** `mediafile` writes, reads frame-exactly and trims MP4, MOV and WebM files, and writes M4A, AAC and MP3.
+- **NSGo Player.** A first-party desktop app plays local folders and other sources through JavaScript or TypeScript plugins.
+
+### Breaking
+
+- Move the module to `github.com/nsgo-dev/nsgo-media` from `github.com/oneo-me/nsgo-media`.
+- Remove `cmd/nsgo-media`, as `nsgo build` now ships the FFmpeg libraries itself.
 
 ### Added
 
-- `nsgo-module.yaml` tells NSGo v0.4.0's `nsgo add` to import `player`, the targets the player works on, which `nsgo check` warns an app of, and what an app owes under the LGPL.
-- The demo and NSGo Player count their use in Umami, tagged `demo` and `app`; `nsgo dev` builds and tests send nothing, and NSGo Player's settings turn it off.
-- NSGo Player, the first-party desktop app on macOS, Windows and Linux, plays the viewer's video folders through its built-in local files plugin, and other sources through JavaScript or TypeScript plugins with YAML manifests and locales, installed from the latest release of a GitHub repository and updated as newer ones are published, or installed or used where their folder is picked in the settings; its pages, player and dialogs follow the designs in `design/`.
-- NSGo Player follows shows on a plugin's account through its `following`, `follow` and `unfollow` exports and the show `video` answers: a Following page by status with a count of shows with new episodes, and a video page following its show and playing the next episode.
-- NSGo Player shows every enabled plugin together under one toolbar of Home, Following, Discover, Open, search and the settings, each card marked with its plugin's `icon` and `color`, and filters them to one; Home continues the videos left partway.
-- NSGo Player plays in a borderless window of its own that dragging the picture moves and pinning keeps on top, with a slim bar that fades out with the pointer, and shows the comments a plugin's `danmaku` export answers over the picture, by kind, opacity, area, size and speed.
-- `player.Player` plays local files and HTTP(S) URLs with sound, on macOS, Windows and Linux, and `player.View` draws its picture with contain, cover or fill, following the stream's rotation.
-- `Open` takes `player.Headers` for the HTTP requests of a source and `player.ExternalAudio` for a separate audio source, as DASH sites serve them, kept in sync with the picture.
-- Play, pause, stop, fast and exact seeking, stepping one frame forward or backward, rates from 0.25× to 4× keeping the pitch, looping, volume, mute and choosing the audio track.
-- The source's information, tracks and chapters, and the state, position and buffered range as NSGo signals.
-- `Player.Snapshot` gives the frame showing at the source's size and rotation, or shrunk to a size, from software and hardware decoding.
-- Text subtitle tracks and external SRT, WebVTT and ASS files as timed cues.
-- PGS, DVD and DVB subtitle tracks and external VobSub files as cues with RGBA bitmaps on the source's canvas and their seek generation; `Player.PictureBounds` and `Cue.Place` put the bitmaps on the picture a view draws.
-- HLS and DASH streams, on demand and live, read in Go: `Info.Live` and `Info.Seekable` tell a live stream, `Info.Variants` lists the variants and `Player.SelectVariant` chooses one, or lets the bandwidth choose; HLS segments encrypted with AES-128 decrypt.
-- `Player.SetPassthrough` passes AC-3, E-AC-3 and DTS' core undecoded in IEC 61937 bursts to a receiver, through WASAPI's exclusive mode, a hogged CoreAudio device or a PulseAudio sink's passthrough formats, and `Player.AudioOutput` tells what plays and why PCM plays instead: the device, a rate other than 1× or enhanced DTS.
-- `PassthroughDTSHD` and `PassthroughTrueHD` pass DTS-HD whole and TrueHD, Atmos and all, on HDMI's 8-channel high bit rate carrier at 192 kHz; where the device takes none, DTS-HD passes its core when `PassthroughDTS` is set, and `AudioOutput` says why.
-- Hardware decoding through VideoToolbox, D3D11VA and VAAPI, falling back to software.
-- On Windows, Linux, macOS and iOS, `player.View` draws D3D11VA, VAAPI and VideoToolbox pictures through NSGo's `gpu` view, imported on the GPU without a copy through memory, still under the app's views: on Windows and Linux a 4K60 clip plays at 5–16% of a core instead of 87–134%.
-- HDR10 (PQ) and HLG playback on Windows, Linux, macOS and iOS: outputs native linear extended-range HDR (`gpu.ColorSpaceExtendedLinearSRGB`) when the display is in HDR mode and the backend honors it, and tone-maps to SDR (ITU-R BT.2390 with BT.2020-to-BT.709 gamut conversion) on SDR displays, software decoding and snapshots, leaving SDR unchanged. On macOS and iOS, HDR pictures from software decoding upload from memory to a Metal `gpu` view instead of converting to RGBA.
-- `tools/ffmpeg` builds FFmpeg 9's LGPL shared libraries for each desktop into `dist/ffmpeg`, with libxml2 for DASH and the spdif muxer for passthrough, their licenses, the diff of FFmpeg's source and the source to offer beside an app.
-- The libraries and iOS frameworks are published as this repository's release `ffmpeg-9.0.2-4` and declared in the core's `nsgo-natives.yaml` version 2, so `nsgo build`, `nsgo build -run` and `nsgo dev` put them into an app's packages, installers and iOS app, signed and notarized with it, and their notices into its `THIRD_PARTY_NOTICES.txt`; the core's packages name the Linux packages they load, libva and PulseAudio, for the app's Debian and Arch packages.
-- `tools/ffmpeg` builds the libraries for `windows_arm64`, with D3D11VA, DXVA2 and Media Foundation's encoders, and `linux_arm64`, with VAAPI and OpenH264, cross-compiled with Zig like x64, and the FFmpeg libraries workflow loads them and plays a file on ARM64 runners before it publishes release `ffmpeg-9.0.2-5`.
-- iOS on devices and the arm64 simulator: `tools/ffmpeg` builds the libraries as frameworks with VideoToolbox (`-target ios,ios_simulator`), the loader finds them in the app, and PCM plays through an AudioQueue. A playing player holds the audio session at Playback through `audio.HoldSession`, so the Ring/Silent switch does not silence it. It pauses as an interruption begins and plays again as it ends when iOS allows it, and pauses as headphones are unplugged. With the app's `audio` background mode its sound plays on in the background, the picture decoded again as the app returns; without it, it pauses there.
-- `mediafile.CreateVideo` writes MP4, MOV and WebM files from RGBA and NRGBA frames at a fractional frame rate, or each at its own time through `WriteVideoAt` for a variable rate: H.264 or HEVC on the platform's hardware encoders first, ProRes 422 HQ, ProRes 4444 and VP9 with alpha, at a bit rate or a constant quality, with an AAC or Opus track of float32 PCM resampled as needed; `Close` finishes the file at its path and `Abort` leaves none. `mediafile.DecodeAudio` decodes an audio file into float32 PCM at a rate and channel count. The libraries, released as `ffmpeg-9.0.2-3`, add the MOV, MP4 and WebM muxers, the HEVC hardware encoders, ProRes, AAC, and libvpx's VP9 and libopus' Opus encoders (BSD), whose notices ship with them.
-- `mediafile.OpenVideo` reads a video file's duration, frame rate, size, rotation and alpha, and `Frame` the exact picture showing at a time as upright RGBA, the same pixels however it is reached: decoding on while reading forward and seeking to the keyframe before when going back or far. ProRes 4444's alpha and VP9's alpha in WebM decode too. It decodes in software, or on VideoToolbox, D3D11VA or VAAPI when asked for H.264, HEVC, VP9 and AV1, giving software's pixels, needs no window, and runs from any goroutine. `ReadConfig.MaxWidth` scales wider pictures down as they convert, and `Next` returns every picture once in presentation order with its time.
-- `mediafile.CreateAudio` writes audio alone from interleaved float32 PCM: AAC in M4A (`.m4a`) or ADTS (`.aac`), or MP3 (`.mp3`), at a rate, channel count and bit rate, and like `CreateVideo` finishes the file at its path only on `Close`. The libraries, released as `ffmpeg-9.0.2-4`, add LAME's MP3 encoder (LGPL), whose source ships beside FFmpeg's, and the M4A, ADTS and MP3 muxers.
-- `VideoWriter.WriteFrame` writes a `mediafile.Frame` of BGRA, BGRX, RGBA or NV12 pixels with padded rows, as screen capture gives them, through swscale without converting it in Go: the same picture as `WriteVideo` given the frame swizzled into an `*image.RGBA`, for about a third less CPU a 1080p frame.
-- `codec.AudioEncoder` and `codec.AudioDecoder` carry interleaved float32 or int16 PCM through Opus for interactive audio: libopus in its restricted low-delay mode with constrained VBR, one packet for each frame of 2.5 to 60 ms (10 ms by default) at 8 to 48 kHz, mono or stereo, a bit rate that changes while it runs, and decoding to any rate and channel count through FFmpeg's own Opus decoder.
-- `mediafile.Encoders` reports which of a codec's encoders open on this machine, in the order `CreateVideo` tries them, each marked hardware or software, so an app can grey out a codec, such as HEVC on Linux without VAAPI, before it writes; each is opened once at a small size and the result kept for the process.
-- `VideoWriter.Size` reports the bytes written to the file so far, as a recorder shows while it records, and the finished file's size after `Close`.
-- `mediafile.ErrNoEncoder` is wrapped by `CreateVideo` and `CreateAudio` when none of the codec's encoders opens, so a caller can fall back from HEVC to H.264 with `errors.Is` instead of matching the message.
-- `VideoWriter.ClosePartial` finishes the file with the frames written before a write failed, as a screen recorder keeps a take when the GPU resets partway through it, where `Close` removes it; it removes the file only when no video reached it or its trailer cannot be written.
-- A demo app with its own controls, among them stepping both ways, saving a snapshot, choosing an HLS or DASH stream's quality, bitmap subtitles drawn over the picture and a passthrough switch for AC-3, E-AC-3, DTS, DTS-HD and TrueHD with the output it gives; on a touch screen it keeps out of the system's areas, with 44 pt buttons and a tap on the picture playing or pausing.
-- `mediafile.Trim` copies a span of a video file into MP4 or MOV without re-encoding: from the keyframe before the start, with an edit list hiding the pictures before it, so AVFoundation and FFmpeg start on the picture showing at the start, and hiding the pictures after the end that the span refers to. It keeps the codec parameters, rotation and timescale, copies the audio over the same span, and like `CreateVideo` finishes the file at its path only when it succeeds.
-- `codec` encodes and decodes HEVC (`codec.HEVC`) and AV1 (`codec.AV1`) beside H.264 at the same low latency: no B-frames, keyframes on demand carrying HEVC's VPS, SPS and PPS or AV1's sequence header, and live bit-rate changes, on VideoToolbox, NVENC, QSV, AMF, Media Foundation and VAAPI. `Encoders` and `Decoders` list every codec's, hardware AV1 decoding only where the device decodes a sample keyframe; the bundled libraries have no AV1 encoder or software AV1 decoder, so AV1 needs libraries that add them or a GPU that decodes it.
-- `codec.Decoder.DecodeNV12` gives the decoded picture as NV12 planes owned by the caller instead of converting it to RGBA, for a view that converts YUV on the GPU: 3.5 ms instead of 6.7 ms a 1080p H.264 picture on VideoToolbox on an M1 Max.
+- Add seeking, frame stepping both ways, rates from 0.25× to 4×, looping, track choice and snapshots.
+- Add text subtitles, external SRT, WebVTT and ASS files, and PGS, DVD, DVB and VobSub bitmap subtitles as cues.
+- Add HLS and DASH variant choice with `Player.SelectVariant`, live streams and AES-128 decryption.
+- Add `player.Headers` and `player.ExternalAudio` for sources that need headers or a separate audio track.
+- Add AC-3, E-AC-3, DTS, DTS-HD and TrueHD passthrough with `Player.SetPassthrough`.
+- Add iOS playback with background audio and audio session handling.
+- Add `mediafile.Encoders`, `mediafile.ErrNoEncoder` and `VideoWriter.Size` for recorders.
+- Add `mediafile.DecodeAudio` to decode an audio file into float32 PCM.
+- Add the `codec` package for low-latency H.264 encoding and decoding.
+- Add `nsgo-module.yaml`, so `nsgo add` imports `player` and shows the LGPL duties.
+- Add usage statistics to the demo and NSGo Player, which NSGo Player's settings turn off.
 
 ### Changed
 
-- The module path is `github.com/nsgo-dev/nsgo-media`, which was `github.com/oneo-me/nsgo-media`; it requires NSGo v0.6.0, and installs with `go get`.
-- `tools/ffmpeg` builds FFmpeg 9.1 (published as `ffmpeg-9.1-1`).
-
-### Removed
-
-- `cmd/nsgo-media` and its `bundle` step: `nsgo build` puts the iOS frameworks in itself. An app with `tool github.com/nsgo-dev/nsgo-media/cmd/nsgo-media` in its go.mod removes it with `go get -tool github.com/nsgo-dev/nsgo-media/cmd/nsgo-media@none` before updating, and drops from its `nsgo.yaml` the `linux.depends` it listed for the core: `libva2`, `libva-drm2`, `libpulse0`, `libva` and `libpulse`.
+- Require NSGo 0.4.0.
+- Publish the FFmpeg 9.0.2 libraries as releases that `nsgo build`, `nsgo dev` and `nsgo build -run` put into apps.

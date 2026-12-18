@@ -3,14 +3,14 @@ title: Quick start
 description: Add NSGo Media to an NSGo app, give it FFmpeg's libraries and open a first file.
 ---
 
-You need [Go](https://go.dev/dl/) 1.27.3 or later and an [NSGo](https://github.com/nsgo-dev/nsgo) app.
+You need [Go](https://go.dev/dl/) 1.27.5 or later and an [NSGo](https://github.com/nsgo-dev/nsgo) app.
 
 ## Add the module
 
 In your app's directory:
 
 ```sh
-go get github.com/nsgo-dev/nsgo-media@v0.1.0
+go get github.com/nsgo-dev/nsgo-media@latest
 ```
 
 It requires NSGo v0.6.0 or later, and moves your app onto it if it is older.
@@ -19,9 +19,9 @@ The module was `github.com/oneo-me/nsgo-media` before v0.1.0. If your app import
 
 ## Get FFmpeg's libraries
 
-The core loads FFmpeg 9's shared libraries at run time. On macOS, Windows and Linux, `nsgo dev` and `nsgo build` download the ones the repository publishes and put them into your app; you need nothing else.
+The core loads FFmpeg 9's shared libraries at run time. On macOS, Windows, Linux and iOS, `nsgo dev` and `nsgo build` download the ones the repository publishes and put them into your app; you need nothing else.
 
-To change them, or for iOS, build them from a clone of the repository, which runs on macOS with Xcode and Go alone:
+To change them, build them from a clone of the repository, which runs on macOS with Xcode and Go alone:
 
 ```sh
 git clone https://github.com/nsgo-dev/nsgo-media.git

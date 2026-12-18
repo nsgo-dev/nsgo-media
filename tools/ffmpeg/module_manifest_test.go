@@ -10,7 +10,7 @@ import (
 	nsgotargets "github.com/nsgo-dev/nsgo/targets"
 )
 
-// TestModuleManifest checks that nsgo-module.yaml's targets are the table of targets in docs/ffmpeg.md, and that its notes fit NSGo's 4 KiB and point at the full list of duties.
+// TestModuleManifest checks that nsgo-module.yaml's targets are the table of targets in docs/architecture/ffmpeg.md, and that its notes fit NSGo's 4 KiB and point at the full list of duties.
 func TestModuleManifest(t *testing.T) {
 	data, err := os.ReadFile("../../nsgo-module.yaml")
 	if err != nil {
@@ -31,13 +31,13 @@ func TestModuleManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	doc, err := os.ReadFile("../../docs/ffmpeg.md")
+	doc, err := os.ReadFile("../../docs/architecture/ffmpeg.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, table, ok := strings.Cut(string(doc), "\n| Target |")
 	if !ok {
-		t.Fatal("docs/ffmpeg.md has no table of targets")
+		t.Fatal("docs/architecture/ffmpeg.md has no table of targets")
 	}
 	var want []string
 	for row := range strings.SplitSeq(table, "\n") {
@@ -55,7 +55,7 @@ func TestModuleManifest(t *testing.T) {
 	slices.Sort(got)
 	slices.Sort(want)
 	if len(want) == 0 || !slices.Equal(got, want) {
-		t.Errorf("nsgo-module.yaml's targets expand to %v; docs/ffmpeg.md's table lists %v", got, want)
+		t.Errorf("nsgo-module.yaml's targets expand to %v; docs/architecture/ffmpeg.md's table lists %v", got, want)
 	}
 
 	_, notes, ok := strings.Cut(manifest, "\nnotes: |\n")
@@ -72,7 +72,7 @@ func TestModuleManifest(t *testing.T) {
 	if n := len(strings.TrimRight(text.String(), "\n")) + 1; n > 4<<10 {
 		t.Errorf("notes are %d bytes; NSGo takes at most 4 KiB", n)
 	}
-	if !strings.Contains(text.String(), "docs/ffmpeg.md#what-an-app-that-ships-them-owes") {
-		t.Error("notes do not point at docs/ffmpeg.md for the full list of duties")
+	if !strings.Contains(text.String(), "nsgo.dev/media/docs/core/ffmpeg/#what-an-app-that-ships-them-owes") {
+		t.Error("notes do not point at the public guide for the full list of duties")
 	}
 }

@@ -24,7 +24,9 @@ CPU is a percentage of one core. Copying hardware frames to memory and convertin
 
 Frames in memory, as software decoding and stepping backward give, then go through NSGo's pixel buffers: the engine copies each new version and the platform uploads it. In the demo on macOS, before VideoToolbox's pictures stayed on the GPU, a 4K60 HEVC clip in a window about 2500×1400 pixels used about 140% CPU in all, against the pipeline's 25%, as each frame was converted to the view's size and then copied twice more.
 
-Before VideoToolbox's pictures stayed on the GPU, macOS uploaded HDR pictures to a `gpu` view instead of converting them to RGBA, as macOS and iOS still do for HDR pictures decoded in memory. Writing a 4K frame's P010 planes (24 MiB) takes about 1.2 ms of the engine's goroutine, as NSGo copies them for its backend, which copies them again into a staging buffer the GPU copies from. In the demo, 1024×672 points on a MacBook Pro (M1 Max), a 4K60 HEVC 10-bit HDR10 clip with VideoToolbox used 200–203% CPU over 20 s after 6 s of playing before, and 64–72% after, about 1.1–1.2 GiB resident in both (2026-11-25).
+Before VideoToolbox's pictures stayed on the GPU, macOS uploaded HDR pictures to a `gpu` view instead of converting them to RGBA, as macOS and iOS still do for HDR pictures decoded in memory. Writing a 4K frame's P010 planes (24 MiB) takes about 1.2 ms of the engine's goroutine, as NSGo copies them for its backend, which copies them again into a staging buffer the GPU copies from.
+
+In the demo, 1024×672 points on a MacBook Pro (M1 Max), a 4K60 HEVC 10-bit HDR10 clip with VideoToolbox used 200–203% CPU over 20 s after 6 s of playing before, and 64–72% after, about 1.1–1.2 GiB resident in both (2026-11-25).
 
 On Windows and Linux, hardware pictures stay on the GPU and a `gpu` view draws them, with no conversion or copy through memory. A player filling a 1920×1080-point window played the clips above, looped, in a process of its own; the CPU is over 20 s after 6 s of playing, the memory the most private bytes (Windows) or resident set (Linux) in that time, before and after (2026-11-25):
 

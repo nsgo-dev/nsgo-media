@@ -16,7 +16,7 @@ NSGo's `core.Video` hands a source to each platform's own player. Formats differ
 
 ## Built
 
-Targets: macOS (arm64 and x64), Windows x64 and Linux x64, and iOS as its row says.
+Targets: macOS, Windows and Linux on arm64 and x64, and iOS as its row says.
 
 | Area | Included |
 | --- | --- |

@@ -3,14 +3,14 @@ title: 快速开始
 description: 把 NSGo Media 加进 NSGo 应用，准备好 FFmpeg 库，打开第一个文件。
 ---
 
-你需要 [Go](https://go.dev/dl/) 1.27.3 或更高版本，以及一个 [NSGo](https://github.com/nsgo-dev/nsgo) 应用。
+你需要 [Go](https://go.dev/dl/) 1.27.5 或更高版本，以及一个 [NSGo](https://github.com/nsgo-dev/nsgo) 应用。
 
 ## 添加模块
 
 在应用的目录里运行：
 
 ```sh
-go get github.com/nsgo-dev/nsgo-media@v0.1.0
+go get github.com/nsgo-dev/nsgo-media@latest
 ```
 
 它需要 NSGo v0.6.0 或更高版本，应用的 NSGo 较旧时会随之升级。
@@ -19,9 +19,9 @@ v0.1.0 之前，模块路径是 `github.com/oneo-me/nsgo-media`。如果应用�
 
 ## 准备 FFmpeg 库
 
-内核在运行时加载 FFmpeg 9 的共享库。在 macOS、Windows 和 Linux 上，`nsgo dev` 和 `nsgo build` 会下载存储库发布的库，放进应用，不需要别的准备。
+内核在运行时加载 FFmpeg 9 的共享库。在 macOS、Windows、Linux 和 iOS 上，`nsgo dev` 和 `nsgo build` 会下载存储库发布的库，放进应用，不需要别的准备。
 
-要修改这些库，或者用于 iOS，就克隆存储库来构建它们，只需要 macOS 上的 Xcode 和 Go：
+要修改这些库，就克隆存储库来构建它们，只需要 macOS 上的 Xcode 和 Go：
 
 ```sh
 git clone https://github.com/nsgo-dev/nsgo-media.git

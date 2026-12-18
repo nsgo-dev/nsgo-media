@@ -46,7 +46,9 @@ Out of scope: comments under a video and posting to a site; downloading, casting
 
 **Start.** The app reads its settings, loads the built-in plugins and the installed ones from its plugins folder, and refuses any whose manifest is invalid or needs a newer app. Every enabled plugin gets an icon in the sidebar, the first one's pages show, and a module plugin gets a runtime on first use.
 
-**Browse.** A page of the plugin bar calls the plugin's export and renders the sections it answers: cards of videos, uploaders and collections, and links to further pages; a failure says what to do. A search first asks the plugin's `resolve` whether it names a link or ID, then searches; completions are the plugin's. Opening a video calls `video` for its parts and related videos, and the show it belongs to, which follow, a status of the manifest's, and unfollow change, showing the change at once and undoing it if the call fails. The Following tab and page ask `following` again after signing in or out and after a follow changes.
+**Browse.** A page of the plugin bar calls the plugin's export and renders the sections it answers: cards of videos, uploaders and collections, and links to further pages; a failure says what to do.
+
+A search first asks the plugin's `resolve` whether it names a link or ID, then searches; completions are the plugin's. Opening a video calls `video` for its parts and related videos, and the show it belongs to, which follow, a status of the manifest's, and unfollow change, showing the change at once and undoing it if the call fails. The Following tab and page ask `following` again after signing in or out and after a follow changes.
 
 **GitHub.** A repository typed as `owner/repo` or its URL is asked for its latest release, whose plugin zip is downloaded and read as a picked zip is, then approved and installed ([Publishing on GitHub](plugins.md#publishing-on-github)). At start, every six hours and on Refresh, the app asks for each such plugin's latest release and reads a newer one ahead, so its badge, notes and added hosts show before the viewer agrees. An update closes the plugin, swaps its folder, loads the new one and puts it in the old one's place in the pages; one that fails to load puts the old folder back.
 
@@ -60,4 +62,11 @@ The installed app counts its use in NSGo Media's Umami website (`internal/stats`
 
 ## Verification
 
-From `app/`, `go tool nsgo check` and `go tool nsgo test` cover its packages. Plugin tests load the demo plugin and check permissions, limits, errors and every host function, and native plugins' file URLs. The app's tests follow, change and unfollow a demo show, a failed follow going back, and the following page's loading, empty, sign-in and error states. A local server stands in for GitHub's API and downloads in the tests of installing and updating from GitHub: a repository missing, without a release or a plugin zip, a pre-release, a limited or unreachable API, a newer `minAppVersion`, added hosts, data kept and a failed update rolled back. The local files plugin's tests browse, search and stream a folder made for them, and the app's play a clip of the core's `testdata/` from it. The app's tests merge two plugins' pages and filter them. The player page's tests play the core's clips, headless and in a real window with `-target`, pin a window of its own, hide the bars as the pointer rests and leaves, and lay out and hide danmaku. On Linux (Omarchy, Hyprland on Wayland, PipeWire) and Windows 11 (2026-11-24) the app's tests passed in real windows, a plugin used from its folder played a DASH stream with separate audio and headers in one, and the AppImage and the NSIS installer `nsgo build` wrote, the latter installing for the user under `%LOCALAPPDATA%\Programs`, played a local file with their own FFmpeg libraries, not the system's. Headless on Windows, which has no FFmpeg of its own, `NSGO_MEDIA_FFMPEG` names the libraries. Installing a plugin from a real GitHub release is untried on either.
+From `app/`, `go tool nsgo check` and `go tool nsgo test` cover its packages.
+
+- Plugin tests load the demo plugin and check permissions, limits, errors, every host function and native plugins' file URLs.
+- The app's tests follow and unfollow a demo show, merge and filter plugins' pages, and cover the Following page's states.
+- A local server stands in for GitHub's API and downloads in the tests of installing and updating plugins, including a failed update rolled back.
+- The player page's tests play the core's clips headless and, with `-target`, in a real window. Headless on Windows, which has no FFmpeg of its own, `NSGO_MEDIA_FFMPEG` names the libraries.
+
+Installing a plugin from a real GitHub release is untried.

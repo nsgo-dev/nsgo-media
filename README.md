@@ -2,23 +2,32 @@
 
 <p align="center">
   <strong>English</strong> |
-  <a href="README.zh-CN.md">简体中文</a>
+  <a href="docs/readme/README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/oneo-me"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-oneo--me-181717?logo=github&logoColor=white"></a>
-  <a href="https://oneo.me"><img alt="Blog" src="https://img.shields.io/badge/Blog-oneo.me-0969da"></a>
-  <a href="https://x.com/oneo666"><img alt="X" src="https://img.shields.io/badge/X-%40oneo666-000000?logo=x&logoColor=white"></a>
-  <a href="https://github.com/sponsors/oneo-me"><img alt="GitHub Sponsors" src="https://img.shields.io/badge/GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white"></a>
+  <a href="https://pkg.go.dev/github.com/nsgo-dev/nsgo-media"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/nsgo-dev/nsgo-media.svg"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-blue"></a>
+</p>
+
+<p align="center">
+  <a href="https://nsgo.dev"><img alt="Website" src="https://img.shields.io/badge/Website-nsgo.dev-0969da"></a>
+  <a href="https://nsgo.dev/sponsors/"><img alt="Sponsors" src="https://img.shields.io/badge/Sponsors-nsgo.dev-ea4aaa?logo=githubsponsors&logoColor=white"></a>
 </p>
 
 <p align="center">
   A video player core for <a href="https://github.com/nsgo-dev/nsgo">NSGo</a> apps: it decodes with FFmpeg, keeps sound and picture in sync and draws the picture in a view, while the app builds its own controls.
 </p>
 
-## Status
+## Install
 
-In development: playback, sound, seeking, subtitles and hardware decoding work on macOS, Windows, Linux and iOS for local use. The core installs with `go get` from v0.1.0. [NSGo Player](docs/app.md) runs from a checkout and installs from the packages `nsgo build` writes on macOS, Windows and Linux, and the core serves what it needs; the [requirements](docs/requirements.md) record what the core does and the [roadmap](https://github.com/nsgo-dev/nsgo-media/issues/2) orders what comes next.
+In an NSGo app's directory:
+
+```sh
+go get github.com/nsgo-dev/nsgo-media@latest
+```
+
+Playback, sound, seeking, subtitles and hardware decoding work on macOS, Windows, Linux and iOS. The module is in development, so its API may still change between versions.
 
 ## Usage
 
@@ -35,13 +44,20 @@ func Root(cx *core.Scope) core.Node {
 }
 ```
 
-The player's state, such as `p.State()`, `p.Position()` and `p.Cues()`, is NSGo signals the app's views read. [`examples/demo`](examples/demo) is a small player with its own controls, and [NSGo Player](docs/app.md), in `app/`, the first-party desktop app: local folders through its built-in plugin, and other sources through plugins with YAML manifests.
+The player's state, such as `p.State()`, `p.Position()` and `p.Cues()`, is NSGo signals the app's views read.
 
-The core loads FFmpeg's shared libraries at run time: the ones `tools/ffmpeg` builds, from the directory `NSGO_MEDIA_FFMPEG` names, beside the executable or as frameworks in an iOS app, or else the system's FFmpeg 9 (`brew install ffmpeg` on macOS). `nsgo build` downloads them, published as a release of this repository, into an app's packages and installers, on iOS too. See [FFmpeg libraries](docs/ffmpeg.md).
+The core loads FFmpeg's shared libraries at run time. `nsgo dev` and `nsgo build` download the ones this repository publishes and put them into the app; with `go run`, the system's FFmpeg 9 serves (`brew install ffmpeg` on macOS).
+
+## Documentation
+
+- [Guides](https://nsgo.dev/media/docs/core/): playback, streams, subtitles, passthrough and the FFmpeg libraries.
+- [`examples/demo`](examples/demo): a small player with its own controls.
+- [NSGo Player](docs/architecture/app.md), in `app/`: the first-party desktop app, playing local folders and other sources through [plugins](https://nsgo.dev/media/docs/plugins/).
+- [Requirements](docs/architecture/requirements.md) and the [roadmap](https://github.com/nsgo-dev/nsgo-media/issues/2): what the core does and what comes next.
 
 ## Development
 
-With [Go](https://go.dev/dl/) 1.27.3 or later, from the repository root:
+With [Go](https://go.dev/dl/) 1.27.5 or later, from the repository root:
 
 ```sh
 go tool nsgo dev examples/demo  # run the demo app with hot reload
@@ -54,6 +70,6 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and [AGENTS.md](AGENTS.md)
 
 ## License
 
-Licensed under the [MIT License](LICENSE). The FFmpeg libraries the project builds are under the LGPL 2.1 or later; [FFmpeg libraries](docs/ffmpeg.md#what-an-app-that-ships-them-owes) lists what an app that ships them owes.
+Licensed under the [MIT License](LICENSE). The FFmpeg libraries the project builds are under the LGPL 2.1 or later; [what an app that ships them owes](https://nsgo.dev/media/docs/core/ffmpeg/#what-an-app-that-ships-them-owes) lists its duties.
 
 Unless you explicitly state otherwise, any contribution you submit is licensed under the MIT License, without any additional terms or conditions.

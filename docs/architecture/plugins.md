@@ -1,10 +1,12 @@
 # Plugins
 
-A plugin of [NSGo Player](app.md) turns one source of videos into pages and streams the app shows and plays. It is a folder holding `plugin.yaml`, its locales and one JavaScript or TypeScript module, without imports, so a plugin that uses libraries bundles them. The app calls the module's exports and draws every page itself, so plugins carry no UI and work the same on every desktop. The exact shapes live in `app/internal/plugin` as Go types by their JSON names, and [`app/examples/demo-plugin`](../app/examples/demo-plugin) uses every export and host function; this document records the contract's boundaries and reasons.
+A plugin of [NSGo Player](app.md) turns one source of videos into pages and streams the app shows and plays. It is a folder holding `plugin.yaml`, its locales and one JavaScript or TypeScript module, without imports, so a plugin that uses libraries bundles them. The app calls the module's exports and draws every page itself, so plugins carry no UI and work the same on every desktop. The exact shapes live in `app/internal/plugin` as Go types by their JSON names, and [`app/examples/demo-plugin`](../../app/examples/demo-plugin) uses every export and host function; this document records the contract's boundaries and reasons.
 
 ## Manifest
 
-`plugin.yaml` names the plugin (`id`, `name`, `version`), the oldest app version it works with (`minAppVersion`), its module (`main`) and the media it serves (`media`: `video` now, `audio` reserved), and optionally its mark: an SVG file of its folder (`icon`), drawn in white on its color (`color`, `#rrggbb`), which is its icon in the app's sidebar and marks what plays of it; one left out is chosen by its id. It also lists its permissions, its settings, its own pages (`navigation`, which its bar offers) and the statuses a followed show can have (`statuses`), such as watching, plan to watch and completed. Anything a viewer must approve or fill in is declared here, so the app can show it before running any code. Unknown fields are refused, except that a newer `minAppVersion` is reported first.
+`plugin.yaml` names the plugin (`id`, `name`, `version`), the oldest app version it works with (`minAppVersion`), its module (`main`) and the media it serves (`media`: `video` now, `audio` reserved), and optionally its mark: an SVG file of its folder (`icon`), drawn in white on its color (`color`, `#rrggbb`), which is its icon in the app's sidebar and marks what plays of it; one left out is chosen by its id.
+
+It also lists its permissions, its settings, its own pages (`navigation`, which its bar offers) and the statuses a followed show can have (`statuses`), such as watching, plan to watch and completed. Anything a viewer must approve or fill in is declared here, so the app can show it before running any code. Unknown fields are refused, except that a newer `minAppVersion` is reported first.
 
 `locales/<language>.yaml` maps the plugin's own texts, its name, labels and messages, to their translation; the app picks the locale that suits the viewer's language best.
 
@@ -30,7 +32,9 @@ The app calls an export with one object of parameters and awaits its value or pr
 
 `video` may name the part to start with, so a pasted link to a video's later part plays that part.
 
-Following lives on the plugin's account, never in the app, so it is the same wherever the viewer watches. `following` answers the shows followed, newest update first, a page at a time and optionally of one status: each with the video that opens it, whose parts are its episodes, its status, the episodes watched and out, and whether one came out since the viewer last watched. `video` answers the show a video belongs to, with its status (`""` when not followed) and episodes watched, so its page follows it and plays the episode after the last watched. `follow` takes a show's id and a status of the manifest's, and `unfollow` its id. A plugin exporting `follow` must list statuses. These exports reach nothing new: signed out, they throw `signIn` as other exports do.
+Following lives on the plugin's account, never in the app, so it is the same wherever the viewer watches. `following` answers the shows followed, newest update first, a page at a time and optionally of one status: each with the video that opens it, whose parts are its episodes, its status, the episodes watched and out, and whether one came out since the viewer last watched.
+
+`video` answers the show a video belongs to, with its status (`""` when not followed) and episodes watched, so its page follows it and plays the episode after the last watched. `follow` takes a show's id and a status of the manifest's, and `unfollow` its id. A plugin exporting `follow` must list statuses. These exports reach nothing new: signed out, they throw `signIn` as other exports do.
 
 An error with a `code` tells the app what to do: `signIn` asks the viewer to sign in, `setup` opens the plugin's settings, `unavailable` marks the video unplayable. Any other error shows its message.
 
@@ -59,7 +63,11 @@ Built-in plugins are embedded in the binary and can be disabled, not removed. A 
 
 ## Publishing on GitHub
 
-NSGo Player installs a plugin from a repository's latest release, found through GitHub's REST API, which never answers a draft or a pre-release. The plugin is the first `.zip` asset of that release holding `plugin.yaml` at its root or in its only folder, within the size limit of any installed plugin; other assets are ignored, and the repository's source archives are not assets. The app keeps the repository and the release's tag for the plugin's id. It checks the repository at start and every six hours, and offers the latest release when its tag changed and its manifest has the same `id` and a newer `version`, read before any of its code runs. Updating replaces only the plugin's folder: its data folder stays, and a release adding hosts asks the viewer to approve them. A release's description is shown as its notes. Unauthenticated requests share GitHub's limit per address, so a check that is limited or offline says so and leaves the plugins as they are.
+NSGo Player installs a plugin from a repository's latest release, found through GitHub's REST API, which never answers a draft or a pre-release. The plugin is the first `.zip` asset of that release holding `plugin.yaml` at its root or in its only folder, within the size limit of any installed plugin; other assets are ignored, and the repository's source archives are not assets.
+
+The app keeps the repository and the release's tag for the plugin's id. It checks the repository at start and every six hours, and offers the latest release when its tag changed and its manifest has the same `id` and a newer `version`, read before any of its code runs. Updating replaces only the plugin's folder: its data folder stays, and a release adding hosts asks the viewer to approve them.
+
+A release's description is shown as its notes. Unauthenticated requests share GitHub's limit per address, so a check that is limited or offline says so and leaves the plugins as they are.
 
 ## Audio mode
 
