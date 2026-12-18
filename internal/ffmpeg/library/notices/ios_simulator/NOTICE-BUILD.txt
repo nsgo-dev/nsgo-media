@@ -1,7 +1,7 @@
-FFmpeg 9.0.2, built for ios_simulator by NSGo Media's tools/ffmpeg (https://github.com/nsgo-dev/nsgo-media/tree/main/tools/ffmpeg) under the LGPL 2.1 or later.
+FFmpeg 9.1, built for ios_simulator by NSGo Media's tools/ffmpeg (https://github.com/nsgo-dev/nsgo-media/tree/main/tools/ffmpeg) under the LGPL 2.1 or later.
 
-Source: https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz
-SHA-256: 8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
+Source: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+SHA-256: 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 
 Changed, as the diff in ffmpeg.patch holds:
   libavformat/dashdec.c on 2026-11-22: an interrupted dash_read_packet returns AVERROR_EXIT instead of 0 with no packet, which av_read_frame calls again without end
