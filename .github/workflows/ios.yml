@@ -6,6 +6,8 @@ on:
     branches: [main]
     paths: ['**.go', go.mod, go.sum, '**/nsgo-natives.yaml', examples/demo/**, .github/workflows/ios.yml]
   pull_request:
+    # A draft starts no job: its skipped checks count as passed, and marking it ready for review starts them. Converting it back to a draft cancels a run in progress.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths: ['**.go', go.mod, go.sum, '**/nsgo-natives.yaml', examples/demo/**, .github/workflows/ios.yml]
   workflow_dispatch:
 
@@ -14,11 +16,12 @@ permissions:
 
 concurrency:
   group: ios-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   release:
     name: FFmpeg release
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -77,7 +80,7 @@ jobs:
   simulator:
     name: Simulator build
     needs: release
-    if: needs.release.outputs.ready == 'true'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.release.outputs.ready == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
