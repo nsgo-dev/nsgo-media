@@ -1,4 +1,9 @@
-<h1 align="center">NSGo Media</h1>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../.github/banner/zh-dark.webp">
+    <img src="../../.github/banner/zh-light.webp" alt="NSGo Media：面向 NSGo 应用的视频播放器内核，由 FFmpeg 驱动" width="100%">
+  </picture>
+</p>
 
 <p align="center">
   <a href="../../README.md">English</a> |

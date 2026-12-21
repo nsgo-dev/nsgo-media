@@ -1,4 +1,9 @@
-<h1 align="center">NSGo Media</h1>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/banner/en-dark.webp">
+    <img src=".github/banner/en-light.webp" alt="NSGo Media: Video player core for NSGo apps, powered by FFmpeg" width="100%">
+  </picture>
+</p>
 
 <p align="center">
   <strong>English</strong> |
