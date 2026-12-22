@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"unsafe"
 
@@ -45,12 +46,13 @@ type Encoder struct {
 	pkt     *ffmpeg.Packet
 	scaler  ffmpeg.Scaler
 
-	swPixFmt  int32
-	bgraFmt   int32
-	nv12Fmt   int32
-	pts       int64
-	reopenBit bool
-	closed    bool
+	swPixFmt   int32
+	bgraFmt    int32
+	nv12Fmt    int32
+	pts        int64
+	openedRate int64        // the bit rate enc was opened at
+	held       []AccessUnit // units a replaced encoder still held, oldest first
+	closed     bool
 }
 
 // NewEncoder opens a low-latency video encoder for cfg, preferring hardware
@@ -141,6 +143,8 @@ func NewEncoder(cfg EncoderConfig) (*Encoder, error) {
 		swPixFmt: swFmt,
 		bgraFmt:  ffmpeg.PixelFormat("bgra"),
 		nv12Fmt:  ffmpeg.PixelFormat("nv12"),
+
+		openedRate: int64(cfg.BitRate),
 	}, nil
 }
 
@@ -165,7 +169,10 @@ func (e *Encoder) Name() string { return e.spec.name }
 // Hardware reports whether the opened encoder uses hardware acceleration.
 func (e *Encoder) Hardware() bool { return e.spec.hardware }
 
-// SetBitRate changes the target bit rate (in bits per second) while running.
+// SetBitRate changes the target bit rate (in bits per second) from the next
+// frame. Backends that fix the rate when they open, VideoToolbox, Media
+// Foundation, VAAPI and OpenH264, start anew there, which makes that frame a
+// keyframe; setting the rate they already run at does not.
 func (e *Encoder) SetBitRate(bps int) error {
 	if e.closed {
 		return errors.New("codec: encoder is closed")
@@ -175,9 +182,6 @@ func (e *Encoder) SetBitRate(bps int) error {
 	}
 	e.bitRate = int64(bps)
 	e.enc.SetBitRate(e.bitRate)
-	if e.spec.reopenOnBitRate {
-		e.reopenBit = true
-	}
 	return nil
 }
 
@@ -192,14 +196,15 @@ func (e *Encoder) Encode(frame Frame, keyframe bool) (AccessUnit, error) {
 		return AccessUnit{}, fmt.Errorf("codec: frame size %dx%d does not match encoder %dx%d",
 			frame.Width, frame.Height, e.width, e.height)
 	}
-	if e.reopenBit {
+	if e.spec.reopenOnBitRate && e.bitRate != e.openedRate {
 		opened, err := openSpec(e.spec, e.width, e.height, e.fps, e.bitRate)
 		if err != nil {
 			return AccessUnit{}, fmt.Errorf("codec: apply bit rate: %w", err)
 		}
+		e.drain()
 		e.enc.Close()
 		e.enc = opened
-		e.reopenBit = false
+		e.openedRate = e.bitRate
 		keyframe = true
 	}
 
@@ -217,23 +222,53 @@ func (e *Encoder) Encode(frame Frame, keyframe bool) (AccessUnit, error) {
 	if err := e.enc.Send(e.swFrame); err != nil {
 		return AccessUnit{}, err
 	}
-	err := e.enc.Receive(e.pkt)
-	if errors.Is(err, ffmpeg.ErrAgain) {
-		return AccessUnit{PTS: pts}, nil
-	}
-	if err != nil {
+	au, err := e.receive()
+	if err != nil && !errors.Is(err, ffmpeg.ErrAgain) {
 		return AccessUnit{}, err
 	}
-	raw := e.pkt.Data()
-	data := make([]byte, len(raw))
-	copy(data, raw)
+	if len(e.held) > 0 {
+		if err == nil {
+			e.held = append(e.held, au)
+		}
+		au = e.held[0]
+		e.held = e.held[1:]
+		return au, nil
+	}
+	if err != nil {
+		return AccessUnit{PTS: pts}, nil
+	}
+	return au, nil
+}
+
+// receive copies the running encoder's next unit out of FFmpeg.
+func (e *Encoder) receive() (AccessUnit, error) {
+	if err := e.enc.Receive(e.pkt); err != nil {
+		return AccessUnit{}, err
+	}
 	au := AccessUnit{
-		Data:     data,
+		Data:     slices.Clone(e.pkt.Data()),
 		Keyframe: e.pkt.Key(),
 		PTS:      e.pkt.PTS(),
 	}
 	e.pkt.Unref()
 	return au, nil
+}
+
+// drain flushes the encoder about to be replaced into held, so the frames it
+// delays, as Media Foundation's software transform does, still come out of
+// the next Encode calls. The new encoder starts with a keyframe, so an error
+// here costs only those frames.
+func (e *Encoder) drain() {
+	if e.enc.Send(nil) != nil {
+		return
+	}
+	for {
+		au, err := e.receive()
+		if err != nil {
+			return
+		}
+		e.held = append(e.held, au)
+	}
 }
 
 func (e *Encoder) fillInput(f Frame) error {

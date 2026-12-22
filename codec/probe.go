@@ -20,7 +20,7 @@ type encoderSpec struct {
 	hwFormat        string
 	pixFmt          string
 	options         map[string]string
-	reopenOnBitRate bool // true if avctx.bit_rate changes require reopening
+	reopenOnBitRate bool // true if the encoder reads avctx.bit_rate only as it opens
 	// probe encodes a frame before the encoder counts as open: Media
 	// Foundation opens transforms that refuse every frame, as Windows on
 	// ARM's HEVC Video Extension does.
@@ -44,10 +44,11 @@ func h264Encoders() []encoderSpec {
 	case "darwin", "ios":
 		return []encoderSpec{
 			{
-				codec:    H264,
-				name:     "h264_videotoolbox",
-				hardware: true,
-				pixFmt:   "nv12",
+				codec:           H264,
+				name:            "h264_videotoolbox",
+				hardware:        true,
+				pixFmt:          "nv12",
+				reopenOnBitRate: true,
 				options: map[string]string{
 					"realtime":   "1",
 					"prio_speed": "1",
@@ -55,10 +56,11 @@ func h264Encoders() []encoderSpec {
 				},
 			},
 			{
-				codec:    H264,
-				name:     "h264_videotoolbox",
-				hardware: false,
-				pixFmt:   "nv12",
+				codec:           H264,
+				name:            "h264_videotoolbox",
+				hardware:        false,
+				pixFmt:          "nv12",
+				reopenOnBitRate: true,
 				options: map[string]string{
 					"realtime":   "1",
 					"prio_speed": "1",
@@ -175,10 +177,11 @@ func hevcAV1Encoders(codec string) []encoderSpec {
 		}
 		return []encoderSpec{
 			{
-				codec:    codec,
-				name:     "hevc_videotoolbox",
-				hardware: true,
-				pixFmt:   "nv12",
+				codec:           codec,
+				name:            "hevc_videotoolbox",
+				hardware:        true,
+				pixFmt:          "nv12",
+				reopenOnBitRate: true,
 				options: map[string]string{
 					"realtime":   "1",
 					"prio_speed": "1",
@@ -186,10 +189,11 @@ func hevcAV1Encoders(codec string) []encoderSpec {
 				},
 			},
 			{
-				codec:    codec,
-				name:     "hevc_videotoolbox",
-				hardware: false,
-				pixFmt:   "nv12",
+				codec:           codec,
+				name:            "hevc_videotoolbox",
+				hardware:        false,
+				pixFmt:          "nv12",
+				reopenOnBitRate: true,
 				options: map[string]string{
 					"realtime":   "1",
 					"prio_speed": "1",
