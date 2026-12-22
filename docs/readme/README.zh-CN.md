@@ -73,6 +73,10 @@ cd app && go tool nsgo dev      # 运行 NSGo Player，它是独立的模块，�
 
 设计见 [ARCHITECTURE.md](../../ARCHITECTURE.md)，参与方式见 [AGENTS.md](../../AGENTS.md)。
 
+## 赞助
+
+<a href="https://blacksmith.sh"><img src="../../.github/sponsors/blacksmith-powered-wob.png" alt="CI powered by Blacksmith" width="300"></a>
+
 ## 许可证
 
 本项目以 [MIT 许可证](../../LICENSE) 授权。项目构建的 FFmpeg 库以 LGPL 2.1 或更新版本授权；分发这些库的应用需要履行的义务见 [FFmpeg 库](https://nsgo.dev/zh/media/docs/core/ffmpeg/)。

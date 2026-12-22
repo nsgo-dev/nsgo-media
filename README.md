@@ -73,6 +73,10 @@ cd app && go tool nsgo dev      # run NSGo Player, a module of its own; check an
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and [AGENTS.md](AGENTS.md) for how to work on the project.
 
+## Sponsors
+
+<a href="https://blacksmith.sh"><img src=".github/sponsors/blacksmith-powered-wob.png" alt="CI powered by Blacksmith" width="300"></a>
+
 ## License
 
 Licensed under the [MIT License](LICENSE). The FFmpeg libraries the project builds are under the LGPL 2.1 or later; [what an app that ships them owes](https://nsgo.dev/media/docs/core/ffmpeg/#what-an-app-that-ships-them-owes) lists its duties.
