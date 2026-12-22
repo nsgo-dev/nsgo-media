@@ -62,8 +62,9 @@ func NewDecoder(par *CodecParameters, tb Rational, threads int, hwDevice string,
 // NewRawDecoder opens a low-latency decoder by codec name (such as "h264")
 // without container parameters, for raw access-unit streams. When hwDevice
 // names a hardware device type ("videotoolbox", "d3d11va", "vaapi"), it
-// opens on that device.
-func NewRawDecoder(codecName string, threads int, hwDevice string) (*Decoder, error) {
+// opens on that device, whose pool keeps extraHW surfaces beyond what
+// decoding needs for frames the caller holds.
+func NewRawDecoder(codecName string, threads int, hwDevice string, extraHW int) (*Decoder, error) {
 	codec := avcodecFindDecoderByNm(codecName)
 	if codec == nil {
 		return nil, fmt.Errorf("ffmpeg: no decoder for %s", codecName)
@@ -90,6 +91,7 @@ func NewRawDecoder(codecName string, threads int, hwDevice string) (*Decoder, er
 	*(*int32)(at(c, offAVCodecContextThreadType)) = threadTypeSlice
 	if d.hw != nil {
 		*(*unsafe.Pointer)(at(c, offAVCodecContextHwDeviceCtx)) = avBufferRef(d.hw)
+		*(*int32)(at(c, offAVCodecContextExtraHwFrames)) = int32(extraHW)
 	}
 	if err := check(avcodecOpen2(d.ctx, codec, nil)); err != nil {
 		d.Close()

@@ -436,6 +436,7 @@ func (f *Frame) BestEffortTimestamp() int64 { return i64(f.p(), offAVFrameBestEf
 func (f *Frame) DurationTS() int64          { return i64(f.p(), offAVFrameDuration) }
 func (f *Frame) Key() bool                  { return i32(f.p(), offAVFrameFlags)&frameFlagKey != 0 }
 func (f *Frame) FullRange() bool            { return i32(f.p(), offAVFrameColorRange) == colorRangeJPEG }
+func (f *Frame) ColorRange() int32          { return i32(f.p(), offAVFrameColorRange) }
 func (f *Frame) ColorSpace() int32          { return i32(f.p(), offAVFrameColorspace) }
 func (f *Frame) ColorTrc() int32            { return i32(f.p(), offAVFrameColorTrc) }
 func (f *Frame) ColorPrimaries() int32      { return i32(f.p(), offAVFrameColorPrimaries) }
@@ -534,7 +535,9 @@ func (f *Frame) extendedData() *unsafe.Pointer {
 }
 func (f *Frame) layout() unsafe.Pointer { return at(f.p(), offAVFrameChLayout) }
 
-// TransferTo copies a hardware frame's picture into dst, in memory.
+// TransferTo copies a hardware frame's picture into dst, in memory. An
+// empty dst gets buffers of its own; one with buffers, as an earlier
+// transfer of a frame of the same size and format left it, is written into.
 func (f *Frame) TransferTo(dst *Frame) error {
 	if err := check(avHwframeTransferData(dst, f, 0)); err != nil {
 		return err

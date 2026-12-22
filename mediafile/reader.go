@@ -187,7 +187,7 @@ func OpenVideo(path string, cfg ReadConfig) (*VideoReader, error) {
 	if vp9Alpha {
 		// The alpha is a second VP9 stream of its own, whose luma is the
 		// alpha plane, decoded one packet at a time beside the picture.
-		if r.alpha, err = ffmpeg.NewRawDecoder("vp9", 1, ""); err != nil {
+		if r.alpha, err = ffmpeg.NewRawDecoder("vp9", 1, "", 0); err != nil {
 			r.release()
 			return nil, err
 		}

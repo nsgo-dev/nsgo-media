@@ -61,6 +61,8 @@ Frames show a little before their time (`lead`, half a frame at most 8 ms). When
 
 `TestMeasureDecodeNV12` decodes 30 such 1080p H.264 frames on the default decoder: on a MacBook Pro (M1 Max) with VideoToolbox, `Decode` took 6.69 ms a picture and `DecodeNV12`, which skips the conversion to RGBA, 3.51 ms (2026-12-17).
 
+`BenchmarkDecode` decodes a 1080p H.264 keyframe of raw samples, so what follows the decoding weighs most. On a Core Ultra 9 285K's integrated GPU with VAAPI on Linux, `DecodeNV12` took 4.2 ms and allocated 3.1 MB a picture, `DecodeNV12Into` 3.8 ms and 5 KB, and `DecodeHardware`, which copies nothing, 2.4 ms (2026-12-23).
+
 ## Writing video files (`mediafile`)
 
 `BenchmarkWrite1080p` in `mediafile` writes a 1920×1080 BGRA frame with padded rows, as screen capture gives it, to an MP4 on the platform's first H.264 encoder, and reports the process's CPU time a frame, the encoder's threads included. `WriteFrame` hands the rows to swscale as they are; swapping B and R into an `*image.RGBA` for `WriteVideo` costs a pass over the frame in Go on top (2026-12-01, `h264_videotoolbox`, under load):

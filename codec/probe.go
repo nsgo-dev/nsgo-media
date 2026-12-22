@@ -420,7 +420,7 @@ var av1Probe = []byte{
 // decodesOnHardware reports whether unit decodes to a hardware frame with
 // codec's decoder on the device hw.
 func decodesOnHardware(codec, hw string, unit []byte) bool {
-	dec, err := ffmpeg.NewRawDecoder(codec, 1, hw)
+	dec, err := ffmpeg.NewRawDecoder(codec, 1, hw, 0)
 	if err != nil {
 		return false
 	}

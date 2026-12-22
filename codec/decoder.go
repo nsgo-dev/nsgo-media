@@ -1,6 +1,7 @@
 package codec
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"image"
@@ -8,6 +9,7 @@ import (
 	"unsafe"
 
 	"github.com/nsgo-dev/nsgo-media/internal/ffmpeg"
+	"github.com/nsgo-dev/nsgo-media/internal/gpuframe"
 )
 
 // DecoderConfig configures a low-latency video decoder.
@@ -17,19 +19,36 @@ type DecoderConfig struct {
 	Codec string
 	// SoftwareOnly skips hardware acceleration and decodes in software.
 	SoftwareOnly bool
+	// HardwareFrames is how many frames of DecodeHardware the caller may
+	// hold at once; 0, the default, leaves DecodeHardware off. Each takes a
+	// surface of GPU memory more. A view drawing pictures as they come
+	// holds the one showing, the ones the GPU is still reading and the
+	// next: 4 are commonly enough.
+	HardwareFrames int
 }
 
 // Decoder decodes video access units into RGBA images ready for an NSGo
-// view (core.ImageSource{Pixels: img}), or into NV12 planes for a view that
-// converts YUV on the GPU. It prefers hardware decoding and falls back to
-// software automatically on failure.
+// view (core.ImageSource{Pixels: img}), into NV12 planes for a view that
+// converts YUV on the GPU, or into frames that stay on the GPU. It prefers
+// hardware decoding and falls back to software automatically on failure.
+//
+// Its methods must not run at the same time as each other. Only
+// HardwareFrame.Release may run alongside them.
 type Decoder struct {
 	codec   string
 	dec     *ffmpeg.Decoder
 	pkt     *ffmpeg.Packet
 	frame   *ffmpeg.Frame
 	swFrame *ffmpeg.Frame
+	swFrom  surfaceShape // what swFrame's buffers were made for
 	scaler  ffmpeg.Scaler
+
+	// held counts DecodeHardware's frames, nil when it is off.
+	held *heldFrames
+	// pending is the error DecodeHardware returned for a picture it could
+	// not hand out, nil for none: the picture is in frame and its unit in
+	// pkt, for the next call with the same unit.
+	pending error
 
 	// nv12 holds a picture of another format converted for DecodeNV12,
 	// through its own scaler so Decode and DecodeNV12 may be mixed.
@@ -51,6 +70,9 @@ func NewDecoder(cfg DecoderConfig) (*Decoder, error) {
 	if !supported(cfg.Codec) {
 		return nil, fmt.Errorf("codec: unsupported codec %q", cfg.Codec)
 	}
+	if cfg.HardwareFrames < 0 {
+		return nil, fmt.Errorf("codec: %d hardware frames", cfg.HardwareFrames)
+	}
 	if err := ffmpeg.Load(); err != nil {
 		return nil, err
 	}
@@ -59,7 +81,11 @@ func NewDecoder(cfg DecoderConfig) (*Decoder, error) {
 	var err error
 	if !cfg.SoftwareOnly {
 		if hw := platformHWDecodeDevice(); hw != "" && (cfg.Codec != AV1 || hardwareDecodes(AV1, hw)) {
-			dec, err = ffmpeg.NewRawDecoder(cfg.Codec, 1, hw)
+			extra := cfg.HardwareFrames
+			if gpuframe.Copies {
+				extra = 0 // held frames keep no surface of the decoder's
+			}
+			dec, err = ffmpeg.NewRawDecoder(cfg.Codec, 1, hw, extra)
 		}
 	}
 	if dec == nil {
@@ -86,7 +112,7 @@ func NewDecoder(cfg DecoderConfig) (*Decoder, error) {
 		return nil, errors.New("codec: out of memory")
 	}
 
-	return &Decoder{
+	d := &Decoder{
 		codec:   cfg.Codec,
 		dec:     dec,
 		pkt:     pkt,
@@ -94,7 +120,11 @@ func NewDecoder(cfg DecoderConfig) (*Decoder, error) {
 		swFrame: swFrame,
 		nv12:    nv12,
 		nv12Fmt: ffmpeg.PixelFormat("nv12"),
-	}, nil
+	}
+	if cfg.HardwareFrames > 0 {
+		d.held = &heldFrames{limit: cfg.HardwareFrames}
+	}
+	return d, nil
 }
 
 func newSoftwareDecoder(codec string) (*ffmpeg.Decoder, error) {
@@ -102,16 +132,18 @@ func newSoftwareDecoder(codec string) (*ffmpeg.Decoder, error) {
 	if name == "" {
 		return nil, fmt.Errorf("codec: no software %s decoder in these FFmpeg libraries", codec)
 	}
-	return ffmpeg.NewRawDecoder(name, 1, "")
+	return ffmpeg.NewRawDecoder(name, 1, "", 0)
 }
 
 // Hardware reports whether the decoder is currently using hardware acceleration.
 func (d *Decoder) Hardware() bool { return d.dec != nil && d.dec.HWDevice != "" }
 
 // Flush drops buffered frames inside the decoder (e.g. after packet loss
-// before feeding a fresh keyframe).
+// before feeding a fresh keyframe). Hardware frames the caller holds stay
+// as they are.
 func (d *Decoder) Flush() {
 	if !d.closed && d.dec != nil {
+		d.pending = nil
 		d.dec.Flush()
 	}
 }
@@ -119,7 +151,15 @@ func (d *Decoder) Flush() {
 // Decode feeds one access unit and returns the decoded picture as an
 // *image.RGBA, or (nil, nil) if no picture is ready yet.
 func (d *Decoder) Decode(unit []byte) (*image.RGBA, error) {
-	return decodeWith(d, unit, d.toRGBA)
+	var img *image.RGBA
+	_, err := d.decodeWith(unit, func(src *ffmpeg.Frame) (err error) {
+		img, err = d.toRGBA(src)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return img, nil
 }
 
 // DecodeNV12 feeds one access unit and returns the decoded picture as NV12
@@ -128,65 +168,132 @@ func (d *Decoder) Decode(unit []byte) (*image.RGBA, error) {
 // decoded as NV12, as hardware decoders and 8-bit 4:2:0 streams give, is
 // only copied out, and other formats are repacked to NV12 (10-bit pictures
 // reduced to 8 bits, without tone mapping). The samples keep the stream's
-// color range and matrix: limited-range BT.709 for an Encoder's streams.
+// color range and matrix, which the Frame's Color reports: limited-range
+// BT.709 for an Encoder's streams.
 //
 // The returned Frame owns its memory: Data holds the Y plane with Stride
 // Width, and UV the interleaved chroma plane of (Height+1)/2 rows, with
-// UVStride Width rounded up to even.
+// UVStride Width rounded up to even. DecodeNV12Into reuses a Frame instead.
 func (d *Decoder) DecodeNV12(unit []byte) (*Frame, error) {
-	return decodeWith(d, unit, d.toNV12)
+	f := new(Frame)
+	ok, err := d.DecodeNV12Into(unit, f)
+	if !ok {
+		return nil, err
+	}
+	return f, nil
+}
+
+// DecodeNV12Into is DecodeNV12 decoding into dst, the caller's, and reports
+// whether it filled dst: false with a nil error means no picture is ready
+// yet, and dst is as it was.
+//
+// It writes into dst's own planes where they are large enough, so a caller
+// passing the same Frame again allocates planes only as the picture's size
+// grows, and may pass the zero Frame first:
+//
+//   - Stride and UVStride are kept where they hold a row, Width bytes for Y
+//     and Width rounded up to even for UV, so a caller may ask for padded
+//     rows, such as those of a texture upload. Shorter ones, and 0, become
+//     exactly a row.
+//   - Data and UV are written into where their length, not their capacity,
+//     is at least Stride*Height and UVStride*((Height+1)/2) bytes, and
+//     keep it when longer; bytes between and after the rows are left alone.
+//     Shorter ones are replaced by new slices, which tells a caller with
+//     memory of its own that the picture did not go there.
+//
+// The rest of dst is overwritten. The decoder keeps no reference to dst.
+func (d *Decoder) DecodeNV12Into(unit []byte, dst *Frame) (bool, error) {
+	return d.decodeWith(unit, func(src *ffmpeg.Frame) error { return d.toNV12(dst, src) })
 }
 
 // decodeWith decodes unit and converts its picture with convert, retrying
-// the unit in software when hardware decoding fails.
-func decodeWith[T any](d *Decoder, unit []byte, convert func(*ffmpeg.Frame) (*T, error)) (*T, error) {
+// the unit in software when hardware decoding fails. It reports whether
+// there was a picture.
+func (d *Decoder) decodeWith(unit []byte, convert func(*ffmpeg.Frame) error) (bool, error) {
 	if d.closed {
-		return nil, errors.New("codec: decoder is closed")
+		return false, errors.New("codec: decoder is closed")
 	}
 	if len(unit) == 0 {
-		return nil, nil
+		return false, nil
 	}
-	out, err := decodeOnce(d, unit, convert)
+	ok, err := d.decodeOnce(unit, convert)
 	if err != nil && d.dec.HWDevice != "" {
 		// Hardware decode failed: fall back to software and retry this unit.
 		if fbErr := d.fallbackToSoftware(); fbErr == nil {
-			return decodeOnce(d, unit, convert)
+			return d.decodeOnce(unit, convert)
 		}
 	}
-	return out, err
+	return ok, err
 }
 
-func decodeOnce[T any](d *Decoder, unit []byte, convert func(*ffmpeg.Frame) (*T, error)) (*T, error) {
-	if err := d.pkt.SetData(unit); err != nil {
-		return nil, err
-	}
+func (d *Decoder) decodeOnce(unit []byte, convert func(*ffmpeg.Frame) error) (bool, error) {
 	defer d.pkt.Unref()
+	defer d.frame.Unref()
+	if d.isPending(unit) {
+		d.pending = nil
+	} else if ok, err := d.receive(unit); !ok {
+		return false, err
+	}
+
+	src := d.frame
+	if d.frame.Hardware() {
+		if err := d.transfer(); err != nil {
+			return false, err
+		}
+		src = d.swFrame
+	}
+	if err := convert(src); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// isPending reports whether unit's picture waits in d.frame, as
+// DecodeHardware left it.
+func (d *Decoder) isPending(unit []byte) bool {
+	return d.pending != nil && bytes.Equal(d.pkt.Data(), unit)
+}
+
+// receive decodes unit into d.frame, and reports whether it gave a picture.
+func (d *Decoder) receive(unit []byte) (bool, error) {
+	d.pending = nil
+	if err := d.pkt.SetData(unit); err != nil {
+		return false, err
+	}
 	if err := d.dec.Send(d.pkt); err != nil && !errors.Is(err, ffmpeg.ErrAgain) {
-		return nil, err
+		return false, err
 	}
 	d.frame.Unref()
 	err := d.dec.Receive(d.frame)
 	if errors.Is(err, ffmpeg.ErrAgain) {
-		return nil, nil
+		return false, nil
 	}
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	defer d.frame.Unref()
+	return d.frame.Width() > 0 && d.frame.Height() > 0, nil
+}
 
-	src := d.frame
-	if d.frame.Hardware() {
+// surfaceShape is a hardware frame's size and format.
+type surfaceShape struct {
+	w, h   int
+	format int32
+}
+
+// transfer copies the hardware picture in d.frame into d.swFrame, whose
+// buffers it keeps while the pictures' size and format stay.
+func (d *Decoder) transfer() error {
+	shape := surfaceShape{d.frame.Width(), d.frame.Height(), d.frame.SoftwareFormat()}
+	if d.swFrom != shape {
 		d.swFrame.Unref()
-		if err := d.frame.TransferTo(d.swFrame); err != nil {
-			return nil, err
-		}
-		defer d.swFrame.Unref()
-		src = d.swFrame
 	}
-	if src.Width() <= 0 || src.Height() <= 0 {
-		return nil, nil
+	d.swFrom = surfaceShape{}
+	if err := d.frame.TransferTo(d.swFrame); err != nil {
+		d.swFrame.Unref()
+		return err
 	}
-	return convert(src)
+	d.swFrom = shape
+	return nil
 }
 
 // toRGBA converts a picture in memory to RGBA.
@@ -206,43 +313,55 @@ func (d *Decoder) toRGBA(src *ffmpeg.Frame) (*image.RGBA, error) {
 	return img, nil
 }
 
-// toNV12 copies a picture in memory out as NV12, repacking it first when
-// it is in another format.
-func (d *Decoder) toNV12(src *ffmpeg.Frame) (*Frame, error) {
+// toNV12 copies a picture in memory out into dst as NV12, repacking it
+// first when it is in another format.
+func (d *Decoder) toNV12(dst *Frame, src *ffmpeg.Frame) error {
 	w, h := src.Width(), src.Height()
 	pic := src
 	if src.Format() != d.nv12Fmt {
 		if d.nv12.Width() != w || d.nv12.Height() != h || d.nv12.Format() != d.nv12Fmt {
 			if err := d.nv12.AllocBuffer(w, h, d.nv12Fmt); err != nil {
-				return nil, err
+				return err
 			}
 		}
 		// The same color description on both sides keeps swscale to
 		// repacking the samples.
 		d.nv12.CopyColor(src)
 		if err := d.nv12Scaler.Convert(d.nv12, src); err != nil {
-			return nil, err
+			return err
 		}
 		pic = d.nv12
 	}
-	uvStride, uvRows := (w+1)/2*2, (h+1)/2
-	buf := make([]byte, w*h+uvStride*uvRows)
-	y, uv := buf[:w*h:w*h], buf[w*h:]
-	if err := copyOut(y, w, pic, 0, w, h); err != nil {
-		return nil, err
+	rowUV, rowsUV := (w+1)/2*2, (h+1)/2
+	stride, uvStride := max(dst.Stride, w), max(dst.UVStride, rowUV)
+	y, uv := dst.Data, dst.UV
+	sizeY, sizeUV := stride*h, uvStride*rowsUV
+	switch shortY, shortUV := len(y) < sizeY, len(uv) < sizeUV; {
+	case shortY && shortUV:
+		buf := make([]byte, sizeY+sizeUV)
+		y, uv = buf[:sizeY:sizeY], buf[sizeY:]
+	case shortY:
+		y = make([]byte, sizeY)
+	case shortUV:
+		uv = make([]byte, sizeUV)
 	}
-	if err := copyOut(uv, uvStride, pic, 1, uvStride, uvRows); err != nil {
-		return nil, err
+	if err := copyOut(y, stride, pic, 0, w, h); err != nil {
+		return err
 	}
-	return &Frame{
+	if err := copyOut(uv, uvStride, pic, 1, rowUV, rowsUV); err != nil {
+		return err
+	}
+	*dst = Frame{
 		Format:   NV12,
 		Width:    w,
 		Height:   h,
 		Data:     y,
-		Stride:   w,
+		Stride:   stride,
 		UV:       uv,
 		UVStride: uvStride,
-	}, nil
+		Color:    colorOf(src),
+	}
+	return nil
 }
 
 // copyOut copies rows rows of rowBytes bytes from src's plane into dst,
@@ -266,15 +385,22 @@ func (d *Decoder) fallbackToSoftware() error {
 	}
 	d.dec.Close()
 	d.dec = sw
+	if d.held != nil {
+		d.held.retire()
+	}
 	return nil
 }
 
-// Close releases the decoder and its FFmpeg resources.
+// Close releases the decoder and its FFmpeg resources. Hardware frames the
+// caller holds stay valid until their Release.
 func (d *Decoder) Close() error {
 	if d.closed {
 		return nil
 	}
 	d.closed = true
+	if d.held != nil {
+		d.held.retire()
+	}
 	d.scaler.Close()
 	d.nv12Scaler.Close()
 	for _, f := range []**ffmpeg.Frame{&d.nv12, &d.swFrame, &d.frame} {
