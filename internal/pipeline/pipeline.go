@@ -21,6 +21,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo-media/internal/audioout"
 	"github.com/nsgo-dev/nsgo-media/internal/ffmpeg"
+	"github.com/nsgo-dev/nsgo-media/internal/gpuframe"
 )
 
 // Bounds of what one pipeline holds.
@@ -34,7 +35,7 @@ const (
 	// extraSurfaces are the surfaces a hardware decoder's pool keeps
 	// beyond what decoding needs: 4 for FFmpeg, and where pictures go to
 	// the GPU, one for each frame of the pool holding one.
-	extraSurfaces = 4 + gpuSurfaces
+	extraSurfaces = 4 + gpuframe.Supported*poolFrames
 )
 
 // EventKind tells events apart.

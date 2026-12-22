@@ -1,4 +1,4 @@
-package pipeline
+package gpuframe
 
 import (
 	"fmt"
@@ -77,11 +77,11 @@ func queryInterface(obj unsafe.Pointer, iid *guid) unsafe.Pointer {
 
 var sharedIDs atomic.Uint64
 
-// gpuState is a texture the frame's pictures are copied into on the
-// decoder's device, shared through an NT handle with a keyed mutex: a
-// D3D11VA decoder writes slices of one texture array, which cannot be
-// shared a slice at a time. The copy stays on the GPU.
-type gpuState struct {
+// Slot is a texture pictures are copied into on the decoder's device,
+// shared through an NT handle with a keyed mutex: a D3D11VA decoder writes
+// slices of one texture array, which cannot be shared a slice at a time.
+// The copy stays on the GPU.
+type Slot struct {
 	tex, mutex unsafe.Pointer
 	handle     uintptr
 	id         uint64
@@ -91,25 +91,25 @@ type gpuState struct {
 	used       bool // the decoder took the mutex once, so its key is 1
 }
 
-// The keyed mutex goes from the decoder to the views as key 1, and the
-// views, which take it each frame they draw, give it back as 1.
-const viewKey = 1
-
-func (s *gpuState) export(src *ffmpeg.Frame, pic *GPUPicture) error {
+// Export copies src's picture into the slot's texture, whose keyed mutex
+// goes from the decoder to the views as MutexKey, and which the views,
+// taking it each frame they draw, give back as MutexKey. It waits up to a
+// second for a view still holding the slot's last picture.
+func (s *Slot) Export(src *ffmpeg.Frame, deep bool) (Picture, error) {
 	surf, ok := src.D3D11()
 	if !ok {
-		return errNoGPU
+		return Picture{}, errNoGPU
 	}
 	format := uint32(dxgiFormatNV12)
-	if pic.Deep {
+	if deep {
 		format = dxgiFormatP010
 	}
 	// NV12 and P010 textures have even sizes.
-	w, h := (pic.Width+1)&^1, (pic.Height+1)&^1
+	w, h := (src.Width()+1)&^1, (src.Height()+1)&^1
 	if s.tex == nil || s.device != surf.Device || s.w != w || s.h != h || s.format != format {
-		s.free()
+		s.Free()
 		if err := s.create(surf.Device, w, h, format); err != nil {
-			return err
+			return Picture{}, err
 		}
 	}
 	var in texture2DDesc
@@ -117,30 +117,28 @@ func (s *gpuState) export(src *ffmpeg.Frame, pic *GPUPicture) error {
 	b := box{right: uint32(min(w, int(in.width))), bottom: uint32(min(h, int(in.height))), back: 1}
 	key := uint64(0)
 	if s.used {
-		key = viewKey
+		key = MutexKey
 	}
 	if hr := call(s.mutex, dxgiKeyedMutexAcquireSync, uintptr(key), 1000); failed(hr) || hr == waitTimeout {
-		return fmt.Errorf("pipeline: a view kept the shared texture (%#x)", hr)
+		return Picture{}, fmt.Errorf("gpuframe: a view kept the shared texture (%#x)", hr)
 	}
 	s.used = true
 	surf.Lock()
 	call(surf.Context, d3d11ContextCopySubresource, uintptr(s.tex), 0, 0, 0, 0,
 		uintptr(surf.Texture), uintptr(surf.Index*int(max(in.mipLevels, 1))), uintptr(unsafe.Pointer(&b)))
 	surf.Unlock()
-	call(s.mutex, dxgiKeyedMutexReleaseSync, viewKey)
-	pic.Width, pic.Height = w, h
-	pic.Handle, pic.ID = s.handle, s.id
-	return nil
+	call(s.mutex, dxgiKeyedMutexReleaseSync, MutexKey)
+	return Picture{Width: w, Height: h, Handle: s.handle, ID: s.id}, nil
 }
 
-func (s *gpuState) create(device unsafe.Pointer, w, h int, format uint32) error {
+func (s *Slot) create(device unsafe.Pointer, w, h int, format uint32) error {
 	desc := texture2DDesc{
 		width: uint32(w), height: uint32(h), mipLevels: 1, arraySize: 1, format: format, sampleCount: 1,
 		bindFlags: d3d11BindShaderResource, misc: d3d11MiscSharedNTHandle | d3d11MiscSharedKeyed,
 	}
 	var tex unsafe.Pointer
 	if hr := call(device, d3d11DeviceCreateTexture2D, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&tex))); failed(hr) {
-		return fmt.Errorf("pipeline: create a shared texture: %#x", hr)
+		return fmt.Errorf("gpuframe: create a shared texture: %#x", hr)
 	}
 	res := queryInterface(tex, &iidDXGIResource1)
 	mutex := queryInterface(tex, &iidDXGIKeyedMutex)
@@ -153,25 +151,29 @@ func (s *gpuState) create(device unsafe.Pointer, w, h int, format uint32) error 
 	if failed(hr) || mutex == nil {
 		release(mutex)
 		release(tex)
-		return fmt.Errorf("pipeline: share a texture: %#x", hr)
+		return fmt.Errorf("gpuframe: share a texture: %#x", hr)
 	}
-	*s = gpuState{tex: tex, mutex: mutex, handle: handle, id: sharedIDs.Add(1), device: device, w: w, h: h, format: format}
+	*s = Slot{tex: tex, mutex: mutex, handle: handle, id: sharedIDs.Add(1), device: device, w: w, h: h, format: format}
 	return nil
 }
 
-// unmap leaves the texture for the frame's next picture.
-func (s *gpuState) unmap() {}
+// Unmap leaves the texture for the slot's next picture.
+func (s *Slot) Unmap() {}
 
-func (s *gpuState) free() {
+// Free frees the texture. It is safe while the decoder runs.
+func (s *Slot) Free() {
 	if s.tex == nil {
 		return
 	}
 	syscall.CloseHandle(syscall.Handle(s.handle))
 	release(s.mutex)
 	release(s.tex)
-	*s = gpuState{}
+	*s = Slot{}
 }
 
-// gpuSurfaces are the hardware surfaces frames on the GPU hold, for
-// snapshots: one for each frame of the pool.
-const gpuSurfaces = poolFrames
+// Supported is 1 where pictures export, else 0.
+const Supported = 1
+
+// Copies reports that a Slot holds a copy of its picture, so the decoded
+// frame need not outlive Export.
+const Copies = true

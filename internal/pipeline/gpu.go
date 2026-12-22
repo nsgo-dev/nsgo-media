@@ -1,11 +1,11 @@
 package pipeline
 
 import (
-	"errors"
 	"time"
 	"unsafe"
 
 	"github.com/nsgo-dev/nsgo-media/internal/ffmpeg"
+	"github.com/nsgo-dev/nsgo-media/internal/gpuframe"
 )
 
 // GPUKind is how pictures reach a view on the GPU without a copy through
@@ -74,8 +74,6 @@ type GPUPlane struct {
 	Data []byte
 }
 
-var errNoGPU = errors.New("pipeline: pictures cannot go to the GPU here")
-
 // SetGPU makes hardware pictures go to the views on the GPU as kind,
 // GPUNone converting them to RGBA. Every view drawing the player must
 // import kind. Pictures decoded in memory, those of the history and
@@ -101,15 +99,11 @@ func gpuKindOf(device string) GPUKind {
 // dropped, as the pipeline closed or a seek made it stale.
 func (p *Pipeline) toGPU(frame *ffmpeg.Frame, device string, pts time.Duration, gen uint64) (*Frame, bool) {
 	kind := GPUKind(p.gpuKind.Load())
-	if kind == GPUNone || kind == GPUUpload || kind != gpuKindOf(device) || !frame.Hardware() {
+	if kind == GPUNone || kind == GPUUpload || kind != gpuKindOf(device) {
 		return nil, false
 	}
-	deep := false
-	switch ffmpeg.PixelFormatName(frame.SoftwareFormat()) {
-	case "nv12":
-	case "p010le":
-		deep = true
-	default:
+	deep, ok := gpuframe.Depth(frame)
+	if !ok {
 		return nil, false
 	}
 	stale := func() bool { return p.genA.Load() != gen || p.stopped() }
@@ -120,18 +114,23 @@ func (p *Pipeline) toGPU(frame *ffmpeg.Frame, device string, pts time.Duration, 
 	}
 	src := ffmpeg.NewFrame()
 	frame.MoveTo(src)
-	*out.GPU = GPUPicture{
-		Kind: kind, Width: src.Width(), Height: src.Height(), Deep: deep,
-		ColorSpace: src.ColorSpace(), ColorTrc: src.ColorTrc(), ColorPrimaries: src.ColorPrimaries(),
-		FullRange: src.FullRange(), Rotation: p.vp.Load().rot,
-	}
-	if err := out.gpu.export(src, out.GPU); err != nil {
+	pic, err := out.gpu.Export(src, deep)
+	if err != nil {
 		// The views get pictures in memory from here on.
 		p.gpuKind.CompareAndSwap(int32(kind), int32(GPUNone))
 		src.MoveTo(frame)
 		src.Free()
 		p.pool.put(out)
 		return nil, false
+	}
+	*out.GPU = GPUPicture{
+		Kind: kind, Width: pic.Width, Height: pic.Height, Deep: deep,
+		ColorSpace: src.ColorSpace(), ColorTrc: src.ColorTrc(), ColorPrimaries: src.ColorPrimaries(),
+		FullRange: src.FullRange(), Rotation: p.vp.Load().rot,
+		Handle: pic.Handle, ID: pic.ID,
+	}
+	for i, pl := range pic.Planes {
+		out.GPU.Planes[i] = GPUPlane{FD: pl.FD, Offset: pl.Offset, Pitch: pl.Pitch, FourCC: pl.FourCC, Modifier: pl.Modifier}
 	}
 	out.PTS, out.gen, out.src = pts, gen, src
 	return out, true

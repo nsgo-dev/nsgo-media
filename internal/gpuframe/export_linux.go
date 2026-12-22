@@ -1,4 +1,4 @@
-package pipeline
+package gpuframe
 
 import (
 	"errors"
@@ -69,7 +69,7 @@ func loadVA() error {
 		}
 		defer func() {
 			if r := recover(); r != nil {
-				va.err = fmt.Errorf("pipeline: libva: %v", r)
+				va.err = fmt.Errorf("gpuframe: libva: %v", r)
 			}
 		}()
 		purego.RegisterLibFunc(&va.syncSurface, h, "vaSyncSurface")
@@ -78,36 +78,37 @@ func loadVA() error {
 	return va.err
 }
 
-// gpuState holds the DMA-BUFs a VAAPI surface exported as, while the
-// frame is out of the pool.
-type gpuState struct {
+// Slot holds the DMA-BUFs a VAAPI surface exported as.
+type Slot struct {
 	fds []int
 }
 
-var errDRMLayout = errors.New("pipeline: the surface exports as no NV12 or P010 planes")
+var errDRMLayout = errors.New("gpuframe: the surface exports as no NV12 or P010 planes")
 
-// export exports the surface's planes as DMA-BUFs with libva, as FFmpeg
-// maps a surface to DRM objects when it is built with libdrm.
-func (s *gpuState) export(src *ffmpeg.Frame, pic *GPUPicture) error {
+// Export exports the surface's planes as DMA-BUFs with libva, as FFmpeg
+// maps a surface to DRM objects when it is built with libdrm. It waits for
+// the picture to be decoded. The surface is src's: keep src while the
+// picture is in use, so the decoder does not write another into it.
+func (s *Slot) Export(src *ffmpeg.Frame, deep bool) (Picture, error) {
 	dpy, surface, ok := src.VAAPI()
 	if !ok {
-		return errNoGPU
+		return Picture{}, errNoGPU
 	}
 	if err := loadVA(); err != nil {
-		return err
+		return Picture{}, err
 	}
 	if st := va.syncSurface(dpy, surface); st != 0 {
-		return fmt.Errorf("pipeline: vaSyncSurface: %d", st)
+		return Picture{}, fmt.Errorf("gpuframe: vaSyncSurface: %d", st)
 	}
 	var d vaDRMPrime
 	if st := va.exportSurface(dpy, surface, vaMemTypeDRMPrime2, vaExportReadOnly|vaExportSeparateLayers, &d); st != 0 {
-		return fmt.Errorf("pipeline: vaExportSurfaceHandle: %d", st)
+		return Picture{}, fmt.Errorf("gpuframe: vaExportSurfaceHandle: %d", st)
 	}
 	for _, o := range d.objects[:min(d.numObjects, 4)] {
 		s.fds = append(s.fds, int(o.fd))
 	}
 	luma, chroma, whole := drmR8, drmGR88, drmNV12
-	if pic.Deep {
+	if deep {
 		luma, chroma, whole = drmR16, drmGR1616, drmP010
 	}
 	type plane struct{ layer, index int }
@@ -119,34 +120,38 @@ func (s *gpuState) export(src *ffmpeg.Frame, pic *GPUPicture) error {
 	case d.numLayers == 1 && l[0].numPlanes == 2 && l[0].format == whole:
 		planes = [2]plane{{0, 0}, {0, 1}}
 	default:
-		s.unmap()
-		return errDRMLayout
+		s.Unmap()
+		return Picture{}, errDRMLayout
 	}
+	pic := Picture{Width: src.Width(), Height: src.Height()}
 	for i, pl := range planes {
 		l := d.layers[pl.layer]
 		obj := l.object[pl.index]
 		if obj >= d.numObjects || obj >= 4 {
-			s.unmap()
-			return errDRMLayout
+			s.Unmap()
+			return Picture{}, errDRMLayout
 		}
-		pic.Planes[i] = GPUPlane{
+		pic.Planes[i] = Plane{
 			FD: int(d.objects[obj].fd), Offset: l.offset[pl.index], Pitch: l.pitch[pl.index],
 			FourCC: [2]uint32{luma, chroma}[i], Modifier: d.objects[obj].modifier,
 		}
 	}
-	return nil
+	return pic, nil
 }
 
-// unmap closes the DMA-BUFs; what imported them keeps its own reference.
-func (s *gpuState) unmap() {
+// Unmap closes the DMA-BUFs; what imported them keeps its own reference.
+func (s *Slot) Unmap() {
 	for _, fd := range s.fds {
 		syscall.Close(fd)
 	}
 	s.fds = s.fds[:0]
 }
 
-func (s *gpuState) free() { s.unmap() }
+func (s *Slot) Free() { s.Unmap() }
 
-// gpuSurfaces are the hardware surfaces frames on the GPU hold: one for
-// each frame of the pool.
-const gpuSurfaces = poolFrames
+// Supported is 1 where pictures export, else 0.
+const Supported = 1
+
+// Copies reports that a Slot holds a copy of its picture, so the decoded
+// frame need not outlive Export.
+const Copies = false

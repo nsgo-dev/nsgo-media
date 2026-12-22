@@ -1,4 +1,4 @@
-package pipeline
+package gpuframe
 
 import (
 	"errors"
@@ -30,7 +30,7 @@ func loadCV() error {
 		}
 		defer func() {
 			if r := recover(); r != nil {
-				cv.err = fmt.Errorf("pipeline: CoreVideo: %v", r)
+				cv.err = fmt.Errorf("gpuframe: CoreVideo: %v", r)
 			}
 		}()
 		purego.RegisterLibFunc(&cv.ioSurface, h, "CVPixelBufferGetIOSurface")
@@ -41,35 +41,37 @@ func loadCV() error {
 	return cv.err
 }
 
-var errNoIOSurface = errors.New("pipeline: the pixel buffer has no IOSurface, or not the picture's planes")
+var errNoIOSurface = errors.New("gpuframe: the pixel buffer has no IOSurface, or not the picture's planes")
 
-// gpuState is empty: a VideoToolbox picture's pixel buffer is its
-// frame's, held while the frame is out of the pool.
-type gpuState struct{}
+// Slot is empty: a VideoToolbox picture's pixel buffer is its frame's.
+type Slot struct{}
 
-// export hands the views the picture's CVPixelBuffer, whose IOSurface
-// they import a plane at a time.
-func (*gpuState) export(src *ffmpeg.Frame, pic *GPUPicture) error {
+// Export gives the picture's CVPixelBuffer, whose IOSurface is imported a
+// plane at a time. It is src's: keep src while the picture is in use.
+func (*Slot) Export(src *ffmpeg.Frame, deep bool) (Picture, error) {
 	pb, ok := src.VideoToolbox()
 	if !ok {
-		return errNoGPU
+		return Picture{}, errNoGPU
 	}
 	if err := loadCV(); err != nil {
-		return err
+		return Picture{}, err
 	}
-	// The views import planes of exactly the picture's size.
+	// Planes are imported at exactly the picture's size.
+	w, h := src.Width(), src.Height()
 	if cv.ioSurface(pb) == 0 || cv.planes(pb) != 2 ||
-		int(cv.planeW(pb, 0)) != pic.Width || int(cv.planeH(pb, 0)) != pic.Height ||
-		int(cv.planeW(pb, 1)) != (pic.Width+1)/2 || int(cv.planeH(pb, 1)) != (pic.Height+1)/2 {
-		return errNoIOSurface
+		int(cv.planeW(pb, 0)) != w || int(cv.planeH(pb, 0)) != h ||
+		int(cv.planeW(pb, 1)) != (w+1)/2 || int(cv.planeH(pb, 1)) != (h+1)/2 {
+		return Picture{}, errNoIOSurface
 	}
-	pic.Handle = uintptr(pb)
-	return nil
+	return Picture{Width: w, Height: h, Handle: uintptr(pb)}, nil
 }
 
-func (*gpuState) unmap() {}
-func (*gpuState) free()  {}
+func (*Slot) Unmap() {}
+func (*Slot) Free()  {}
 
-// gpuSurfaces are the hardware surfaces frames on the GPU hold: one for
-// each frame of the pool.
-const gpuSurfaces = poolFrames
+// Supported is 1 where pictures export, else 0.
+const Supported = 1
+
+// Copies reports that a Slot holds a copy of its picture, so the decoded
+// frame need not outlive Export.
+const Copies = false

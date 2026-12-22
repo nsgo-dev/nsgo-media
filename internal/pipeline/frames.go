@@ -7,6 +7,7 @@ import (
 	"unsafe"
 
 	"github.com/nsgo-dev/nsgo-media/internal/ffmpeg"
+	"github.com/nsgo-dev/nsgo-media/internal/gpuframe"
 )
 
 // Frame is a decoded picture in RGBA, premultiplied as it is opaque, or
@@ -28,7 +29,7 @@ type Frame struct {
 	// from the history; releasing it frees it.
 	loose bool
 	// gpu is what the platform made for a picture on the GPU.
-	gpu gpuState
+	gpu gpuframe.Slot
 	// holds counts the views drawing the picture; a frame given back
 	// while held is parked, and goes back as the last hold ends.
 	holds  int
@@ -41,7 +42,7 @@ func (f *Frame) freeSource() {
 		f.src.Free()
 		f.src = nil
 	}
-	f.gpu.unmap()
+	f.gpu.Unmap()
 }
 
 // discard frees a frame leaving the pool.
@@ -50,7 +51,7 @@ func (f *Frame) discard() {
 		ffmpeg.Free(f.mem)
 		f.mem = nil
 	}
-	f.gpu.free()
+	f.gpu.Free()
 }
 
 // framePool bounds the frames of a player: those queued for display,
