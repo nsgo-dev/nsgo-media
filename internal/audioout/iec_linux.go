@@ -3,6 +3,7 @@ package audioout
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"sync"
 	"time"
 	"unsafe"
@@ -155,13 +156,26 @@ func openIEC(f IEC, fill FillIEC) (Output, error) {
 	return p, nil
 }
 
+// locked calls fn under the main loop's lock, which every call on the
+// context and the stream needs. The lock is a mutex its thread owns, and
+// PulseAudio aborts the process when another thread unlocks it, so the
+// goroutine stays on its thread meanwhile. fn must not call locked.
+func (p *pulseIEC) locked(fn func()) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	paMainloopLock(p.ml)
+	defer paMainloopUnlock(p.ml)
+	fn()
+}
+
 // connect connects the context and the stream, waiting for each to be
 // ready or fail.
 func (p *pulseIEC) connect(enc int32, f IEC) error {
-	paMainloopLock(p.ml)
-	p.ctx = paContextNew(paMainloopAPI(p.ml), "NSGo Media")
-	ok := p.ctx != 0 && paContextConnect(p.ctx, 0, 0, 0) >= 0
-	paMainloopUnlock(p.ml)
+	var ok bool
+	p.locked(func() {
+		p.ctx = paContextNew(paMainloopAPI(p.ml), "NSGo Media")
+		ok = p.ctx != 0 && paContextConnect(p.ctx, 0, 0, 0) >= 0
+	})
 	if !ok {
 		return errors.New("audioout: pa_context_connect failed")
 	}
@@ -177,29 +191,33 @@ func (p *pulseIEC) connect(enc int32, f IEC) error {
 		return err
 	}
 
-	paMainloopLock(p.ml)
-	fi := paFormatInfoNew()
-	*(*int32)(pointer(fi)) = enc // pa_format_info.encoding
-	// PulseAudio takes the encoded rate and makes E-AC-3's carrier of it;
-	// the high bit rate's is its carrier's.
-	rate := f.SampleRate
-	if f.HBR() {
-		rate = f.CarrierRate()
-	}
-	paFormatInfoSetRate(fi, int32(rate))
-	paFormatInfoSetChans(fi, int32(f.CarrierChannels()))
-	p.s = paStreamNewExtended(p.ctx, "Playback", &fi, 1, 0)
-	paFormatInfoFree(fi)
-	var code int32
-	if p.s != 0 {
-		// pa_buffer_attr: a 100 ms target, the rest the server's choice.
-		none := ^uint32(0)
-		attr := struct{ maxlength, tlength, prebuf, minreq, fragsize uint32 }{none, uint32(p.rate * p.frameBytes / 10), none, none, none}
-		code = paStreamConnectPlayback(p.s, 0, unsafe.Pointer(&attr), paStreamFlags, 0, 0)
-	}
-	paMainloopUnlock(p.ml)
-	if p.s == 0 || code < 0 {
-		return fmt.Errorf("audioout: PulseAudio stream: %s", paStrerror(paContextErrno(p.ctx)))
+	var err error
+	p.locked(func() {
+		fi := paFormatInfoNew()
+		*(*int32)(pointer(fi)) = enc // pa_format_info.encoding
+		// PulseAudio takes the encoded rate and makes E-AC-3's carrier of it;
+		// the high bit rate's is its carrier's.
+		rate := f.SampleRate
+		if f.HBR() {
+			rate = f.CarrierRate()
+		}
+		paFormatInfoSetRate(fi, int32(rate))
+		paFormatInfoSetChans(fi, int32(f.CarrierChannels()))
+		p.s = paStreamNewExtended(p.ctx, "Playback", &fi, 1, 0)
+		paFormatInfoFree(fi)
+		var code int32
+		if p.s != 0 {
+			// pa_buffer_attr: a 100 ms target, the rest the server's choice.
+			none := ^uint32(0)
+			attr := struct{ maxlength, tlength, prebuf, minreq, fragsize uint32 }{none, uint32(p.rate * p.frameBytes / 10), none, none, none}
+			code = paStreamConnectPlayback(p.s, 0, unsafe.Pointer(&attr), paStreamFlags, 0, 0)
+		}
+		if p.s == 0 || code < 0 {
+			err = fmt.Errorf("audioout: PulseAudio stream: %s", paStrerror(paContextErrno(p.ctx)))
+		}
+	})
+	if err != nil {
+		return err
 	}
 	return p.wait(func() (bool, error) {
 		switch paStreamGetState(p.s) {
@@ -216,9 +234,9 @@ func (p *pulseIEC) connect(enc int32, f IEC) error {
 // to 2 s.
 func (p *pulseIEC) wait(check func() (bool, error)) error {
 	for range 200 {
-		paMainloopLock(p.ml)
-		done, err := check()
-		paMainloopUnlock(p.ml)
+		var done bool
+		var err error
+		p.locked(func() { done, err = check() })
 		if done || err != nil {
 			return err
 		}
@@ -241,26 +259,29 @@ func (p *pulseIEC) run() {
 		p.mu.Lock()
 		paused := p.paused
 		p.mu.Unlock()
-		paMainloopLock(p.ml)
-		if paStreamGetState(p.s) != paStreamReady {
-			paMainloopUnlock(p.ml)
-			continue
-		}
 		n := 0
-		if !paused {
-			n = min(int(paStreamWritableSize(p.s)), len(buf))
-			n -= n % p.frameBytes
-		}
-		if n > 0 {
-			p.fill(buf[:n])
-			if paStreamWrite(p.s, unsafe.Pointer(&buf[0]), uintptr(n), 0, 0, 0) < 0 {
-				n = 0
-			}
-		}
 		var usec uint64
 		var neg int32
-		ok := paStreamGetLatency(p.s, &usec, &neg) == 0
-		paMainloopUnlock(p.ml)
+		var ready, ok bool
+		p.locked(func() {
+			if ready = paStreamGetState(p.s) == paStreamReady; !ready {
+				return
+			}
+			if !paused {
+				n = min(int(paStreamWritableSize(p.s)), len(buf))
+				n -= n % p.frameBytes
+			}
+			if n > 0 {
+				p.fill(buf[:n])
+				if paStreamWrite(p.s, unsafe.Pointer(&buf[0]), uintptr(n), 0, 0, 0) < 0 {
+					n = 0
+				}
+			}
+			ok = paStreamGetLatency(p.s, &usec, &neg) == 0
+		})
+		if !ready {
+			continue
+		}
 		p.mu.Lock()
 		p.written += int64(n / p.frameBytes)
 		if ok {
@@ -288,11 +309,11 @@ func (p *pulseIEC) SetPaused(paused bool) {
 	p.paused = paused
 	p.mu.Unlock()
 	if changed {
-		paMainloopLock(p.ml)
-		if op := paStreamCork(p.s, boolInt(paused), 0, 0); op != 0 {
-			paOperationUnref(op)
-		}
-		paMainloopUnlock(p.ml)
+		p.locked(func() {
+			if op := paStreamCork(p.s, boolInt(paused), 0, 0); op != 0 {
+				paOperationUnref(op)
+			}
+		})
 	}
 }
 
@@ -318,18 +339,18 @@ func (p *pulseIEC) Close() {
 
 // free disconnects the stream and the context and frees the main loop.
 func (p *pulseIEC) free() {
-	paMainloopLock(p.ml)
-	if p.s != 0 {
-		paStreamDisconnect(p.s)
-		paStreamUnref(p.s)
-		p.s = 0
-	}
-	if p.ctx != 0 {
-		paContextDisconnect(p.ctx)
-		paContextUnref(p.ctx)
-		p.ctx = 0
-	}
-	paMainloopUnlock(p.ml)
+	p.locked(func() {
+		if p.s != 0 {
+			paStreamDisconnect(p.s)
+			paStreamUnref(p.s)
+			p.s = 0
+		}
+		if p.ctx != 0 {
+			paContextDisconnect(p.ctx)
+			paContextUnref(p.ctx)
+			p.ctx = 0
+		}
+	})
 	paMainloopStop(p.ml)
 	paMainloopFree(p.ml)
 }
