@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/nsgo-dev/nsgo-media/internal/ffmpeg"
 )
@@ -79,8 +80,8 @@ func nv12(img *image.RGBA, stride int) (y, uv []byte) {
 	return y, uv
 }
 
-// writeOne writes one frame to an H.264 MP4 and returns what probe reads back.
-func writeOne(t *testing.T, w, h int, write func(*VideoWriter) error) written {
+// writeOne writes one frame to an H.264 MP4 and returns the planes the encoder was given and what probe reads back.
+func writeOne(t *testing.T, w, h int, write func(*VideoWriter) error) ([3][]byte, written) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "a.mp4")
 	vw, err := CreateVideo(path, VideoConfig{Video: VideoStream{Width: w, Height: h, RateNum: 30, Quality: 95}})
@@ -91,13 +92,40 @@ func writeOne(t *testing.T, w, h int, write func(*VideoWriter) error) written {
 		vw.Abort()
 		t.Fatal(err)
 	}
+	given := planes(t, vw.video.frame, w, h)
 	if err := vw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return probe(t, path)
+	return given, probe(t, path)
 }
 
-// difference is the mean and largest difference between two RGBA pictures' bytes.
+// planes are copies of the Y, U and V planes of f, a w×h picture in NV12 or planar 4:2:0, as H.264's encoders take, without the bytes past each row.
+func planes(t *testing.T, f *ffmpeg.Frame, w, h int) (p [3][]byte) {
+	t.Helper()
+	// each is the w by h samples of a plane that holds one every step bytes, from its byte at.
+	each := func(plane, at, step, w, h int) (dst []byte) {
+		data, stride := f.Plane(plane)
+		for y := range h {
+			row := unsafe.Slice((*byte)(unsafe.Add(data, y*stride)), w*step)
+			for x := at; x < len(row); x += step {
+				dst = append(dst, row[x])
+			}
+		}
+		return dst
+	}
+	p[0] = each(0, 0, 1, w, h)
+	switch name := ffmpeg.PixelFormatName(f.Format()); name {
+	case "nv12":
+		p[1], p[2] = each(1, 0, 2, w/2, h/2), each(1, 1, 2, w/2, h/2)
+	case "yuv420p":
+		p[1], p[2] = each(1, 0, 1, w/2, h/2), each(2, 0, 1, w/2, h/2)
+	default:
+		t.Fatalf("the encoder takes %s", name)
+	}
+	return p
+}
+
+// difference is the mean and largest difference between two pictures' bytes.
 func difference(a, b []byte) (mean float64, most int) {
 	var sum int
 	for i := range a {
@@ -111,12 +139,12 @@ func difference(a, b []byte) (mean float64, most int) {
 	return float64(sum) / float64(len(a)), most
 }
 
-// TestWriteFrameMatchesWriteVideo writes the same picture as each pixel format in rows padded as capture APIs give them, and as the *image.RGBA a caller swizzles into for WriteVideo, and finds each decoded within the encoder's and decoder's tolerance of the other.
+// TestWriteFrameMatchesWriteVideo writes the same picture as each pixel format in rows padded as capture APIs give them, and as the *image.RGBA a caller swizzles into for WriteVideo, and finds the encoder given the same picture but for rounding. A wrong range, matrix or stride in one of them moves samples by 3 or more. The decoded pictures are compared only on average: rounding in its input changes what a lossy encoder drops, so single samples of two files stray further apart than either does from its own input.
 func TestWriteFrameMatchesWriteVideo(t *testing.T) {
 	mustLoad(t)
 	const w, h, stride = 320, 240, 320*4 + 64
 	img := gradient(w, h)
-	want := writeOne(t, w, h, func(vw *VideoWriter) error {
+	wantGiven, want := writeOne(t, w, h, func(vw *VideoWriter) error {
 		t.Logf("encoder %s (hardware %v)", vw.Encoder(), vw.Hardware())
 		return vw.WriteVideo(img)
 	})
@@ -125,23 +153,29 @@ func TestWriteFrameMatchesWriteVideo(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		f    Frame
-		// mean and most are the largest mean and single difference taken: the same bytes reach swscale but for NV12, which the test converts itself.
+		// mean is the largest mean difference of the decoded pictures taken: the same bytes reach swscale but for NV12, which the test converts itself.
 		mean float64
-		most int
 	}{
-		{"BGRA", Frame{Format: BGRA, Width: w, Height: h, Data: pad(img, stride, true, 0), Stride: stride}, 0.5, 6},
-		{"BGRX with junk in X", Frame{Format: BGRX, Width: w, Height: h, Data: pad(img, stride, true, 0x11), Stride: stride}, 0.5, 6},
-		{"RGBA", Frame{Format: RGBA, Width: w, Height: h, Data: pad(img, stride, false, 0), Stride: stride}, 0.5, 6},
-		{"BGRA without padding", Frame{Format: BGRA, Width: w, Height: h, Data: pad(img, w*4, true, 0)}, 0.5, 6},
-		{"NV12 in two planes", Frame{Format: NV12, Width: w, Height: h, Data: y, Stride: w + 32, UV: uv}, 1.5, 12},
-		{"NV12 in one buffer", Frame{Format: NV12, Width: w, Height: h, Data: contiguous, Stride: w + 32}, 1.5, 12},
+		{"BGRA", Frame{Format: BGRA, Width: w, Height: h, Data: pad(img, stride, true, 0), Stride: stride}, 0.5},
+		{"BGRX with junk in X", Frame{Format: BGRX, Width: w, Height: h, Data: pad(img, stride, true, 0x11), Stride: stride}, 0.5},
+		{"RGBA", Frame{Format: RGBA, Width: w, Height: h, Data: pad(img, stride, false, 0), Stride: stride}, 0.5},
+		{"BGRA without padding", Frame{Format: BGRA, Width: w, Height: h, Data: pad(img, w*4, true, 0)}, 0.5},
+		{"NV12 in two planes", Frame{Format: NV12, Width: w, Height: h, Data: y, Stride: w + 32, UV: uv}, 1.5},
+		{"NV12 in one buffer", Frame{Format: NV12, Width: w, Height: h, Data: contiguous, Stride: w + 32}, 1.5},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got := writeOne(t, w, h, func(vw *VideoWriter) error { return vw.WriteFrame(c.f) })
+			given, got := writeOne(t, w, h, func(vw *VideoWriter) error { return vw.WriteFrame(c.f) })
+			for i, plane := range []string{"Y", "U", "V"} {
+				mean, most := difference(given[i], wantGiven[i])
+				t.Logf("%s given to the encoder: mean difference %.3f, largest %d", plane, mean, most)
+				if most > 1 {
+					t.Errorf("the encoder was given %s up to %d apart from WriteVideo's, want at most 1", plane, most)
+				}
+			}
 			mean, most := difference(got.first, want.first)
-			t.Logf("mean difference %.3f, largest %d", mean, most)
-			if mean > c.mean || most > c.most {
-				t.Errorf("decoded %.3f apart on average and %d at most from WriteVideo's picture, want at most %v and %d", mean, most, c.mean, c.most)
+			t.Logf("decoded: mean difference %.3f, largest %d", mean, most)
+			if mean > c.mean {
+				t.Errorf("decoded %.3f apart on average from WriteVideo's picture, want at most %v", mean, c.mean)
 			}
 		})
 	}
