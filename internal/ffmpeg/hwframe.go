@@ -1,6 +1,7 @@
 package ffmpeg
 
 import (
+	"runtime"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -55,14 +56,18 @@ func (f *Frame) D3D11() (s D3D11Surface, ok bool) {
 	return s, s.Texture != nil && s.Device != nil && s.Context != nil
 }
 
-// Lock takes the lock FFmpeg holds while it uses the device's context.
+// Lock takes the lock FFmpeg holds while it uses the device's context. It
+// is a Windows mutex its thread owns, which another thread's release leaves
+// held for good, so the goroutine stays on its thread until Unlock.
 func (s D3D11Surface) Lock() {
+	runtime.LockOSThread()
 	purego.SyscallN(uintptr(pp(s.dev, offAVD3D11VADeviceContextLock)), uintptr(pp(s.dev, offAVD3D11VADeviceContextLockCtx)))
 }
 
-// Unlock releases what Lock took.
+// Unlock releases what Lock took, on the same goroutine.
 func (s D3D11Surface) Unlock() {
 	purego.SyscallN(uintptr(pp(s.dev, offAVD3D11VADeviceContextUnlock)), uintptr(pp(s.dev, offAVD3D11VADeviceContextLockCtx)))
+	runtime.UnlockOSThread()
 }
 
 // VAAPI is a VAAPI frame's display and surface; ok is false for other

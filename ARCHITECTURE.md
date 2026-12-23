@@ -24,6 +24,7 @@ NSGo Media is a Go module that NSGo apps import. A player reads a source with FF
 - Import only NSGo's public packages, never its `internal/`, so the core works with any NSGo release it supports.
 - On iOS leave `AVAudioSession` to NSGo: hold it through `audio.HoldSession`, never set its category or activate it, and only observe its notifications.
 - Never use cgo or write C. FFmpeg, audio systems, Direct3D 11 and libva are reached through purego or `syscall`.
+- Keep the goroutine on its OS thread while it holds a native lock a thread owns, as PulseAudio's main loop and FFmpeg's D3D11VA device have: Go may otherwise unlock it from another thread.
 - Load only the FFmpeg major versions the binding names; refuse others instead of guessing struct layouts.
 - Keep FFmpeg's GPL and nonfree components out of the libraries, so apps link the core under the LGPL.
 - The reactive graph belongs to NSGo's engine goroutine. Workers reach it only through `Scope.Post`, and never block on it.
