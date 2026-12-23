@@ -123,6 +123,8 @@ const (
 	offAVHWFramesContextInitialPoolSize    = 56
 	offAVIOContextBuffer                   = 8
 	offAVIOContextPos                      = 72
+	offAVIOContextEofReached               = 80
+	offAVIOContextError                    = 84
 	sizeAVIOInterruptCB                    = 16
 	offAVIOInterruptCBCallback             = 0
 	offAVIOInterruptCBOpaque               = 8

@@ -25,12 +25,17 @@ func (p *Pipeline) demux(d *input) {
 		}
 		req := d.seekReq
 		d.seekReq = nil
+		if req != nil {
+			// Under the lock, so it never clears the interrupt of a later
+			// seek or of Close.
+			d.interrupt.Store(false)
+		}
 		gen, video, audio := p.gen, p.videoStream, p.audioStream
 		feedsAudio := p.audioInput() == d
 		p.mu.Unlock()
 
 		if req != nil {
-			d.interrupt.Store(false)
+			d.in.ClearInterrupt()
 			p.doSeek(d, req)
 			continue
 		}

@@ -313,6 +313,20 @@ func (in *Input) ReadErr() error {
 	return nil
 }
 
+// ClearInterrupt forgets that interrupt stopped a read, before the seek
+// that made it stop. FFmpeg keeps a failed read's error in the I/O context
+// even across a seek, and returns it in place of the next end of the file.
+// It also takes the read for the end of the file, where a seek a short way
+// forward finds nothing. Any other error stays.
+func (in *Input) ClearInterrupt() {
+	pb := pp(in.Format.p(), offAVFormatContextPb)
+	if pb == nil || Error(i32(pb, offAVIOContextError)) != ErrExit {
+		return
+	}
+	*(*int32)(at(pb, offAVIOContextError)) = 0
+	*(*int32)(at(pb, offAVIOContextEofReached)) = 0
+}
+
 // Close closes the demuxer and the custom I/O.
 func (in *Input) Close() {
 	if in.Format != nil {

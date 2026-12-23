@@ -20,7 +20,7 @@ var layoutFields = map[string][]string{
 	"AVFormatContext":   {"iformat", "oformat", "pb", "ctx_flags", "nb_streams", "streams", "nb_chapters", "chapters", "url", "start_time", "duration", "bit_rate", "flags", "metadata", "interrupt_callback", "opaque", "io_open", "io_close2"},
 	"AVInputFormat":     {"name", "long_name", "flags"},
 	"AVOutputFormat":    {"flags"},
-	"AVIOContext":       {"buffer", "pos"},
+	"AVIOContext":       {"buffer", "pos", "eof_reached", "error"},
 	"AVStream":          {"index", "id", "codecpar", "time_base", "start_time", "duration", "nb_frames", "disposition", "discard", "sample_aspect_ratio", "metadata", "avg_frame_rate", "r_frame_rate"},
 	"AVCodecParameters": {"codec_type", "codec_id", "codec_tag", "format", "bit_rate", "profile", "width", "height", "sample_aspect_ratio", "framerate", "ch_layout", "sample_rate", "coded_side_data", "nb_coded_side_data"},
 	"AVPacketSideData":  {"data", "size", "type"},
