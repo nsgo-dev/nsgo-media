@@ -1,16 +1,22 @@
 package main
 
 import (
+	"bytes"
 	"debug/elf"
+	"debug/pe"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 )
 
 // wrapper runs the tool as one of the programs FFmpeg's configure and
-// Makefile call for a Zig target: cc, c++, ar, ranlib or pkg-config.
+// Makefile, and those of what it links, call for a Zig target: cc, c++, ar,
+// ranlib, nm, readelf or pkg-config.
 func wrapper(mode string, args []string) int {
 	switch mode {
 	case "cc", "c++":
@@ -21,6 +27,8 @@ func wrapper(mode string, args []string) int {
 		return pkgConfig(os.Getenv("NSGO_MEDIA_PKG_ROOT"), args)
 	case "readelf":
 		return readelf(args)
+	case "nm":
+		return nm(os.Stdout, args)
 	}
 	fmt.Fprintln(os.Stderr, "unknown wrapper", mode)
 	return 2
@@ -45,6 +53,8 @@ func ccArgs(triple string, args []string) []string {
 		case strings.HasPrefix(a, "-Wl,--image-base,"):
 		case a == "-march=armv8-a" && strings.HasPrefix(triple, "aarch64"):
 			// AArch64's baseline, which OpenH264 asks for and Zig takes for an unknown CPU.
+		case strings.HasPrefix(a, "-march=armv") && strings.HasPrefix(triple, "aarch64"):
+			out = append(out, zigMarch(a))
 		default:
 			if a == "-shared" {
 				shared = true
@@ -64,6 +74,18 @@ func ccArgs(triple string, args []string) []string {
 		out = append(out, "-s")
 	}
 	return out
+}
+
+// zigMarch turns Clang's -march of an AArch64 architecture and its
+// extensions, which libaom compiles its variants for, into the -mcpu Zig
+// takes instead: -march=armv8.2-a+dotprod is -mcpu=generic+v8_2a+dotprod.
+func zigMarch(flag string) string {
+	arch, exts, _ := strings.Cut(strings.TrimPrefix(flag, "-march=armv"), "+")
+	cpu := "-mcpu=generic+v" + strings.ReplaceAll(strings.TrimSuffix(arch, "-a"), ".", "_") + "a"
+	if exts != "" {
+		cpu += "+" + exts
+	}
+	return cpu
 }
 
 // pkgConfig answers configure's pkg-config questions from the unpacked
@@ -124,14 +146,14 @@ func pkgConfig(root string, args []string) int {
 			flags = append(flags, strings.Fields(cflags+" "+libs)...)
 			version = "2.17.0"
 			continue
-		case "opus", "vpx":
+		case "opus", "vpx", "dav1d", "aom":
 			name := strings.ToUpper(p)
 			cflags, libs := os.Getenv("NSGO_MEDIA_"+name+"_CFLAGS"), os.Getenv("NSGO_MEDIA_"+name+"_LIBS")
 			if libs == "" {
 				return 1
 			}
 			flags = append(flags, strings.Fields(cflags+" "+libs)...)
-			version = map[string]string{"opus": "1.5.2", "vpx": "1.17.0"}[p]
+			version = map[string]string{"opus": "1.5.2", "vpx": "1.17.0", "dav1d": "1.5.5", "aom": "3.15.3"}[p]
 			continue
 		case "openh264":
 			cflags, libs := os.Getenv("NSGO_MEDIA_OPENH264_CFLAGS"), os.Getenv("NSGO_MEDIA_OPENH264_LIBS")
@@ -195,4 +217,87 @@ func filter(flags []string, prefixes ...string) []string {
 		}
 	}
 	return out
+}
+
+// nm prints the global symbols the objects and archives in args define, as
+// nm --defined-only -g does, for ELF and COFF. FFmpeg makes the export list
+// of a Windows library from it, and GNU nm cannot read AArch64's COFF.
+func nm(w io.Writer, args []string) int {
+	for _, path := range args {
+		if strings.HasPrefix(path, "-") {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err == nil {
+			err = printSymbols(w, data)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nm: %s: %v\n", path, err)
+			return 1
+		}
+	}
+	return 0
+}
+
+// printSymbols prints the global symbols data, an object or an archive of
+// them, defines.
+func printSymbols(w io.Writer, data []byte) error {
+	const magic, header = "!<arch>\n", 60
+	if !bytes.HasPrefix(data, []byte(magic)) {
+		names, err := definedSymbols(data)
+		for _, name := range names {
+			fmt.Fprintf(w, "%016x T %s\n", 0, name)
+		}
+		return err
+	}
+	for rest := data[len(magic):]; len(rest) > 0; {
+		if len(rest) < header {
+			return io.ErrUnexpectedEOF
+		}
+		name := strings.TrimSpace(string(rest[:16]))
+		size, err := strconv.Atoi(strings.TrimSpace(string(rest[48:58])))
+		if err != nil || size < 0 || header+size > len(rest) {
+			return fmt.Errorf("member %q has no valid size", name)
+		}
+		// The members / and // are the archive's index and its long names.
+		if name != "/" && name != "//" {
+			if err := printSymbols(w, rest[header:header+size]); err != nil {
+				return fmt.Errorf("member %q: %w", name, err)
+			}
+		}
+		rest = rest[min(header+size+size%2, len(rest)):]
+	}
+	return nil
+}
+
+// definedSymbols are the global symbols an ELF or COFF object defines.
+func definedSymbols(object []byte) ([]string, error) {
+	var names []string
+	if bytes.HasPrefix(object, []byte(elf.ELFMAG)) {
+		f, err := elf.NewFile(bytes.NewReader(object))
+		if err != nil {
+			return nil, err
+		}
+		symbols, err := f.Symbols()
+		if err != nil && !errors.Is(err, elf.ErrNoSymbols) {
+			return nil, err
+		}
+		for _, s := range symbols {
+			if elf.ST_BIND(s.Info) != elf.STB_LOCAL && s.Section != elf.SHN_UNDEF {
+				names = append(names, s.Name)
+			}
+		}
+		return names, nil
+	}
+	f, err := pe.NewFile(bytes.NewReader(object))
+	if err != nil {
+		return nil, err
+	}
+	const external = 2 // IMAGE_SYM_CLASS_EXTERNAL
+	for _, s := range f.Symbols {
+		if s.StorageClass == external && s.SectionNumber != 0 {
+			names = append(names, s.Name)
+		}
+	}
+	return names, nil
 }

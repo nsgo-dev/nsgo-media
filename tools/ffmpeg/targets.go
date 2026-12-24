@@ -1,5 +1,7 @@
 package main
 
+import "slices"
+
 // target is one platform the libraries are built for.
 type target struct {
 	name string
@@ -23,15 +25,15 @@ var targets = []target{
 	{name: "ios_simulator", os: "darwin", arch: "arm64", sdk: "iphonesimulator", flags: macFlags},
 	{name: "windows_x64", os: "windows", arch: "x86_64", zig: "x86_64-windows-gnu", flags: []string{
 		"--target-os=mingw32", "--enable-w32threads", "--enable-d3d11va", "--enable-dxva2", "--enable-zlib",
-		"--enable-ffnvcodec", "--enable-nvenc", "--enable-encoder=h264_nvenc,hevc_nvenc",
-		"--enable-libvpl", "--enable-encoder=h264_qsv,hevc_qsv",
-		"--enable-amf", "--enable-encoder=h264_amf,hevc_amf",
-		"--enable-mediafoundation", "--enable-encoder=h264_mf,hevc_mf",
+		"--enable-ffnvcodec", "--enable-nvenc", "--enable-encoder=h264_nvenc,hevc_nvenc,av1_nvenc",
+		"--enable-libvpl", "--enable-encoder=h264_qsv,hevc_qsv,av1_qsv",
+		"--enable-amf", "--enable-encoder=h264_amf,hevc_amf,av1_amf",
+		"--enable-mediafoundation", "--enable-encoder=h264_mf,hevc_mf,av1_mf",
 	}},
 	// Windows on ARM has no NVIDIA, Intel or AMD encoder, so NVENC, QSV and AMF are x64's alone; D3D11VA, DXVA2 and Media Foundation are the same.
 	{name: "windows_arm64", os: "windows", arch: "arm64", zig: "aarch64-windows-gnu", flags: []string{
 		"--target-os=mingw32", "--enable-w32threads", "--enable-d3d11va", "--enable-dxva2", "--enable-zlib",
-		"--enable-mediafoundation", "--enable-encoder=h264_mf,hevc_mf",
+		"--enable-mediafoundation", "--enable-encoder=h264_mf,hevc_mf,av1_mf",
 	}},
 	// glibc 2.34 is Ubuntu 22.04's, Debian 12's and RHEL 9's floor.
 	{name: "linux_x64", os: "linux", arch: "x86_64", zig: "x86_64-linux-gnu.2.34", flags: linuxFlags},
@@ -40,7 +42,8 @@ var targets = []target{
 
 var linuxFlags = []string{
 	"--target-os=linux", "--enable-pthreads", "--enable-vaapi", "--enable-zlib",
-	"--enable-encoder=h264_vaapi,hevc_vaapi",
+	"--enable-encoder=h264_vaapi,hevc_vaapi,av1_vaapi",
+	"--enable-ffnvcodec", "--enable-nvenc", "--enable-nvdec", "--enable-encoder=h264_nvenc,hevc_nvenc,av1_nvenc",
 	"--enable-libopenh264", "--enable-encoder=libopenh264",
 }
 
@@ -75,6 +78,14 @@ func (t target) gnuArch() string {
 	}
 	return t.arch
 }
+
+// aom tells whether t's libavcodec links libaom's AV1 encoder. iOS goes
+// without: every iPhone encodes H.264 and HEVC in hardware, where AV1 in
+// software would add its megabytes to each app and drain the battery.
+func (t target) aom() bool { return !t.ios() }
+
+// nvidia tells whether t's libraries load NVIDIA's driver for NVENC.
+func (t target) nvidia() bool { return slices.Contains(t.flags, "--enable-ffnvcodec") }
 
 // ios tells an iOS target, whose libraries are frameworks.
 func (t target) ios() bool { return t.sdk == "iphoneos" || t.sdk == "iphonesimulator" }
@@ -111,20 +122,25 @@ var macFlags = []string{
 // library is linked), libxml2 for the DASH demuxer, the filters audio rate
 // changes use, the spdif muxer, which wraps passthrough audio in IEC 61937
 // bursts, the MOV, MP4, M4A (ipod), WebM, ADTS and MP3 muxers, and the AAC,
-// ProRes, VP9 (libvpx), Opus (libopus) and MP3 (LAME) encoders. libvpx's and libopus' decoders are left out
-// for FFmpeg's own. Nothing is detected from the build host.
+// ProRes, VP8 and VP9 (libvpx), Opus (libopus) and MP3 (LAME) encoders.
+// libvpx's and libopus' decoders are left out for FFmpeg's own, while AV1's
+// is dav1d, as FFmpeg's own only drives hardware. Nothing is detected from
+// the build host.
 var commonFlags = []string{
 	"--enable-shared", "--disable-static",
 	"--disable-gpl", "--disable-nonfree", "--disable-version3",
 	"--disable-autodetect",
 	"--disable-programs", "--disable-doc", "--disable-debug",
 	"--disable-avdevice", "--disable-network", "--disable-iconv", "--enable-libxml2",
-	"--disable-encoders", "--enable-encoder=aac,prores_ks,libvpx_vp9,libopus,libmp3lame",
-	"--enable-libvpx", "--enable-libopus", "--enable-libmp3lame", "--disable-decoder=libvpx_vp8,libvpx_vp9,libopus",
+	"--disable-encoders", "--enable-encoder=aac,prores_ks,libvpx_vp8,libvpx_vp9,libopus,libmp3lame",
+	"--enable-libvpx", "--enable-libopus", "--enable-libmp3lame", "--enable-libdav1d", "--disable-decoder=libvpx_vp8,libvpx_vp9,libopus",
 	"--disable-muxers", "--enable-muxer=spdif,mov,mp4,ipod,webm,adts,mp3", "--disable-devices",
 	"--disable-protocols", "--enable-protocol=file",
 	"--disable-filters", "--enable-filter=abuffer,abuffersink,atempo,aformat,aresample,anull",
 }
+
+// aomFlags add libaom's AV1 encoder; its decoder is not built.
+var aomFlags = []string{"--enable-libaom", "--enable-encoder=libaom_av1", "--disable-decoder=libaom_av1"}
 
 // libraries are FFmpeg's libraries the binding loads, in dependency order.
 var libraries = []string{"avutil", "swresample", "swscale", "avcodec", "avformat", "avfilter"}

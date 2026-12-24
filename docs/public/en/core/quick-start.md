@@ -21,7 +21,7 @@ The module was `github.com/oneo-me/nsgo-media` before v0.1.0. If your app import
 
 The core loads FFmpeg 9's shared libraries at run time. On macOS, Windows, Linux and iOS, `nsgo dev` and `nsgo build` download the ones the repository publishes and put them into your app; you need nothing else.
 
-To change them, build them from a clone of the repository, which runs on macOS with Xcode and Go alone:
+To change them, build them from a clone of the repository, on macOS with Xcode and Go alone:
 
 ```sh
 git clone https://github.com/nsgo-dev/nsgo-media.git

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,13 +13,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
 )
 
 // builder holds the work directory: downloads/ for pinned files, src/ for
-// what they unpack to, host/ for tools built for this Mac, deps/ and
+// what they unpack to, host/ for tools built for this host, deps/ and
 // build/ per target.
 type builder struct {
 	work, out string
@@ -149,11 +151,9 @@ func (b *builder) configureArgs(t target) ([]string, []string, error) {
 	if t.arch == "x86_64" {
 		args = append(args, "--x86asmexe="+b.nasm)
 	}
-	nm, err := xcrunFind("nm")
-	if err != nil {
-		return nil, nil, err
+	if t.aom() {
+		args = append(args, aomFlags...)
 	}
-	args = append(args, "--nm="+nm)
 	if t.zig == "" {
 		clang, err := xcrunFind("clang")
 		if err != nil {
@@ -168,6 +168,10 @@ func (b *builder) configureArgs(t target) ([]string, []string, error) {
 		if err != nil {
 			return nil, nil, err
 		}
+		nm, err := xcrunFind("nm")
+		if err != nil {
+			return nil, nil, err
+		}
 		targetFlags := " -arch " + t.arch + " -target " + t.clangTarget() + " -isysroot " + sdk
 		cc := clang + targetFlags
 		// A macOS library finds its siblings beside it, an iOS framework's
@@ -176,7 +180,7 @@ func (b *builder) configureArgs(t target) ([]string, []string, error) {
 		if t.ios() {
 			rpath = "@loader_path/.."
 		}
-		args = append(args, "--cc="+cc)
+		args = append(args, "--nm="+nm, "--cc="+cc)
 		if t.arch != hostArch() || t.ios() {
 			args = append(args, "--enable-cross-compile")
 		}
@@ -191,7 +195,7 @@ func (b *builder) configureArgs(t target) ([]string, []string, error) {
 			return nil, nil, err
 		}
 		env = append(env, libxml2Env(t, xml)...)
-		codecs, cflags, ldflags, err := b.buildEncoderLibs(t, cc, clangxx+targetFlags, env)
+		codecs, cflags, ldflags, err := b.buildCodecLibs(t, cc, clangxx+targetFlags, env)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -215,21 +219,23 @@ func (b *builder) configureArgs(t target) ([]string, []string, error) {
 		return nil, nil, err
 	}
 	env = append(env, libxml2Env(t, xml)...)
-	codecs, cflags, ldflags, err := b.buildEncoderLibs(t, b.zig+" cc -target "+t.zig, b.zig+" c++ -target "+t.zig, env)
+	codecs, cflags, ldflags, err := b.buildCodecLibs(t, b.zig+" cc -target "+t.zig, b.zig+" c++ -target "+t.zig, env)
 	if err != nil {
 		return nil, nil, err
 	}
 	env = append(env, codecs...)
 	extraCflags := []string{"-I" + filepath.Join(zlib, "include"), cflags}
 	extraLdflags := []string{"-L" + filepath.Join(zlib, "lib"), ldflags}
-	switch {
-	case t.os == "windows" && t.arch == "x86_64":
-		// NVENC, AMF and QSV are x64's alone: Windows on ARM has no such GPU.
+	if t.nvidia() {
 		nv, err := b.unpackNvCodecHeaders()
 		if err != nil {
 			return nil, nil, err
 		}
 		env = append(env, "NSGO_MEDIA_FFNVCODEC_CFLAGS=-I"+filepath.Join(nv, "include"))
+	}
+	switch {
+	case t.os == "windows" && t.arch == "x86_64":
+		// NVENC, AMF and QSV are x64's alone: Windows on ARM has no such GPU.
 		amf, err := b.unpackAMFHeaders()
 		if err != nil {
 			return nil, nil, err
@@ -257,7 +263,9 @@ func (b *builder) configureArgs(t target) ([]string, []string, error) {
 		"--cc="+b.tool+" -as cc",
 		"--ar="+b.tool+" -as ar",
 		"--ranlib="+b.tool+" -as ranlib",
+		"--nm="+b.tool+" -as nm",
 		"--strip=true",
+		"--host-cc="+b.hostCC(),
 		"--extra-cflags="+strings.Join(extraCflags, " "),
 		"--extra-ldflags="+strings.Join(extraLdflags, " "),
 	)
@@ -325,7 +333,7 @@ func (b *builder) pack(t target, dir string, args []string) (string, error) {
 	if err := addFile(zw, "COPYING.libvpx", filepath.Join(vpxSrc, "LICENSE"), 0o644); err != nil {
 		return "", err
 	}
-	fmt.Fprintf(&extraNotes, "\nlibavcodec links libvpx's VP9 encoder statically, under the BSD 3-Clause license in COPYING.libvpx.\nSource: %s\nSHA-256: %s\n", libvpxSource.url, libvpxSource.sha256)
+	fmt.Fprintf(&extraNotes, "\nlibavcodec links libvpx's VP8 and VP9 encoders statically, under the BSD 3-Clause license in COPYING.libvpx.\nSource: %s\nSHA-256: %s\n", libvpxSource.url, libvpxSource.sha256)
 	opusSrc := filepath.Join(b.work, "src", strings.TrimSuffix(opusSource.name, ".tar.gz"))
 	if err := addFile(zw, "COPYING.opus", filepath.Join(opusSrc, "COPYING"), 0o644); err != nil {
 		return "", err
@@ -336,6 +344,46 @@ func (b *builder) pack(t target, dir string, args []string) (string, error) {
 		return "", err
 	}
 	fmt.Fprintf(&extraNotes, "\nlibavcodec links LAME's MP3 encoder statically, unchanged, under the LGPL 2.0 or later in COPYING.lame; its source, %s, ships beside FFmpeg's.\nSource: %s\nSHA-256: %s\n", lameSource.name, lameSource.url, lameSource.sha256)
+	dav1dSrc := filepath.Join(b.work, "src", strings.TrimSuffix(dav1dSource.name, ".tar.xz"))
+	if err := addFile(zw, "COPYING.dav1d", filepath.Join(dav1dSrc, "COPYING"), 0o644); err != nil {
+		return "", err
+	}
+	if err := addFile(zw, "PATENTS.dav1d", filepath.Join(dav1dSrc, "doc", "PATENTS"), 0o644); err != nil {
+		return "", err
+	}
+	fmt.Fprintf(&extraNotes, "\nlibavcodec links dav1d statically, under the BSD 2-Clause license in COPYING.dav1d and the Alliance for Open Media Patent License 1.0 in PATENTS.dav1d.\nSource: %s\nSHA-256: %s\n", dav1dSource.url, dav1dSource.sha256)
+	if t.aom() {
+		aomSrc := filepath.Join(b.work, "src", strings.TrimSuffix(libaomSource.name, ".tar.gz"))
+		for _, f := range [][2]string{
+			{"COPYING.libaom", "LICENSE"},
+			{"COPYING.libaom-fastfeat", "third_party/fastfeat/LICENSE"},
+			{"COPYING.libaom-vector", "third_party/vector/LICENSE"},
+			{"PATENTS.libaom", "PATENTS"},
+		} {
+			if err := addFile(zw, f[0], filepath.Join(aomSrc, filepath.FromSlash(f[1])), 0o644); err != nil {
+				return "", err
+			}
+		}
+		fmt.Fprintf(&extraNotes, "\nlibavcodec links libaom's AV1 encoder statically, configured for real-time 8-bit encoding only, under the BSD 2-Clause license in COPYING.libaom and the Alliance for Open Media Patent License 1.0 in PATENTS.libaom; it holds fastfeat, under the BSD 3-Clause license in COPYING.libaom-fastfeat, and vector, under the MIT license in COPYING.libaom-vector.\nSource: %s\nSHA-256: %s\n", libaomSource.url, libaomSource.sha256)
+	}
+	if t.nvidia() {
+		nv, err := b.unpackNvCodecHeaders()
+		if err != nil {
+			return "", err
+		}
+		license, err := headerLicense(filepath.Join(nv, "include", "ffnvcodec", "dynlink_loader.h"))
+		if err != nil {
+			return "", err
+		}
+		w, err := zw.Create(nvidiaNotice)
+		if err != nil {
+			return "", err
+		}
+		if _, err := io.WriteString(w, license); err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&extraNotes, "\nBuilt with nv-codec-headers, whose loader of NVIDIA's driver at run time is compiled in, under the MIT license in %s.\nSource: %s\nSHA-256: %s\n", nvidiaNotice, nvCodecHeadersSource.url, nvCodecHeadersSource.sha256)
+	}
 	switch {
 	case t.os == "windows" && t.arch == "x86_64":
 		vplSrc := filepath.Join(b.work, "src", strings.TrimSuffix(libvplSource.name, ".tar.gz"))
@@ -343,7 +391,6 @@ func (b *builder) pack(t target, dir string, args []string) (string, error) {
 			return "", err
 		}
 		fmt.Fprintf(&extraNotes, "\nlibavcodec links libvpl statically, under the MIT license in COPYING.libvpl.\nSource: %s\nSHA-256: %s\n", libvplSource.url, libvplSource.sha256)
-		fmt.Fprintf(&extraNotes, "\nBuilt with nv-codec-headers (MIT, dynamic driver load).\nSource: %s\nSHA-256: %s\n", nvCodecHeadersSource.url, nvCodecHeadersSource.sha256)
 		fmt.Fprintf(&extraNotes, "\nBuilt with AMF headers (MIT, dynamic driver load).\nSource: %s\nSHA-256: %s\n", amfHeadersSource.url, amfHeadersSource.sha256)
 	case t.os == "linux":
 		ohSrc := filepath.Join(b.work, "src", strings.TrimSuffix(openh264Source.name, ".tar.gz"))
@@ -560,10 +607,20 @@ func (b *builder) ensureNasm() error {
 	if err != nil {
 		return err
 	}
-	if err := run(src, nil, "./configure", "--prefix="+filepath.Join(b.work, "host")); err != nil {
+	env := os.Environ()
+	if runtime.GOOS != "darwin" {
+		// Only Xcode is taken to be there, so elsewhere Zig compiles nasm
+		// too, which prints its build date.
+		if err := b.ensureZig(); err != nil {
+			return err
+		}
+		env = append(env, "CC="+b.hostCC(), "AR="+b.zig+" ar", "RANLIB="+b.zig+" ranlib", "CFLAGS=-O2 -Wno-date-time",
+			"ZIG_GLOBAL_CACHE_DIR="+filepath.Join(b.work, "zig-cache"))
+	}
+	if err := run(src, env, "./configure", "--prefix="+filepath.Join(b.work, "host")); err != nil {
 		return err
 	}
-	if err := run(src, nil, "make", fmt.Sprintf("-j%d", b.jobs), "nasm"); err != nil {
+	if err := run(src, env, "make", fmt.Sprintf("-j%d", b.jobs), "nasm"); err != nil {
 		return err
 	}
 	return os.Rename(filepath.Join(src, "nasm"), b.nasm)
@@ -676,11 +733,22 @@ func (b *builder) buildLibxml2(t target, cc string, env []string) (string, error
 		return "", fmt.Errorf("libxml2 install: %w", err)
 	}
 	if t.os == "windows" {
-		if err := os.Rename(filepath.Join(dest, "lib", "libxml2.lib"), lib); err != nil {
+		if err := renameLib(filepath.Join(dest, "lib"), "xml2"); err != nil {
 			return "", err
 		}
 	}
 	return dest, nil
+}
+
+// renameLib gives the static library libtool installed in dir for Windows
+// the name MinGW's linker looks for: libtool on macOS calls it .lib, as
+// MSVC does, and on Linux .a already.
+func renameLib(dir, name string) error {
+	err := os.Rename(filepath.Join(dir, "lib"+name+".lib"), filepath.Join(dir, "lib"+name+".a"))
+	if errors.Is(err, os.ErrNotExist) {
+		_, err = os.Stat(filepath.Join(dir, "lib"+name+".a"))
+	}
+	return err
 }
 
 // fixLibtool makes the libtool an autotools configure wrote in dir for
@@ -690,11 +758,11 @@ func fixLibtool(dir string) error {
 	return replaceInFile(filepath.Join(dir, "libtool"), `old_archive_cmds="lib -OUT:\$oldlib\$oldobjs\$old_deplibs"`, `old_archive_cmds="\$AR \$AR_FLAGS \$oldlib\$oldobjs~\$RANLIB \$tool_oldlib"`)
 }
 
-// buildEncoderLibs builds the libraries of the encoders FFmpeg links
+// buildCodecLibs builds the libraries of the codecs FFmpeg links
 // statically for t, with the C compiler cc and the C++ one cxx, and
 // returns what the pkg-config wrapper answers for them and the compiler and
 // linker flags of LAME, which FFmpeg's configure finds without pkg-config.
-func (b *builder) buildEncoderLibs(t target, cc, cxx string, env []string) (pkgEnv []string, cflags, ldflags string, err error) {
+func (b *builder) buildCodecLibs(t target, cc, cxx string, env []string) (pkgEnv []string, cflags, ldflags string, err error) {
 	opus, err := b.buildAutotools(t, cc, env, opusSource, "opus", "opus", libxml2Host(t), "--disable-doc", "--disable-extra-programs")
 	if err != nil {
 		return nil, "", "", err
@@ -708,7 +776,19 @@ func (b *builder) buildEncoderLibs(t target, cc, cxx string, env []string) (pkgE
 	if err != nil {
 		return nil, "", "", err
 	}
-	return append(opusEnv(t, opus), libvpxEnv(t, vpx)...), "-I" + filepath.Join(lame, "include"), "-L" + filepath.Join(lame, "lib"), nil
+	dav1d, err := b.buildDav1d(t, cc, env)
+	if err != nil {
+		return nil, "", "", err
+	}
+	pkgEnv = slices.Concat(opusEnv(t, opus), libvpxEnv(t, vpx), dav1dEnv(dav1d))
+	if t.aom() {
+		aom, err := b.buildLibaom(t, cc, cxx, env)
+		if err != nil {
+			return nil, "", "", err
+		}
+		pkgEnv = append(pkgEnv, libaomEnv(t, aom)...)
+	}
+	return pkgEnv, "-I" + filepath.Join(lame, "include"), "-L" + filepath.Join(lame, "lib"), nil
 }
 
 // lameHost is the host LAME's configure takes for t: its config.sub knows
@@ -763,7 +843,7 @@ func (b *builder) buildAutotools(t target, cc string, env []string, src download
 		return "", fmt.Errorf("%s install: %w", name, err)
 	}
 	if t.os == "windows" {
-		if err := os.Rename(filepath.Join(dest, "lib", "lib"+lib+".lib"), filepath.Join(dest, "lib", "lib"+lib+".a")); err != nil {
+		if err := renameLib(filepath.Join(dest, "lib"), lib); err != nil {
 			return "", err
 		}
 	}
@@ -798,7 +878,7 @@ func libvpxTarget(t target) string {
 	return "x86_64-linux-gcc"
 }
 
-// buildLibvpx compiles libvpx's VP9 encoder into a static library for t
+// buildLibvpx compiles libvpx's VP8 and VP9 encoders into a static library for t
 // with cc and cxx, assembling x86 code with nasm. Its configure checks
 // nasm's section alignment with readelf, which the tool stands in for.
 func (b *builder) buildLibvpx(t target, cc, cxx string, env []string) (string, error) {
@@ -832,12 +912,13 @@ func (b *builder) buildLibvpx(t target, cc, cxx string, env []string) (string, e
 	}
 	env = append(slices.Clone(env),
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"CC="+cc, "CXX="+cxx, "LD="+cxx, "AR="+ar,
+		// A Linux host's GNU strip, which libvpx would run on the archive, breaks COFF objects; FFmpeg's link drops the symbols.
+		"CC="+cc, "CXX="+cxx, "LD="+cxx, "AR="+ar, "STRIP=true",
 		"ZIG_GLOBAL_CACHE_DIR="+filepath.Join(b.work, "zig-cache"),
 	)
 	if err := run(dir, env, filepath.Join(src, "configure"),
 		"--target="+libvpxTarget(t), "--prefix="+dest, "--as=nasm",
-		"--disable-vp8", "--disable-vp9-decoder", "--enable-pic", "--enable-static", "--disable-shared",
+		"--disable-vp8-decoder", "--disable-vp9-decoder", "--enable-pic", "--enable-static", "--disable-shared",
 		"--disable-examples", "--disable-tools", "--disable-docs", "--disable-unit-tests", "--disable-install-bins",
 	); err != nil {
 		return "", fmt.Errorf("libvpx configure: %w", err)
@@ -1096,6 +1177,15 @@ func run(dir string, env []string, name string, args ...string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
+}
+
+// hostCC is the compiler of programs that run on this host: Xcode's, or
+// Zig, once a Zig target needed it, where the host may have none.
+func (b *builder) hostCC() string {
+	if runtime.GOOS == "darwin" {
+		return "cc"
+	}
+	return b.zig + " cc"
 }
 
 func xcrunFind(tool string) (string, error) {

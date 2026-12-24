@@ -17,7 +17,7 @@ import (
 // and iOS frameworks are published under, which nsgo-natives.yaml downloads
 // them from. Its assets never change: libraries built again, or published
 // for another target, go out under a new tag.
-const releaseTag = "ffmpeg-" + FFmpegVersion + "-1"
+const releaseTag = "ffmpeg-" + FFmpegVersion + "-2"
 
 // releaseRepo is the repository releaseTag is a release of.
 const releaseRepo = "nsgo-dev/nsgo-media"
@@ -54,17 +54,12 @@ const linuxPackages = `linux:
 
 // Notices the manifest lists, as package-relative paths. NSGo reads a
 // file named COPYING as a license, which must be one it recognizes, and
-// one named NOTICE as a notice going with it.
+// one named NOTICE or PATENTS as a notice going with it.
 const (
-	noticesDir     = "notices"
-	lgplNotice     = noticesDir + "/COPYING.LGPLv2.1"
-	libxml2Notice  = noticesDir + "/COPYING.libxml2"
-	libvplNotice   = noticesDir + "/COPYING.libvpl"
-	openh264Notice = noticesDir + "/COPYING.openh264"
-	libvpxNotice   = noticesDir + "/COPYING.libvpx"
-	opusNotice     = noticesDir + "/COPYING.opus"
-	lameNotice     = noticesDir + "/COPYING.lame"
-	patchNotice    = noticesDir + "/NOTICE-" + patchName
+	noticesDir    = "notices"
+	lgplNotice    = noticesDir + "/COPYING.LGPLv2.1"
+	libxml2Notice = noticesDir + "/COPYING.libxml2"
+	patchNotice   = noticesDir + "/NOTICE-" + patchName
 )
 
 func buildNotice(target string) string { return noticesDir + "/" + target + "/NOTICE-BUILD.txt" }
@@ -75,19 +70,38 @@ func archiveNotices(target string) map[string]string {
 	m := map[string]string{
 		"COPYING.LGPLv2.1": lgplNotice,
 		"COPYING.libxml2":  libxml2Notice,
-		"COPYING.libvpx":   libvpxNotice,
-		"COPYING.opus":     opusNotice,
-		"COPYING.lame":     lameNotice,
 		patchName:          patchNotice,
 		"BUILD.txt":        buildNotice(target),
 	}
-	switch target {
-	case "windows_x64":
-		m["COPYING.libvpl"] = libvplNotice
-	case "linux_x64", "linux_arm64":
-		m["COPYING.openh264"] = openh264Notice
+	t, _ := targetByName(target)
+	for _, name := range codecNotices(t) {
+		m[name] = noticesDir + "/" + name
 	}
 	return m
+}
+
+// nvidiaNotice is the license of nv-codec-headers, whose loader of NVIDIA's
+// driver is compiled into libavutil and libavcodec.
+const nvidiaNotice = "COPYING.nv-codec-headers"
+
+// codecNotices are the licenses, and the patent licenses that must go with
+// them, of what t's libavcodec links statically, by their names in the
+// archive.
+func codecNotices(t target) []string {
+	names := []string{"COPYING.libvpx", "COPYING.opus", "COPYING.lame", "COPYING.dav1d", "PATENTS.dav1d"}
+	if t.aom() {
+		names = append(names, "COPYING.libaom", "COPYING.libaom-fastfeat", "COPYING.libaom-vector", "PATENTS.libaom")
+	}
+	switch {
+	case t.os == "windows" && t.arch == "x86_64":
+		names = append(names, "COPYING.libvpl")
+	case t.os == "linux":
+		names = append(names, "COPYING.openh264")
+	}
+	if t.nvidia() {
+		names = append(names, nvidiaNotice)
+	}
+	return names
 }
 
 // writeNatives takes the archives and source in out, which a build wrote,
@@ -200,17 +214,18 @@ func writeNatives(out, pkg string) error {
 // libraryNotices are the notices of one of target's libraries.
 func libraryNotices(target, lib string) []string {
 	licenses := []string{lgplNotice, buildNotice(target)}
+	t, _ := targetByName(target)
 	switch lib {
+	case "avutil":
+		if t.nvidia() {
+			licenses = append(licenses, noticesDir+"/"+nvidiaNotice)
+		}
 	case "avformat":
 		// Only libavformat links libxml2 and holds the change.
 		licenses = append(licenses, libxml2Notice, patchNotice)
 	case "avcodec":
-		licenses = append(licenses, libvpxNotice, opusNotice, lameNotice)
-		switch target {
-		case "windows_x64":
-			licenses = append(licenses, libvplNotice)
-		case "linux_x64", "linux_arm64":
-			licenses = append(licenses, openh264Notice)
+		for _, name := range codecNotices(t) {
+			licenses = append(licenses, noticesDir+"/"+name)
 		}
 	}
 	return licenses

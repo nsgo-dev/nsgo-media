@@ -19,14 +19,11 @@ func TestWriteNatives(t *testing.T) {
 		}
 		zw := zip.NewWriter(f)
 		files := map[string]string{
-			"COPYING.LGPLv2.1": "lgpl", "COPYING.libxml2": "mit", "COPYING.libvpx": "vpx-bsd", "COPYING.opus": "opus-bsd", "COPYING.lame": "lame-lgpl",
+			"COPYING.LGPLv2.1": "lgpl", "COPYING.libxml2": "mit",
 			patchName: "diff", "BUILD.txt": "build " + tg.name,
 		}
-		switch tg.name {
-		case "windows_x64":
-			files["COPYING.libvpl"] = "vpl-mit"
-		case "linux_x64", "linux_arm64":
-			files["COPYING.openh264"] = "openh264-bsd"
+		for _, name := range codecNotices(tg) {
+			files[name] = "text of " + name
 		}
 		for _, lib := range libraries {
 			if tg.ios() {
@@ -65,19 +62,22 @@ func TestWriteNatives(t *testing.T) {
 	for _, want := range []string{
 		"version: 2\n", "  windows_arm64:\n    - name: avutil-61.dll\n", "  linux_arm64:\n    - name: libavutil.so.61\n", "  tvos: []\n", "  tvos_simulator: []\n",
 		"    - name: libavcodec.framework\n      url: " + releaseURL + "ios_simulator-libavcodec\n      sha256: \"" + hex.EncodeToString(iosSum[:]) + "\"\n" +
-			"      licenses: [notices/COPYING.LGPLv2.1, notices/ios_simulator/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame]\n",
+			"      licenses: [notices/COPYING.LGPLv2.1, notices/ios_simulator/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame, notices/COPYING.dav1d, notices/PATENTS.dav1d]\n",
 		"\nlinux:\n  linux_arm64:\n", "      deb: [libva2, libva-drm2]\n",
 		"    - name: avformat-61.dll\n      url: " + releaseURL + "windows_x64-avformat-61.dll\n      sha256: \"" + hex.EncodeToString(sum[:]) + "\"\n" +
 			"      licenses: [notices/COPYING.LGPLv2.1, notices/windows_x64/NOTICE-BUILD.txt, notices/COPYING.libxml2, notices/NOTICE-ffmpeg.patch]\n",
 		"    - name: libavutil.61.dylib\n      url: " + releaseURL + "macos_x64-libavutil.61.dylib\n",
 		"licenses: [notices/COPYING.LGPLv2.1, notices/linux_x64/NOTICE-BUILD.txt]\n",
+		// NVIDIA's loader is in libavutil too, where it is built.
+		"licenses: [notices/COPYING.LGPLv2.1, notices/linux_x64/NOTICE-BUILD.txt, notices/COPYING.nv-codec-headers]\n",
+		"licenses: [notices/COPYING.LGPLv2.1, notices/windows_x64/NOTICE-BUILD.txt, notices/COPYING.nv-codec-headers]\n",
 		"    - name: libavcodec.so.61\n      url: " + releaseURL + "linux_x64-libavcodec.so.61\n      sha256: \"" + hex.EncodeToString(avcodec[:]) + "\"\n" +
-			"      licenses: [notices/COPYING.LGPLv2.1, notices/linux_x64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame, notices/COPYING.openh264]\n",
+			"      licenses: [notices/COPYING.LGPLv2.1, notices/linux_x64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame, notices/COPYING.dav1d, notices/PATENTS.dav1d, notices/COPYING.libaom, notices/COPYING.libaom-fastfeat, notices/COPYING.libaom-vector, notices/PATENTS.libaom, notices/COPYING.openh264, notices/COPYING.nv-codec-headers]\n",
 		"    - name: libavcodec.so.61\n      url: " + releaseURL + "linux_arm64-libavcodec.so.61\n      sha256: \"" + hex.EncodeToString(armCodec[:]) + "\"\n" +
-			"      licenses: [notices/COPYING.LGPLv2.1, notices/linux_arm64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame, notices/COPYING.openh264]\n",
-		// Windows on ARM links no libvpl.
+			"      licenses: [notices/COPYING.LGPLv2.1, notices/linux_arm64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame, notices/COPYING.dav1d, notices/PATENTS.dav1d, notices/COPYING.libaom, notices/COPYING.libaom-fastfeat, notices/COPYING.libaom-vector, notices/PATENTS.libaom, notices/COPYING.openh264, notices/COPYING.nv-codec-headers]\n",
+		// Windows on ARM links no libvpl and has no NVIDIA driver.
 		"    - name: avcodec-61.dll\n      url: " + releaseURL + "windows_arm64-avcodec-61.dll\n      sha256: \"" + hex.EncodeToString(winArm[:]) + "\"\n" +
-			"      licenses: [notices/COPYING.LGPLv2.1, notices/windows_arm64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame]\n",
+			"      licenses: [notices/COPYING.LGPLv2.1, notices/windows_arm64/NOTICE-BUILD.txt, notices/COPYING.libvpx, notices/COPYING.opus, notices/COPYING.lame, notices/COPYING.dav1d, notices/PATENTS.dav1d, notices/COPYING.libaom, notices/COPYING.libaom-fastfeat, notices/COPYING.libaom-vector, notices/PATENTS.libaom]\n",
 		"  linux_arm64:\n    depends:\n      deb: [libva2, libva-drm2]\n      arch: [libva]\n",
 	} {
 		if !strings.Contains(string(manifest), want) {
@@ -86,11 +86,14 @@ func TestWriteNatives(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"notices/COPYING.LGPLv2.1":             "lgpl",
-		"notices/COPYING.libvpl":               "vpl-mit",
-		"notices/COPYING.openh264":             "openh264-bsd",
-		"notices/COPYING.libvpx":               "vpx-bsd",
-		"notices/COPYING.opus":                 "opus-bsd",
-		"notices/COPYING.lame":                 "lame-lgpl",
+		"notices/COPYING.libvpl":               "text of COPYING.libvpl",
+		"notices/COPYING.openh264":             "text of COPYING.openh264",
+		"notices/COPYING.libvpx":               "text of COPYING.libvpx",
+		"notices/COPYING.opus":                 "text of COPYING.opus",
+		"notices/COPYING.lame":                 "text of COPYING.lame",
+		"notices/COPYING.dav1d":                "text of COPYING.dav1d",
+		"notices/PATENTS.libaom":               "text of PATENTS.libaom",
+		"notices/COPYING.nv-codec-headers":     "text of COPYING.nv-codec-headers",
 		"notices/NOTICE-ffmpeg.patch":          "diff",
 		"notices/macos_arm64/NOTICE-BUILD.txt": "build macos_arm64",
 		"notices/ios/NOTICE-BUILD.txt":         "build ios",

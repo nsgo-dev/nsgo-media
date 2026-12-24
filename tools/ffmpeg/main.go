@@ -6,8 +6,10 @@
 // core's nsgo-natives.yaml declares for nsgo build to put into an app.
 //
 // It runs on macOS with Xcode and Go: Xcode's clang builds the macOS and
-// iOS targets, and a pinned Zig, which it downloads, cross-compiles Windows and
-// Linux. Every download is checked against its pinned SHA-256.
+// iOS targets, and a pinned Zig, which it downloads, cross-compiles Windows
+// and Linux. On Linux it builds the latter two with make, perl and
+// binutils, whose ld libtool looks for, and no compiler of the host's.
+// Every download is checked against its pinned SHA-256.
 //
 //	go run ./tools/ffmpeg                        # every target into dist/ffmpeg
 //	go run ./tools/ffmpeg -target macos_arm64    # one target
@@ -56,8 +58,20 @@ func main() {
 		return
 	}
 
-	if runtime.GOOS != "darwin" {
-		fail(fmt.Errorf("the tool runs on macOS with Xcode; this is %s", runtime.GOOS))
+	names := strings.Split(*targets, ",")
+	switch runtime.GOOS {
+	case "darwin":
+	case "linux":
+		if *layout != "" {
+			fail(fmt.Errorf("-layout needs Xcode's clang; run it on macOS"))
+		}
+		for _, name := range names {
+			if t, ok := targetByName(strings.TrimSpace(name)); ok && t.zig == "" {
+				fail(fmt.Errorf("%s needs Xcode; build it on macOS, or name Windows and Linux targets with -target", t.name))
+			}
+		}
+	default:
+		fail(fmt.Errorf("the tool runs on macOS and Linux; this is %s", runtime.GOOS))
 	}
 	b, err := newBuilder(*work, *out, *jobs)
 	if err != nil {
@@ -69,7 +83,7 @@ func main() {
 		}
 		return
 	}
-	for _, name := range strings.Split(*targets, ",") {
+	for _, name := range names {
 		t, ok := targetByName(strings.TrimSpace(name))
 		if !ok {
 			fail(fmt.Errorf("unknown target %q; known: %s", name, strings.Join(allTargets, ", ")))

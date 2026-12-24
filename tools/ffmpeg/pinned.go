@@ -30,7 +30,7 @@ var (
 	// the system has none to link against; macOS uses the SDK's.
 	zlibSource = download{
 		name:   "zlib-1.3.1.tar.gz",
-		url:    "https://zlib.net/fossils/zlib-1.3.1.tar.gz",
+		url:    "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz",
 		sha256: "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23",
 	}
 	// libxml2 parses DASH manifests. It is linked statically into
@@ -75,8 +75,9 @@ var (
 			sha256: "dd1c3981a81171f3886f14b56e2c13cb879111109e5b1e3e786c26641ab2cc2f",
 		},
 	}}
-	// nv-codec-headers are FFmpeg's MIT headers for dynamically loading
-	// NVIDIA's NVENC driver on Windows.
+	// nv-codec-headers are FFmpeg's MIT headers for loading NVIDIA's driver
+	// at run time: NVENC on Windows x64, NVENC and NVDEC on Linux. This
+	// version needs driver 530.41 on Linux and 531.61 on Windows.
 	nvCodecHeadersSource = download{
 		name:   "nv-codec-headers-12.1.14.1.tar.gz",
 		url:    "https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/n12.1.14.1.tar.gz",
@@ -104,7 +105,7 @@ var (
 		sha256: "5178775c8b440073e70920e97d195efff721c0e56d0a78cc82c919e95d54924d",
 	}
 	// libvpx (BSD 3-Clause) is linked statically into every target's
-	// libavcodec as the VP9 encoder.
+	// libavcodec as the VP8 and VP9 encoders.
 	libvpxSource = download{
 		name:   "libvpx-1.17.0.tar.gz",
 		url:    "https://github.com/webmproject/libvpx/archive/refs/tags/v1.17.0.tar.gz",
@@ -124,22 +125,56 @@ var (
 		url:    "https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz",
 		sha256: "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e",
 	}
+	// dav1d (BSD 2-Clause, AOM Patent License 1.0) is linked statically
+	// into every target's libavcodec as the software AV1 decoder.
+	dav1dSource = download{
+		name:   "dav1d-1.5.5.tar.xz",
+		url:    "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz",
+		sha256: "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e",
+	}
+	// libaom (BSD 2-Clause, AOM Patent License 1.0) is linked statically
+	// into every desktop target's libavcodec as the software AV1 encoder.
+	libaomSource = download{
+		name:   "libaom-3.15.3.tar.gz",
+		url:    "https://storage.googleapis.com/aom-releases/libaom-3.15.3.tar.gz",
+		sha256: "12c01dc731ed7b5a999e28120b45bf58a002ba3435a4ba2cfbc1e084a27c9c04",
+	}
 )
+
+const cmakeVersion = "4.5.2"
+
+// cmakeToolchain is the CMake that configures libaom on this host.
+func cmakeToolchain() download {
+	host, sum := "macos-universal", "55d0cc30ab949dfa074a84cce5b90b45554ed035e032cd6470bc8dae09e86778"
+	switch {
+	case runtime.GOOS == "linux" && runtime.GOARCH == "arm64":
+		host, sum = "linux-aarch64", "293b43e1be5c99147cdbe5eac3b217991df9da70657f45f04bf017d809faf553"
+	case runtime.GOOS == "linux":
+		host, sum = "linux-x86_64", "0a00a79ae6bf9f829d9b88a9b1a770db7a5d6fc188cc18cdec698916ec9c257a"
+	}
+	name := "cmake-" + cmakeVersion + "-" + host + ".tar.gz"
+	return download{name: name, url: "https://github.com/Kitware/CMake/releases/download/v" + cmakeVersion + "/" + name, sha256: sum}
+}
 
 const zigVersion = "0.17.1"
 
-// zigToolchain is the Zig that cross-compiles Windows and Linux on this Mac.
+// zigToolchain is the Zig that cross-compiles Windows and Linux on this host.
 func zigToolchain() download {
+	sums := map[string]string{
+		"x86_64-macos":  "9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7",
+		"aarch64-macos": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+		"x86_64-linux":  "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
+		"aarch64-linux": "a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795",
+	}
+	host := "aarch64"
 	if runtime.GOARCH == "amd64" {
-		return download{
-			name:   "zig-x86_64-macos-" + zigVersion + ".tar.xz",
-			url:    "https://ziglang.org/download/" + zigVersion + "/zig-x86_64-macos-" + zigVersion + ".tar.xz",
-			sha256: "9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7",
-		}
+		host = "x86_64"
 	}
-	return download{
-		name:   "zig-aarch64-macos-" + zigVersion + ".tar.xz",
-		url:    "https://ziglang.org/download/" + zigVersion + "/zig-aarch64-macos-" + zigVersion + ".tar.xz",
-		sha256: "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+	if runtime.GOOS == "linux" {
+		host += "-linux"
+	} else {
+		host += "-macos"
 	}
+	name := "zig-" + host + "-" + zigVersion + ".tar.xz"
+	return download{name: name, url: "https://ziglang.org/download/" + zigVersion + "/" + name, sha256: sums[host]}
 }
