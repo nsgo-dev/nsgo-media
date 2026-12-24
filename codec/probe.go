@@ -39,6 +39,25 @@ func platformEncoders(codec string) []encoderSpec {
 	return nil
 }
 
+// nvenc is NVIDIA's encoder of codec, tuned to give each frame's unit at
+// once. It takes a new bit rate while it runs, with a keyframe, and writes
+// parameter sets or the sequence header on every keyframe by itself.
+func nvenc(codec string) encoderSpec {
+	return encoderSpec{
+		codec:    codec,
+		name:     codec + "_nvenc",
+		hardware: true,
+		pixFmt:   "nv12",
+		options: map[string]string{
+			"preset":      "p1",
+			"tune":        "ull",
+			"zerolatency": "1",
+			"delay":       "0",
+			"forced-idr":  "1",
+		},
+	}
+}
+
 func h264Encoders() []encoderSpec {
 	switch runtime.GOOS {
 	case "darwin", "ios":
@@ -70,20 +89,7 @@ func h264Encoders() []encoderSpec {
 		}
 	case "windows":
 		return []encoderSpec{
-			{
-				codec:    H264,
-				name:     "h264_nvenc",
-				hardware: true,
-				pixFmt:   "nv12",
-				options: map[string]string{
-					"preset":         "p1",
-					"tune":           "ull",
-					"zerolatency":    "1",
-					"delay":          "0",
-					"forced-idr":     "1",
-					"repeat-headers": "1",
-				},
-			},
+			nvenc(H264),
 			{
 				codec:    H264,
 				name:     "h264_qsv",
@@ -131,7 +137,11 @@ func h264Encoders() []encoderSpec {
 			},
 		}
 	case "linux":
+		// NVENC gives a frame sooner than VAAPI and takes a new bit rate
+		// without starting anew, and costs next to nothing to try without
+		// NVIDIA's driver.
 		return []encoderSpec{
+			nvenc(H264),
 			{
 				codec:           H264,
 				name:            "h264_vaapi",
@@ -164,9 +174,10 @@ func h264Encoders() []encoderSpec {
 
 // hevcAV1Encoders returns the HEVC or AV1 encoders for the current OS,
 // with the same low-latency tuning as H.264's: no B-frames, parameter sets
-// or sequence headers on every keyframe, and keyframes on demand. No LGPL
-// software encoder of either is bundled, so outside VideoToolbox's software
-// mode and Media Foundation's software transforms they need hardware.
+// or sequence headers on every keyframe, and keyframes on demand. Outside
+// VideoToolbox's software mode and Media Foundation's software transforms
+// they need hardware: no LGPL software HEVC encoder is bundled, and AV1's,
+// libaom, is not among them yet.
 func hevcAV1Encoders(codec string) []encoderSpec {
 	prefix := codec + "_"
 	switch runtime.GOOS {
@@ -208,19 +219,7 @@ func hevcAV1Encoders(codec string) []encoderSpec {
 			headers = "frame"
 		}
 		return []encoderSpec{
-			{
-				codec:    codec,
-				name:     prefix + "nvenc",
-				hardware: true,
-				pixFmt:   "nv12",
-				options: map[string]string{
-					"preset":      "p1",
-					"tune":        "ull",
-					"zerolatency": "1",
-					"delay":       "0",
-					"forced-idr":  "1",
-				},
-			},
+			nvenc(codec),
 			{
 				codec:    codec,
 				name:     prefix + "qsv",
@@ -270,7 +269,9 @@ func hevcAV1Encoders(codec string) []encoderSpec {
 			},
 		}
 	case "linux":
+		// In H.264's order.
 		return []encoderSpec{
+			nvenc(codec),
 			{
 				codec:           codec,
 				name:            prefix + "vaapi",
@@ -290,23 +291,25 @@ func hevcAV1Encoders(codec string) []encoderSpec {
 	}
 }
 
-func platformHWDecodeDevice() string {
+// hardwareDecodeDevices are the platform's device types that decode, in the
+// order they are tried.
+func hardwareDecodeDevices() []string {
 	switch runtime.GOOS {
 	case "darwin", "ios":
-		return "videotoolbox"
+		return []string{"videotoolbox"}
 	case "windows":
-		return "d3d11va"
+		return []string{"d3d11va"}
 	case "linux":
-		return "vaapi"
-	default:
-		return ""
+		return []string{"vaapi", "cuda"}
 	}
+	return nil
 }
 
 // Encoders probes the machine's available video encoders of every codec
 // (H264, HEVC, then AV1), each codec's ordered with preferred hardware
 // encoders first and software fallbacks after. Each reported encoder has
-// been verified to open on the current system.
+// been verified to open on the current system, which takes a few tenths of a
+// second on every call where there is an NVIDIA GPU.
 func Encoders() ([]Capability, error) {
 	if err := ffmpeg.Load(); err != nil {
 		return nil, err
@@ -343,22 +346,24 @@ func Encoders() ([]Capability, error) {
 
 // Decoders probes the machine's available video decoders of every codec
 // (H264, HEVC, then AV1), each codec's ordered with hardware acceleration
-// first and software fallback after. Hardware AV1 decoding is reported only
-// when the device decodes a sample keyframe, since many GPUs that decode
-// H.264 and HEVC lack it. Software AV1 decoding needs libdav1d or libaom,
-// which the bundled libraries leave out.
+// first and software fallback after. Hardware AV1 decoding, and any on
+// NVIDIA's NVDEC (cuda), is reported only when the device decodes a sample
+// keyframe, since GPUs differ in the codecs they decode. A device is asked
+// once for the process.
 func Decoders() ([]Capability, error) {
 	if err := ffmpeg.Load(); err != nil {
 		return nil, err
 	}
 	var out []Capability
 	for _, c := range codecs {
-		if hw := platformHWDecodeDevice(); hw != "" && hardwareDecodes(c, hw) {
-			out = append(out, Capability{
-				Codec:    c,
-				Name:     hw,
-				Hardware: true,
-			})
+		for _, hw := range hardwareDecodeDevices() {
+			if hardwareDecodes(c, hw) {
+				out = append(out, Capability{
+					Codec:    c,
+					Name:     hw,
+					Hardware: true,
+				})
+			}
 		}
 		if name := softwareDecoder(c); name != "" {
 			out = append(out, Capability{
@@ -390,22 +395,59 @@ func softwareDecoder(codec string) string {
 	return ""
 }
 
+// needsSample reports whether only decoding a sample tells that the device
+// hw decodes codec: opening the device does for the others.
+func needsSample(codec, hw string) bool { return codec == AV1 || hw == "cuda" }
+
 // hardwareDecodes reports whether codec decodes on the hardware device hw.
 func hardwareDecodes(codec, hw string) bool {
-	if !ffmpeg.DecoderSupportsHW(codec, hw) {
-		return false
+	if !needsSample(codec, hw) {
+		return ffmpeg.DecoderSupportsHW(codec, hw)
 	}
-	if codec == AV1 {
-		return av1Hardware()
-	}
-	return true
+	once, _ := sampled.LoadOrStore([2]string{codec, hw}, sync.OnceValue(func() bool {
+		return decodesOnHardware(codec, hw, samples[codec])
+	}))
+	return once.(func() bool)()
 }
 
-// av1Hardware reports whether the platform's hardware device decodes AV1,
-// by decoding av1Probe on it once for the process.
-var av1Hardware = sync.OnceValue(func() bool {
-	return decodesOnHardware(AV1, platformHWDecodeDevice(), av1Probe)
-})
+// sampled holds whether a device decoded a codec's sample, a func() bool
+// for each pair of codec and device asked, which decodes it once.
+var sampled sync.Map
+
+// samples are the keyframes hardwareDecodes decodes.
+var samples = map[string][]byte{H264: h264Probe, HEVC: hevcProbe, AV1: av1Probe}
+
+// h264Probe is a 160×160 grey H.264 keyframe with its parameter sets,
+// encoded by OpenH264.
+var h264Probe = []byte{
+	0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xc0, 0x0c, 0x8c, 0x68, 0x28, 0x54,
+	0x9a, 0x81, 0x01, 0x00, 0x83, 0xc2, 0x21, 0x1a, 0x80, 0x00, 0x00, 0x00,
+	0x01, 0x68, 0xce, 0x3c, 0x80, 0x00, 0x00, 0x00, 0x01, 0x65, 0xb8, 0x00,
+	0x04, 0x04, 0x39, 0x39, 0x39, 0x39, 0x39, 0x39, 0x39, 0x39, 0x39, 0x39,
+	0x3a, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae,
+	0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae,
+	0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae,
+	0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae,
+	0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae,
+	0xba, 0xeb, 0xae, 0xba, 0xeb, 0xae, 0xba, 0xeb, 0xc0,
+}
+
+// hevcProbe is a 160×160 grey HEVC keyframe with its parameter sets, encoded
+// by NVENC.
+var hevcProbe = []byte{
+	0x00, 0x00, 0x00, 0x01, 0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60,
+	0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00,
+	0x3c, 0x97, 0x02, 0x40, 0x00, 0x00, 0x00, 0x01, 0x42, 0x01, 0x01, 0x01,
+	0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03,
+	0x00, 0x3c, 0xa0, 0x14, 0x20, 0x28, 0x59, 0x65, 0xd2, 0x90, 0x84, 0x64,
+	0x5d, 0x50, 0xc0, 0x5a, 0x81, 0x01, 0x00, 0x82, 0x00, 0x00, 0x03, 0x00,
+	0x02, 0x00, 0x00, 0x03, 0x00, 0x78, 0xc0, 0x0b, 0xbc, 0xa2, 0x00, 0xea,
+	0x40, 0x07, 0x53, 0x08, 0x00, 0x00, 0x00, 0x01, 0x44, 0x01, 0xc1, 0xf7,
+	0xc0, 0xcc, 0x90, 0x00, 0x00, 0x00, 0x01, 0x4e, 0x01, 0x01, 0x03, 0x00,
+	0x00, 0x03, 0x02, 0x80, 0x00, 0x00, 0x00, 0x01, 0x26, 0x01, 0xaf, 0x09,
+	0x60, 0xf2, 0x7e, 0x57, 0x8a, 0xe2, 0x62, 0x9e, 0x28, 0x00, 0x00, 0x03,
+	0x00, 0x00, 0x03, 0x00, 0x05, 0xb4,
+}
 
 // av1Probe is a 128×128 AV1 keyframe of a grey gradient: a temporal unit of
 // low-overhead OBUs, with its sequence header, encoded by libaom's aomenc.

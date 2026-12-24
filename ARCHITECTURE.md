@@ -39,7 +39,7 @@ NSGo Media is a Go module that NSGo apps import. A player reads a source with FF
 
 **Seek.** A seek raises the pipeline's generation and flushes the queues; anything of an older generation is dropped wherever it is met, so a stale frame never shows. Stepping, variant changes and hardware fallback reuse this.
 
-**Encode for a stream.** `codec` opens the platform's encoders and decoders tuned for latency: no B-frames, keyframes on demand carrying their parameter sets, and live bit-rate changes. Decoders fall back from hardware to software. `DecodeHardware` lends a picture where the hardware left it until the caller releases it, a bounded number at once; one it cannot lend stays with the decoder, which gives it in memory for the same unit.
+**Encode for a stream.** `codec` opens the platform's encoders and decoders tuned for latency: no B-frames, keyframes on demand carrying their parameter sets, and live bit-rate changes. Decoders fall back from hardware to software; on Linux, VAAPI passes a stream it does not decode to NVDEC first. `DecodeHardware` lends a picture where the hardware left it until the caller releases it, a bounded number at once; one it cannot lend, as any of NVDEC's, stays with the decoder, which gives it in memory for the same unit.
 
 **Write or read a file.** `mediafile` writes under a temporary name that becomes the path only when the file is finished, and reads any picture with the same pixels however it is reached. See [Media files](docs/architecture/mediafile.md).
 
@@ -60,7 +60,8 @@ From the repository root, `go tool nsgo check` and `go tool nsgo test` cover eve
 - Pipeline and player tests decode the clips in [`testdata/`](testdata/README.md) headless, through a silent output paced as a device. HLS and DASH fixtures are served by a local HTTP server.
 - Passthrough tests send real AC-3, E-AC-3, DTS, DTS-HD and TrueHD tracks to a mock endpoint and read the bursts back; `internal/audioout`'s test plays a tone on the real device.
 - `codec` and `mediafile` tests round-trip every encoder and decoder the machine opens and compare pixels between hardware and software.
-- `codec`'s hardware frames are also drawn on the machine's GPU, headless, and their samples compared with the stream's. `GOFLAGS=-tags=nsgowindow go tool nsgo test -target macos -run Window ./codec` draws them in a real window, as `-target linux` does; both need the GPU that decodes to be the one that draws.
+- `codec`'s hardware frames are also drawn on the machine's GPU, headless, and their samples compared with the stream's. The GPU that decodes must be the one that draws.
+- `GOFLAGS=-tags=nsgowindow go tool nsgo test -target macos -run Window ./codec` draws them in a real window, as `-target linux` does.
 - With a `-target`, tests run on that platform with the libraries `nsgo-natives.yaml` declares. Pass `-env NSGO_MEDIA_TESTDATA=$PWD/testdata`, and on the iOS simulator `-env NSGO_MEDIA_FFMPEG=<unpacked ios_simulator archive>`.
 - `GOFLAGS=-tags=nsgowindow go tool nsgo test -target macos -run Window ./player` checks the GPU view in a real window. `nsgotest` drives the demo app.
 - `TestMeasurePlayback` and the `codec` latency tests measure on a real machine; see [Performance](docs/architecture/performance.md).
@@ -70,7 +71,7 @@ Still needing manual review on real hardware:
 - A receiver decoding passthrough bursts, a CoreAudio encoded format, E-AC-3's 192 kHz carrier and any device taking the high bit rate.
 - How HDR looks on an iPhone's screen, and HDR on an external SDR display on macOS.
 - `codec`'s hardware frames on Windows and iOS.
-- Encoding on an iPhone; HEVC and AV1 on NVENC, QSV, AMF, Media Foundation and VAAPI in `codec`; `mediafile.Encoders` and variable-rate writing on Windows and Linux.
+- Encoding on an iPhone; HEVC and AV1 on QSV, AMF, Media Foundation and Windows' NVENC in `codec`; `mediafile.Encoders` and variable-rate writing on Windows and Linux.
 - A Developer ID signature and notarization of apps carrying the libraries.
 
 ## Subjects

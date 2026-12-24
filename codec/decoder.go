@@ -45,6 +45,9 @@ type Decoder struct {
 
 	// held counts DecodeHardware's frames, nil when it is off.
 	held *heldFrames
+	// next are the hardware devices not tried yet, for a stream dec's
+	// does not decode.
+	next []string
 	// pending is the error DecodeHardware returned for a picture it could
 	// not hand out, nil for none: the picture is in frame and its unit in
 	// pkt, for the next call with the same unit.
@@ -60,10 +63,20 @@ type Decoder struct {
 }
 
 // NewDecoder opens a low-latency video decoder, preferring the platform's
-// hardware decoder and falling back to software when unavailable. AV1 has
-// no software decoder in the bundled libraries, so it needs hardware that
-// decodes it (see Decoders).
+// hardware decoder and falling back to software when unavailable. On Linux
+// that is VAAPI, then NVIDIA's NVDEC, which also takes over a stream VAAPI
+// turns out not to decode. Decoders lists what this machine has.
 func NewDecoder(cfg DecoderConfig) (*Decoder, error) {
+	var devices []string
+	if !cfg.SoftwareOnly {
+		devices = hardwareDecodeDevices()
+	}
+	return openDecoder(cfg, devices)
+}
+
+// openDecoder opens a decoder on the first of devices that decodes, or in
+// software.
+func openDecoder(cfg DecoderConfig, devices []string) (*Decoder, error) {
 	if cfg.Codec == "" {
 		cfg.Codec = H264
 	}
@@ -77,18 +90,17 @@ func NewDecoder(cfg DecoderConfig) (*Decoder, error) {
 		return nil, err
 	}
 
+	extra := cfg.HardwareFrames
+	if gpuframe.Copies {
+		extra = 0 // held frames keep no surface of the decoder's
+	}
 	var dec *ffmpeg.Decoder
-	var err error
-	if !cfg.SoftwareOnly {
-		if hw := platformHWDecodeDevice(); hw != "" && (cfg.Codec != AV1 || hardwareDecodes(AV1, hw)) {
-			extra := cfg.HardwareFrames
-			if gpuframe.Copies {
-				extra = 0 // held frames keep no surface of the decoder's
-			}
-			dec, err = ffmpeg.NewRawDecoder(cfg.Codec, 1, hw, extra)
-		}
+	for dec == nil && len(devices) > 0 {
+		dec = openHardwareDecoder(cfg.Codec, devices[0], extra)
+		devices = devices[1:]
 	}
 	if dec == nil {
+		var err error
 		dec, err = newSoftwareDecoder(cfg.Codec)
 		if err != nil {
 			return nil, err
@@ -115,6 +127,7 @@ func NewDecoder(cfg DecoderConfig) (*Decoder, error) {
 	d := &Decoder{
 		codec:   cfg.Codec,
 		dec:     dec,
+		next:    devices,
 		pkt:     pkt,
 		frame:   frame,
 		swFrame: swFrame,
@@ -125,6 +138,19 @@ func NewDecoder(cfg DecoderConfig) (*Decoder, error) {
 		d.held = &heldFrames{limit: cfg.HardwareFrames}
 	}
 	return d, nil
+}
+
+// openHardwareDecoder opens codec's decoder on the device hw, whose pool
+// keeps extra surfaces, or gives nil where hw does not decode codec.
+func openHardwareDecoder(codec, hw string, extra int) *ffmpeg.Decoder {
+	if needsSample(codec, hw) && !hardwareDecodes(codec, hw) {
+		return nil
+	}
+	dec, err := ffmpeg.NewRawDecoder(codec, 1, hw, extra)
+	if err != nil {
+		return nil
+	}
+	return dec
 }
 
 func newSoftwareDecoder(codec string) (*ffmpeg.Decoder, error) {
@@ -255,7 +281,56 @@ func (d *Decoder) isPending(unit []byte) bool {
 }
 
 // receive decodes unit into d.frame, and reports whether it gave a picture.
+// Where the hardware device does not take the stream, the platform's next
+// one that does replaces it.
 func (d *Decoder) receive(unit []byte) (bool, error) {
+	ok, err := d.feed(unit)
+	// FFmpeg decodes H.264 and HEVC in memory where the device refuses them;
+	// another device can only take over at a keyframe.
+	refused := err != nil || ok && !d.frame.Hardware() && d.frame.Key()
+	if refused && d.dec.HWDevice != "" && d.nextDevice() {
+		return true, nil
+	}
+	return ok, err
+}
+
+// nextDevice replaces the decoder with one on the first device not tried
+// yet that decodes the unit in d.pkt to NV12 or P010, and puts that picture
+// in d.frame. Without one, it reports false and leaves both as they are.
+func (d *Decoder) nextDevice() bool {
+	for len(d.next) > 0 {
+		hw := d.next[0]
+		d.next = d.next[1:]
+		dec := openHardwareDecoder(d.codec, hw, 0)
+		if dec == nil {
+			continue
+		}
+		f := ffmpeg.NewFrame()
+		took := f != nil && dec.Send(d.pkt) == nil && dec.Receive(f) == nil
+		if took {
+			// Other formats are rare enough to stay as they were, in memory:
+			// DecodeHardware may still hand out what follows them.
+			_, took = gpuframe.Depth(f)
+		}
+		if took {
+			d.frame.Unref()
+			f.MoveTo(d.frame)
+			dec, d.dec = d.dec, dec
+		}
+		if f != nil {
+			f.Free()
+		}
+		dec.Close()
+		if took {
+			return true
+		}
+	}
+	return false
+}
+
+// feed decodes unit into d.frame with the decoder as it is, and reports
+// whether it gave a picture.
+func (d *Decoder) feed(unit []byte) (bool, error) {
 	d.pending = nil
 	if err := d.pkt.SetData(unit); err != nil {
 		return false, err
@@ -385,6 +460,7 @@ func (d *Decoder) fallbackToSoftware() error {
 	}
 	d.dec.Close()
 	d.dec = sw
+	d.next = nil
 	if d.held != nil {
 		d.held.retire()
 	}

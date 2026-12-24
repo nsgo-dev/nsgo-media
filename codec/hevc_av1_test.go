@@ -293,7 +293,7 @@ func roundTrip(t *testing.T, cap codec.Capability, decCaps []codec.Capability) {
 
 	for _, dc := range decCaps {
 		t.Run("decode_"+dc.Name, func(t *testing.T) {
-			dec, err := codec.NewDecoder(codec.DecoderConfig{Codec: cap.Codec, SoftwareOnly: !dc.Hardware})
+			dec, err := codec.NewDecoderOn(codec.DecoderConfig{Codec: cap.Codec}, dc.Name)
 			if err != nil {
 				t.Fatalf("NewDecoder: %v", err)
 			}
@@ -321,7 +321,7 @@ func roundTrip(t *testing.T, cap codec.Capability, decCaps []codec.Capability) {
 
 			// A decoder joining at the forced keyframe after the bit-rate
 			// change shows a picture at once.
-			joined, err := codec.NewDecoder(codec.DecoderConfig{Codec: cap.Codec, SoftwareOnly: !dc.Hardware})
+			joined, err := codec.NewDecoderOn(codec.DecoderConfig{Codec: cap.Codec}, dc.Name)
 			if err != nil {
 				t.Fatalf("NewDecoder: %v", err)
 			}
@@ -394,15 +394,15 @@ func TestDecodeNV12(t *testing.T) {
 				}
 			}
 
-			planes := map[bool][]*codec.Frame{}
+			planes := map[string][]*codec.Frame{}
 			for _, dc := range decCaps {
 				t.Run(dc.Name, func(t *testing.T) {
-					rgbaDec, err := codec.NewDecoder(codec.DecoderConfig{Codec: c, SoftwareOnly: !dc.Hardware})
+					rgbaDec, err := codec.NewDecoderOn(codec.DecoderConfig{Codec: c}, dc.Name)
 					if err != nil {
 						t.Fatalf("NewDecoder: %v", err)
 					}
 					defer rgbaDec.Close()
-					nv12Dec, err := codec.NewDecoder(codec.DecoderConfig{Codec: c, SoftwareOnly: !dc.Hardware})
+					nv12Dec, err := codec.NewDecoderOn(codec.DecoderConfig{Codec: c}, dc.Name)
 					if err != nil {
 						t.Fatalf("NewDecoder: %v", err)
 					}
@@ -427,24 +427,31 @@ func TestDecodeNV12(t *testing.T) {
 						}
 						checkNV12(t, f, w, h)
 						compareNV12RGBA(t, i, f, img)
-						planes[dc.Hardware] = append(planes[dc.Hardware], f)
+						planes[dc.Name] = append(planes[dc.Name], f)
 					}
-					if len(planes[dc.Hardware]) == 0 {
+					if len(planes[dc.Name]) == 0 {
 						t.Fatal("no pictures decoded")
 					}
 				})
 			}
-			hw, sw := planes[true], planes[false]
-			for i := range min(len(hw), len(sw)) {
-				d, n := 0, 0
-				for j := range hw[i].Data {
-					d = max(d, absDiff(hw[i].Data[j], sw[i].Data[j]))
+			// Software is last, where the libraries have it.
+			sw := decCaps[len(decCaps)-1]
+			for _, dc := range decCaps {
+				if sw.Hardware || !dc.Hardware {
+					continue
 				}
-				for j := range hw[i].UV {
-					n = max(n, absDiff(hw[i].UV[j], sw[i].UV[j]))
-				}
-				if d > 2 || n > 2 {
-					t.Errorf("picture %d: hardware and software NV12 differ by up to %d in Y and %d in UV", i, d, n)
+				hw, sw := planes[dc.Name], planes[sw.Name]
+				for i := range min(len(hw), len(sw)) {
+					d, n := 0, 0
+					for j := range hw[i].Data {
+						d = max(d, absDiff(hw[i].Data[j], sw[i].Data[j]))
+					}
+					for j := range hw[i].UV {
+						n = max(n, absDiff(hw[i].UV[j], sw[i].UV[j]))
+					}
+					if d > 0 || n > 0 {
+						t.Errorf("picture %d: %s and software NV12 differ by up to %d in Y and %d in UV", i, dc.Name, d, n)
+					}
 				}
 			}
 		})
@@ -465,7 +472,8 @@ func checkNV12(t *testing.T, f *codec.Frame, w, h int) {
 }
 
 // compareNV12RGBA converts f to RGB and compares it with Decode's picture
-// of the same unit: only rounding and chroma upsampling may differ.
+// of the same unit: only rounding and chroma upsampling may differ. swscale
+// rounds NV12 down by almost 2 levels on x86, more than yuv420p.
 func compareNV12RGBA(t *testing.T, i int, f *codec.Frame, img *image.RGBA) {
 	t.Helper()
 	var sum, n, worst int
@@ -484,7 +492,7 @@ func compareNV12RGBA(t *testing.T, i int, f *codec.Frame, img *image.RGBA) {
 		}
 	}
 	mean := float64(sum) / float64(n)
-	if mean > 2 || worst > 24 {
+	if mean > 2.5 || worst > 24 {
 		t.Errorf("unit %d: NV12 differs from RGBA by %.2f on average, %d at most", i, mean, worst)
 	}
 }

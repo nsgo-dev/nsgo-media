@@ -17,7 +17,7 @@ type Decoder struct {
 
 // NewDecoder opens a decoder for par's codec, with threads threads (0 for
 // FFmpeg's choice) and, when hwDevice names one, on that hardware device
-// type ("videotoolbox", "d3d11va", "vaapi"), whose pool keeps extraHW
+// type ("videotoolbox", "d3d11va", "vaapi", "cuda"), whose pool keeps extraHW
 // surfaces beyond what decoding needs for frames the caller holds. It
 // fails when the codec has no decoder or the device cannot be made for it.
 func NewDecoder(par *CodecParameters, tb Rational, threads int, hwDevice string, extraHW int) (*Decoder, error) {
@@ -61,7 +61,7 @@ func NewDecoder(par *CodecParameters, tb Rational, threads int, hwDevice string,
 
 // NewRawDecoder opens a low-latency decoder by codec name (such as "h264")
 // without container parameters, for raw access-unit streams. When hwDevice
-// names a hardware device type ("videotoolbox", "d3d11va", "vaapi"), it
+// names a hardware device type ("videotoolbox", "d3d11va", "vaapi", "cuda"), it
 // opens on that device, whose pool keeps extraHW surfaces beyond what
 // decoding needs for frames the caller holds.
 func NewRawDecoder(codecName string, threads int, hwDevice string, extraHW int) (*Decoder, error) {

@@ -14,7 +14,8 @@ var (
 	// ErrNotHardware is what DecodeHardware's error wraps when a unit's
 	// picture is not in hardware memory a GPU can import: the decoder is
 	// or just became a software one, the stream is one its hardware does
-	// not take, or the platform would not share the picture.
+	// not take, or the platform would not share the picture, as NVDEC's on
+	// Linux never is.
 	ErrNotHardware = errors.New("codec: the picture is not a hardware frame")
 
 	// ErrFramesHeld is what DecodeHardware returns while the caller holds
