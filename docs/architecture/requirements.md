@@ -20,7 +20,7 @@ Targets: macOS, Windows and Linux on arm64 and x64, and iOS as its row says.
 
 | Area | Included |
 | --- | --- |
-| Sources | Local files and HTTP(S) URLs with the headers the app gives, such as `Referer`, `User-Agent` and `Cookie`, in any container and codec the bundled FFmpeg decodes; a separate audio source played with a source's picture, as DASH serves them |
+| Sources | Local files and HTTP(S) URLs with the headers the app gives, such as `Referer`, `User-Agent` and `Cookie`, and through its own HTTP client if it gives one, in any container and codec the bundled FFmpeg decodes; a separate audio source played with a source's picture, as DASH serves them |
 | Information | Duration, tracks (video, audio, subtitle) with their codecs and languages, picture size and rotation, container metadata, chapters |
 | Playback | Play, pause, stop; seek to a time, fast to a keyframe or exact to a frame; step one frame forward or backward while paused; a snapshot of the frame showing; rate from 0.25× to 4× with the pitch kept; loop |
 | Sound | Volume, mute, choosing the audio track; output on the system's default device |

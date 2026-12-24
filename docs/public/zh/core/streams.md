@@ -3,7 +3,7 @@ title: HLS 和 DASH
 description: 播放点播和直播的自适应流，由带宽或应用选择清晰度。
 ---
 
-`Open` 像播放文件一样播放 HLS 或 DASH 清单，按媒体类型或扩展名识别。它的播放列表、分片和密钥都在 Go 中读取，并带上 `player.Headers` 给出的请求头。
+`Open` 像播放文件一样播放 HLS 或 DASH 清单，按媒体类型或扩展名识别。它的播放列表、分片和密钥都在 Go 中读取，并带上 `player.Headers` 给出的请求头，经过 [`player.HTTPClient`](../playback/#使用自己的-http-客户端) 给出的客户端。
 
 ```go
 p.Open("https://cdn.example/live/index.m3u8")

@@ -28,9 +28,29 @@ p.Open("https://cdn.example/movie.mp4",
 ```
 
 - `player.Headers(h)` sends `h` with every HTTP request for the source, such as the `Referer`, `User-Agent` and `Cookie` a CDN asks for.
-- `player.ExternalAudio(source, h)` plays the audio of another source with the picture, as DASH sites serve them apart. Its audio tracks follow the source's, marked `External`, and its first plays. Seeking, rate, pausing and stepping move both sources together.
+- `player.HTTPClient(c)` sends those requests through `c`, an `*http.Client` of the app's ([below](#your-own-http-client)).
+- `player.ExternalAudio(source, h)` plays the audio of another source with the picture, as DASH sites serve them apart. Its audio tracks follow the source's, marked `External`, and its first plays. Seeking, rate, pausing and stepping move both sources together. The other source must be a media file, not an HLS or DASH manifest.
 
 Once open, `p.Info()` gives the duration, the container's format, bit rate and metadata, the tracks with their codecs, languages and picture sizes, and the chapters.
+
+### Your own HTTP client
+
+By default requests go through a client of the core's, which follows the proxy environment variables. Give `Open` your own to apply a proxy, certificates or cookies:
+
+```go
+client := &http.Client{Transport: &http.Transport{
+	Proxy:                 appProxy, // func(*http.Request) (*url.URL, error)
+	ResponseHeaderTimeout: 15 * time.Second,
+}}
+p.Open("https://cdn.example/live/index.m3u8", player.HTTPClient(client))
+```
+
+It carries every request for that source and its `ExternalAudio`: files, playlists, segments and keys. The next `Open` needs the option again. Subtitle files are read from disk, so download one through your client before `AddSubtitles`.
+
+- **Yours**: the client's `Transport`, `Jar` and `CheckRedirect`, so proxies, connections, cookies and redirects. The player calls them from its own goroutines, several at once, and never changes or closes the client.
+- **The core's**: the source's headers and byte ranges on each request. It does not repeat a failed request: a file's fails the player, while an HLS or DASH stream may go on with its next segment.
+- **Timeouts**: the client's `Timeout` does not apply, because it would cut off a stream still being read. Limit connecting and waiting for an answer in the `Transport`, as above; without a limit there, a server that never answers keeps the player `Opening` or `Buffering` until `Close`.
+- **Canceling**: `Close` cancels the requests' context and waits for them, so a `RoundTripper` of your own must stop when it is canceled. A seek drops the response it leaves and asks for the new position.
 
 ## Commands
 

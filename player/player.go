@@ -244,6 +244,7 @@ type OpenOption func(*openConfig)
 
 type openConfig struct {
 	header http.Header
+	client *http.Client
 	audio  *pipeline.Source
 }
 
@@ -251,6 +252,23 @@ type openConfig struct {
 // Referer, User-Agent and Cookie a CDN asks for.
 func Headers(h http.Header) OpenOption {
 	return func(c *openConfig) { c.header = h }
+}
+
+// HTTPClient has every HTTP request for the source go through c, and those
+// for ExternalAudio's: playlists, segments and keys too. It is how an app
+// applies a proxy, certificates or cookies of its own. Without it, or with
+// nil, requests go through a client of the core's, which follows the
+// proxy environment variables.
+//
+// Open copies c, and never changes or closes it. Its Transport, Jar and
+// CheckRedirect apply, from the player's goroutines and several at once,
+// but not its Timeout, which would end a stream still being read: limit
+// connecting and waiting for an answer in the Transport, such as with
+// http.Transport's ResponseHeaderTimeout. The Transport must end a request
+// and the reading of its body as the request's context is canceled, as
+// Close waits for both.
+func HTTPClient(c *http.Client) OpenOption {
+	return func(cfg *openConfig) { cfg.client = c }
 }
 
 // ExternalAudio plays the audio of source, a file path or an http(s) URL
@@ -270,6 +288,14 @@ func (p *Player) Open(source string, opts ...OpenOption) {
 	var cfg openConfig
 	for _, o := range opts {
 		o(&cfg)
+	}
+	if cfg.client != nil {
+		// The app may change its client once Open returned.
+		c := *cfg.client
+		cfg.client = &c
+	}
+	if cfg.audio != nil {
+		cfg.audio.Client = cfg.client
 	}
 	p.closePipeline()
 	p.seq++
@@ -305,7 +331,7 @@ func (p *Player) Open(source string, opts ...OpenOption) {
 	pl.SetAudioOnly(p.background)
 	p.holdSession()
 	go func() {
-		info, err := pl.OpenSources(pipeline.Source{Location: source, Header: cfg.header}, cfg.audio)
+		info, err := pl.OpenSources(pipeline.Source{Location: source, Header: cfg.header, Client: cfg.client}, cfg.audio)
 		p.cx.Post(func() {
 			if seq != p.seq {
 				go pl.Close()

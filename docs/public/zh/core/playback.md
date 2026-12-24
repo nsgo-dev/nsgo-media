@@ -28,9 +28,29 @@ p.Open("https://cdn.example/movie.mp4",
 ```
 
 - `player.Headers(h)` 在该媒体源的每个 HTTP 请求里带上 `h`，比如 CDN 要求的 `Referer`、`User-Agent` 和 `Cookie`。
-- `player.ExternalAudio(source, h)` 把另一个媒体源的音频和画面一起播放，就像 DASH 站点把它们分开提供那样。它的音轨排在媒体源的音轨之后，标记为 `External`，默认播放第一条。跳转、变速、暂停和逐帧会同时作用于两个媒体源。
+- `player.HTTPClient(c)` 让这些请求都经过应用自己的 `*http.Client` `c`（见[下文](#使用自己的-http-客户端)）。
+- `player.ExternalAudio(source, h)` 把另一个媒体源的音频和画面一起播放，就像 DASH 站点把它们分开提供那样。它的音轨排在媒体源的音轨之后，标记为 `External`，默认播放第一条。跳转、变速、暂停和逐帧会同时作用于两个媒体源。另一个媒体源必须是媒体文件，不能是 HLS 或 DASH 清单。
 
 打开之后，`p.Info()` 给出时长、容器格式、码率和元数据，带编码、语言和画面尺寸的轨道列表，以及章节。
+
+### 使用自己的 HTTP 客户端
+
+默认情况下，请求经过内核自己的客户端，它遵循代理环境变量。要使用自己的代理、证书或 Cookie，把你的客户端交给 `Open`：
+
+```go
+client := &http.Client{Transport: &http.Transport{
+	Proxy:                 appProxy, // func(*http.Request) (*url.URL, error)
+	ResponseHeaderTimeout: 15 * time.Second,
+}}
+p.Open("https://cdn.example/live/index.m3u8", player.HTTPClient(client))
+```
+
+该媒体源及其 `ExternalAudio` 的每个请求都经过它：文件、播放列表、分片和密钥。下一次 `Open` 需要再次传入这个选项。字幕文件从磁盘读取，所以先用你的客户端下载，再调用 `AddSubtitles`。
+
+- **由你决定**：客户端的 `Transport`、`Jar` 和 `CheckRedirect`，也就是代理、连接、Cookie 和重定向。播放器在自己的 goroutine 上调用它们，可能同时有多个，并且从不修改或关闭这个客户端。
+- **由内核负责**：每个请求里媒体源的请求头和字节范围。它不会重试失败的请求：文件的请求失败会让播放器失败，HLS 或 DASH 流则可能从下一个分片继续。
+- **超时**：客户端的 `Timeout` 不生效，因为它会切断还在读取的流。请像上面那样在 `Transport` 里限制连接和等待响应的时间；如果没有限制，遇到从不响应的服务器，播放器会一直处于 `Opening` 或 `Buffering`，直到 `Close`。
+- **取消**：`Close` 会取消这些请求的 context 并等它们结束，所以你自己的 `RoundTripper` 必须在 context 取消时停下。跳转会丢弃原来的响应，再请求新的位置。
 
 ## 命令
 

@@ -97,7 +97,10 @@ type bitmapFile struct {
 // stream per language.
 func openBitmapFiles(path string, offset time.Duration) ([]*bitmapFile, []Track, error) {
 	var interrupt atomic.Bool
-	in, err := ffmpeg.OpenInput(path, nil, &interrupt, ffmpeg.InputOptions{})
+	in, err := ffmpeg.OpenInput(path, nil, &interrupt, ffmpeg.InputOptions{
+		// Only a file: no protocol of FFmpeg's own reaches the network.
+		Options: map[string]string{"protocol_whitelist": "file"},
+	})
 	if err != nil {
 		return nil, nil, err
 	}

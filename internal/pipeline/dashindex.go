@@ -147,7 +147,7 @@ func (a *adaptiveStream) readIndex(f dashFile) *indexedFile {
 
 // readRange reads the bytes of url from off to end.
 func (a *adaptiveStream) readRange(url string, off, end int64) ([]byte, *segmentSource, error) {
-	src, err := newSegmentSource(a.ctx, url, a.header, off, end, new(bandwidth))
+	src, err := newSegmentSource(a.ctx, a.client, url, a.header, off, end, new(bandwidth))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -500,7 +500,7 @@ func (a *adaptiveStream) openSegment(name string) (ffmpeg.Source, error) {
 		return nil, fmt.Errorf("dash: no segment %q", name)
 	}
 	s := x.segments[n-1]
-	return newSegmentSource(a.ctx, x.url, a.header, s.off, s.end, &a.bw)
+	return newSegmentSource(a.ctx, a.client, x.url, a.header, s.off, s.end, &a.bw)
 }
 
 // prepareDASH readies the DASH demuxer d for a seek. The demuxer turns off
@@ -598,7 +598,7 @@ func (s *fileSource) Seek(off int64, whence int) (int64, error) {
 	if err == nil || whence != io.SeekStart || off < 0 {
 		return at, err
 	}
-	src, err := newSegmentSource(s.a.ctx, s.url, s.a.header, off, 0, &s.a.bw)
+	src, err := newSegmentSource(s.a.ctx, s.a.client, s.url, s.a.header, off, 0, &s.a.bw)
 	if err != nil {
 		return 0, err
 	}

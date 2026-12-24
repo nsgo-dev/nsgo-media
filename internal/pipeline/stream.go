@@ -94,7 +94,8 @@ var demuxerOptions = map[string]map[string]string{
 // measures how fast its segments arrive.
 type adaptiveStream struct {
 	ctx    context.Context
-	kind   string      // "hls" or "dash"
+	kind   string // "hls" or "dash"
+	client *http.Client
 	header http.Header // what every request sends
 	// live is set once a manifest shows a stream without an end.
 	live atomic.Bool
@@ -106,8 +107,8 @@ type adaptiveStream struct {
 	unindexed bool
 }
 
-func newAdaptiveStream(ctx context.Context, kind string, header http.Header) *adaptiveStream {
-	return &adaptiveStream{ctx: ctx, kind: kind, header: header.Clone()}
+func newAdaptiveStream(ctx context.Context, client *http.Client, kind string, header http.Header) *adaptiveStream {
+	return &adaptiveStream{ctx: ctx, client: client, kind: kind, header: header.Clone()}
 }
 
 // manifest reads a manifest's body and rewrites its references against
@@ -162,7 +163,7 @@ func (a *adaptiveStream) open(name string, opts map[string]string) (ffmpeg.Sourc
 	}
 	off, _ := strconv.ParseInt(opts["offset"], 10, 64)
 	end, _ := strconv.ParseInt(opts["end_offset"], 10, 64)
-	seg, err := newSegmentSource(a.ctx, u, a.header, max(off, 0), end, &a.bw)
+	seg, err := newSegmentSource(a.ctx, a.client, u, a.header, max(off, 0), end, &a.bw)
 	if err != nil {
 		return nil, err
 	}
@@ -297,7 +298,7 @@ type segmentSource struct {
 
 // newSegmentSource starts a GET of url from off, up to end when above 0,
 // and returns once the response's headers arrived.
-func newSegmentSource(ctx context.Context, url string, header http.Header, off, end int64, bw *bandwidth) (*segmentSource, error) {
+func newSegmentSource(ctx context.Context, client *http.Client, url string, header http.Header, off, end int64, bw *bandwidth) (*segmentSource, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -316,7 +317,7 @@ func newSegmentSource(ctx context.Context, url string, header http.Header, off, 
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", off))
 	}
 	started := time.Now()
-	resp, err := httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		cancel()
 		return nil, err

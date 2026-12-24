@@ -111,6 +111,13 @@ func singleFileServer(t *testing.T, l dashLayout, pad int) string {
 	if l.segmented {
 		return streamServer(t, nil).URL + "/dash/manifest.mpd"
 	}
+	return streamServer(t, singleFiles(t, l, pad)).URL + "/one/manifest.mpd"
+}
+
+// singleFiles serves dash/ as single files laid out as l, with their
+// manifest at /one/manifest.mpd.
+func singleFiles(t *testing.T, l dashLayout, pad int) map[string]http.HandlerFunc {
+	t.Helper()
 	var m strings.Builder
 	m.WriteString(`<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT6S" minBufferTime="PT2S"><Period>`)
 	handlers := map[string]http.HandlerFunc{}
@@ -136,7 +143,7 @@ func singleFileServer(t *testing.T, l dashLayout, pad int) string {
 	}
 	m.WriteString(`</AdaptationSet></Period></MPD>`)
 	handlers["/one/manifest.mpd"] = func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, m.String()) }
-	return streamServer(t, handlers).URL + "/one/manifest.mpd"
+	return handlers
 }
 
 // landsAt waits for a seek's first frame, which must be the one at want,
@@ -487,7 +494,7 @@ func TestFileSourceHidesIndexes(t *testing.T) {
 	srv := streamServer(t, map[string]http.HandlerFunc{"/v.mp4": func(w http.ResponseWriter, r *http.Request) {
 		http.ServeContent(w, r, "v.mp4", time.Time{}, bytes.NewReader(data))
 	}})
-	a := newAdaptiveStream(t.Context(), "dash", nil)
+	a := newAdaptiveStream(t.Context(), httpClient, "dash", nil)
 	a.unindexed = true
 	src, err := a.open(mapURL(srv.URL+"/v.mp4"), nil)
 	if err != nil {

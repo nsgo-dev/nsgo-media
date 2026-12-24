@@ -3,7 +3,7 @@ title: HLS and DASH
 description: Play adaptive streams on demand and live, and let the bandwidth or the app choose the quality.
 ---
 
-`Open` plays an HLS or DASH manifest as it plays a file, known by its media type or extension. Its playlists, segments and keys are read in Go, with the headers `player.Headers` gives.
+`Open` plays an HLS or DASH manifest as it plays a file, known by its media type or extension. Its playlists, segments and keys are read in Go, with the headers `player.Headers` gives and through the client [`player.HTTPClient`](../playback/#your-own-http-client) gives.
 
 ```go
 p.Open("https://cdn.example/live/index.m3u8")

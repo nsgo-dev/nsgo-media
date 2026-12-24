@@ -15,7 +15,7 @@ NSGo's `core.Video` hands a source to each platform's own player. Formats differ
 
 ## What the core does
 
-- **Sources**: local files and HTTP(S) URLs with the headers the app gives, in any container and codec the bundled FFmpeg decodes, and a separate audio source played with a source's picture, as DASH serves them.
+- **Sources**: local files and HTTP(S) URLs with the headers and through the HTTP client the app gives, in any container and codec the bundled FFmpeg decodes, and a separate audio source played with a source's picture, as DASH serves them.
 - **Playback**: play, pause, stop, fast and exact seeking, stepping one frame forward or backward, rates from 0.25× to 4× with the pitch kept, looping and snapshots.
 - **Sound**: volume, mute and the audio track, on the system's default device, and passthrough of AC-3, E-AC-3, DTS, DTS-HD and TrueHD to a receiver.
 - **Picture**: a view that draws the frame with contain, cover or fill, follows the stream's rotation, handles HDR10 and HLG (native HDR on Windows, Linux, macOS and iOS HDR displays, tone-mapped to SDR otherwise) and lets app views draw above it.

@@ -22,6 +22,36 @@ var httpClient = &http.Client{Transport: func() *http.Transport {
 	return t
 }()}
 
+// clientFor is the client a source's requests go through: httpClient when
+// c is nil, else a copy of c, which stays the caller's.
+func clientFor(c *http.Client) *http.Client {
+	if c == nil {
+		return httpClient
+	}
+	own := *c
+	// Timeout counts reading the body, which goes on for as long as the
+	// source plays.
+	own.Timeout = 0
+	if own.Transport == nil {
+		own.Transport = http.DefaultTransport
+	}
+	own.Transport = answeredTransport{own.Transport}
+	return &own
+}
+
+// answeredTransport names the request a response answers, which only
+// http.Transport is sure to do: manifests resolve their references against
+// its URL.
+type answeredTransport struct{ http.RoundTripper }
+
+func (t answeredTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.RoundTripper.RoundTrip(req)
+	if resp != nil && resp.Request == nil {
+		resp.Request = req
+	}
+	return resp, err
+}
+
 // httpSource reads an HTTP(S) resource for FFmpeg, as one ranged GET from
 // the position read, and another after a seek moves away from it. Every
 // request sends header.
@@ -44,8 +74,8 @@ type httpSource struct {
 	finalURL    string
 }
 
-func newHTTPSource(ctx context.Context, url string, header http.Header) (*httpSource, error) {
-	s := &httpSource{ctx: ctx, client: httpClient, url: url, header: header.Clone(), size: -1}
+func newHTTPSource(ctx context.Context, client *http.Client, url string, header http.Header) (*httpSource, error) {
+	s := &httpSource{ctx: ctx, client: client, url: url, header: header.Clone(), size: -1}
 	if err := s.open(0); err != nil {
 		return nil, err
 	}

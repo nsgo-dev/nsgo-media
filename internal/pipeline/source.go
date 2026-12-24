@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"maps"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -8,11 +9,13 @@ import (
 	"github.com/nsgo-dev/nsgo-media/internal/ffmpeg"
 )
 
-// Source is what a pipeline reads: a file path or an HTTP(S) URL, and
-// the headers every HTTP request for it sends.
+// Source is what a pipeline reads: a file path or an HTTP(S) URL, the
+// headers every HTTP request for it sends, and the client they go
+// through, nil for the default one.
 type Source struct {
 	Location string
 	Header   http.Header
+	Client   *http.Client
 }
 
 // input is one opened source and its demuxer's state. The first input is
@@ -49,7 +52,8 @@ func (p *Pipeline) open(src Source, base int) (*input, error) {
 	var opts ffmpeg.InputOptions
 	name := src.Location
 	if isURL(src.Location) {
-		h, err := newHTTPSource(p.ctx, src.Location, src.Header)
+		client := clientFor(src.Client)
+		h, err := newHTTPSource(p.ctx, client, src.Location, src.Header)
 		if err != nil {
 			if p.closing.Load() {
 				return nil, errClosed
@@ -58,7 +62,7 @@ func (p *Pipeline) open(src Source, base int) (*input, error) {
 		}
 		if kind := manifestKind(h.finalURL, h.contentType); kind != "" && base == 0 {
 			// An HLS or DASH manifest: its demuxer opens the rest in Go.
-			a := newAdaptiveStream(p.ctx, kind, src.Header)
+			a := newAdaptiveStream(p.ctx, client, kind, src.Header)
 			m, err := a.manifest(h, h.finalURL)
 			h.Close()
 			if err != nil {
@@ -66,9 +70,17 @@ func (p *Pipeline) open(src Source, base int) (*input, error) {
 			}
 			p.adaptive = a
 			source, name = m, mapURL(h.finalURL)
-			opts = ffmpeg.InputOptions{Format: kind, Options: demuxerOptions[kind], Open: a.open}
+			opts = ffmpeg.InputOptions{Format: kind, Options: maps.Clone(demuxerOptions[kind]), Open: a.open}
 		} else {
 			d.http, source = h, h
+		}
+		if src.Client != nil {
+			// What a demuxer opens by itself would go around the client,
+			// where the FFmpeg loaded has network protocols: allow none.
+			if opts.Options == nil {
+				opts.Options = map[string]string{}
+			}
+			opts.Options["protocol_whitelist"] = "none"
 		}
 	}
 	in, err := ffmpeg.OpenInput(name, source, &d.interrupt, opts)

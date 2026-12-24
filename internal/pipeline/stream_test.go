@@ -138,7 +138,7 @@ func TestDecryptSource(t *testing.T) {
 	cipher.NewCBCEncrypter(block, iv).CryptBlocks(enc, padded)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(enc) }))
 	defer srv.Close()
-	seg, err := newSegmentSource(context.Background(), srv.URL+"/s.ts", nil, 0, 0, new(bandwidth))
+	seg, err := newSegmentSource(context.Background(), httpClient, srv.URL+"/s.ts", nil, 0, 0, new(bandwidth))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -583,4 +584,78 @@ func TestPlayerPassesHBR(t *testing.T) {
 		t.Fatalf("output %+v", o)
 	}
 	p.Close()
+}
+
+// viaTransport marks the requests it carries.
+type viaTransport struct {
+	name string
+	n    atomic.Int32
+}
+
+func (v *viaTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	v.n.Add(1)
+	r = r.Clone(r.Context())
+	r.Header.Set("X-Via", v.name)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// Players opened with clients of their own, and one without, send every
+// request through theirs alone.
+func TestPlayersKeepTheirHTTPClients(t *testing.T) {
+	var mu sync.Mutex
+	got := map[string]int{} // requests by "client folder"
+	files := http.FileServer(http.Dir(testdata()))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		folder := strings.SplitN(r.URL.Path, "/", 3)[1]
+		mu.Lock()
+		got[r.Header.Get("X-Via")+" "+folder]++
+		mu.Unlock()
+		http.StripPrefix("/"+folder, files).ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	one, two := &viaTransport{name: "one"}, &viaTransport{name: "two"}
+	clients := []*http.Client{{Transport: one, Timeout: time.Millisecond}, {Transport: two}}
+	ps := make([]*Player, 3)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		for i := range ps {
+			ps[i] = New(cx)
+			ps[i].openOutput = silent
+		}
+		ps[0].Open(srv.URL+"/a/dash-video.mp4", ExternalAudio(srv.URL+"/a/dash-audio.m4a", nil), HTTPClient(clients[0]))
+		ps[1].Open(srv.URL+"/b/hls-aes/index.m3u8", HTTPClient(clients[1]))
+		ps[2].Open(srv.URL+"/c/av.mkv", HTTPClient(nil))
+		for _, p := range ps {
+			p.Play()
+		}
+		return View{Player: ps[0]}
+	})
+	play(t, app, 10*time.Second, func() bool {
+		for i, p := range ps {
+			if p.State() == Failed {
+				t.Fatalf("player %d: %v", i, p.Err())
+			}
+			if p.State() != Ended {
+				return false
+			}
+		}
+		return true
+	})
+	// The client is the source's, not the player's.
+	before := two.n.Load()
+	ps[1].Open(srv.URL + "/d/av.mkv")
+	play(t, app, 5*time.Second, func() bool { return ps[1].Info() != nil })
+	for _, p := range ps {
+		p.Close()
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 4 || got["one a"] != int(one.n.Load()) || got["two b"] != int(before) || got[" c"] == 0 || got[" d"] == 0 {
+		t.Errorf("the server got %v; the clients sent %d and %d", got, one.n.Load(), before)
+	}
+	if two.n.Load() != before {
+		t.Error("a source without a client went through the one before's")
+	}
+	if clients[0].Transport != one || clients[0].Timeout != time.Millisecond {
+		t.Errorf("the app's client changed: %+v", clients[0])
+	}
 }

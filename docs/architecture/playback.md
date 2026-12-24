@@ -8,6 +8,8 @@ How a `player.Player` turns a source into sound and a picture, in `player`, `int
 
 - Files go through FFmpeg's file protocol. HTTP(S) is read in Go through a custom `AVIOContext`, with ranged GETs sending the source's headers, so no TLS library is linked.
 - An HLS or DASH manifest opens FFmpeg's demuxer for it, whose playlists, segments and keys Go opens with the same headers ([adaptive streams](ffmpeg.md#adaptive-streams)). Each segment downloads ahead of the demuxer into a bounded buffer, timed for the bandwidth estimate.
+- An app's own HTTP client carries every request of its source. The core uses a copy without `Timeout`, which would end a body still being read.
+- A source with such a client allows FFmpeg no protocol of its own, so nothing goes around the client. FFmpeg would open only a manifest given as external audio by itself, which fails there.
 - An external audio source, as DASH serves one, is a second input on the same timeline with its own demuxer, feeding only the audio queue. Each demuxer carries out every seek; the buffered range is the lesser of the inputs.
 - Decoders for the chosen tracks start, video on the platform's hardware device first.
 
