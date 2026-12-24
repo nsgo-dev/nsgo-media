@@ -89,7 +89,9 @@ func TestSeekAfterInterruptedRead(t *testing.T) {
 					t.Fatalf("the interrupted read gave %v, want ErrExit", err)
 				}
 				interrupt.Store(false)
-				in.ClearInterrupt()
+				if !in.ClearInterrupt() || in.ClearInterrupt() {
+					t.Error("ClearInterrupt does not report the interrupt once")
+				}
 				if err := in.Format.Seek(-1, -1<<63, to.Microseconds(), to.Microseconds(), 0); err != nil {
 					t.Fatalf("seek to %v: %v", to, err)
 				}
@@ -109,7 +111,9 @@ func TestSeekAfterInterruptedRead(t *testing.T) {
 		if _, _, err := readToEnd(t, in); err == nil || IsEOF(err) {
 			t.Fatalf("the broken read gave %v", err)
 		}
-		in.ClearInterrupt()
+		if in.ClearInterrupt() {
+			t.Error("ClearInterrupt reports an interrupt for a read error")
+		}
 		in.Format.Seek(-1, -1<<63, 0, 0, 0)
 		if _, _, err := readToEnd(t, in); err == nil || IsEOF(err) || errors.Is(err, ErrExit) || in.ReadErr() != broken {
 			t.Errorf("after the seek: %v, reader's %v, want the read error", err, in.ReadErr())

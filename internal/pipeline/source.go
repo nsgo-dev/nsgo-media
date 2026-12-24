@@ -29,11 +29,16 @@ type input struct {
 	eof      bool
 	hold     bool          // a history fill finished, or needs no sound
 	buffered time.Duration // the latest timestamp demuxed
+
+	// The demuxer's own, for prepareDASH: a read ended or failed since
+	// the streams last started, and the tracks it last read for.
+	broken       bool
+	video, audio int
 }
 
 // open opens src as an input of p, which Close interrupts and frees.
 func (p *Pipeline) open(src Source, base int) (*input, error) {
-	d := &input{base: base}
+	d := &input{base: base, video: -1, audio: -1}
 	p.mu.Lock()
 	p.inputs = append(p.inputs, d)
 	p.mu.Unlock()

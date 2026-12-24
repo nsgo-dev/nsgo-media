@@ -97,7 +97,7 @@ func TestRewriteDASH(t *testing.T) {
     </AdaptationSet>
   </Period>
 </MPD>`
-	out, live, err := rewriteDASH([]byte(in), "https://example.com/m/manifest.mpd")
+	out, live, _, err := rewriteDASH([]byte(in), "https://example.com/m/manifest.mpd")
 	if err != nil {
 		t.Fatal(err)
 	}

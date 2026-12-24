@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -52,6 +54,18 @@ type ioState struct {
 	err       error // the last read error that was not EOF
 	open      Opener
 	children  map[unsafe.Pointer]uintptr // the AVIOContexts open opened, to their states
+	// stopped, an input's and its children's, is set once interrupt
+	// refused one of them.
+	stopped *atomic.Bool
+}
+
+// refuse reports the interrupt raised, for a callback to give up.
+func (st *ioState) refuse() bool {
+	if !st.interrupt.Load() {
+		return false
+	}
+	st.stopped.Store(true)
+	return true
 }
 
 var (
@@ -75,7 +89,7 @@ func makeCallbacks() {
 		if st == nil {
 			return errCode(ErrExit)
 		}
-		if st.interrupt.Load() {
+		if st.refuse() {
 			return errCode(ErrExit)
 		}
 		n, err := st.src.Read(unsafe.Slice((*byte)(buf), int(int32(size))))
@@ -109,7 +123,7 @@ func makeCallbacks() {
 	})
 	interruptCB = purego.NewCallback(func(opaque uintptr) uintptr {
 		st := ioState_(opaque)
-		if st == nil || st.interrupt.Load() {
+		if st == nil || st.refuse() {
 			return 1
 		}
 		return 0
@@ -119,7 +133,7 @@ func makeCallbacks() {
 	ioOpenCB = purego.NewCallback(func(s, pbOut, url unsafe.Pointer, flags int32, options unsafe.Pointer) uintptr {
 		id := *(*uintptr)(at(s, offAVFormatContextOpaque))
 		st := ioState_(id)
-		if st == nil || st.open == nil || st.interrupt.Load() {
+		if st == nil || st.open == nil || st.refuse() {
 			return errCode(ErrExit)
 		}
 		var opts map[string]string
@@ -128,12 +142,12 @@ func makeCallbacks() {
 		}
 		src, err := st.open(gostring(url), opts)
 		if err != nil {
-			if st.interrupt.Load() {
+			if st.refuse() {
 				return errCode(ErrExit)
 			}
 			return errCode(Error(-5)) // AVERROR(EIO)
 		}
-		pb, cid := newIOContext(src, st.interrupt)
+		pb, cid := newIOContext(src, st)
 		if pb == nil {
 			closeSource(src)
 			return errCode(Error(-12)) // AVERROR(ENOMEM)
@@ -164,12 +178,13 @@ func makeCallbacks() {
 
 const ioBufferSize = 1 << 16
 
-// newIOContext makes an AVIOContext reading src, and its state.
-func newIOContext(src Source, interrupt *atomic.Bool) (unsafe.Pointer, uintptr) {
+// newIOContext makes an AVIOContext reading src for the input of parent,
+// and its state.
+func newIOContext(src Source, parent *ioState) (unsafe.Pointer, uintptr) {
 	ioMu.Lock()
 	ioNext++
 	id := ioNext
-	ioStates[id] = &ioState{src: src, interrupt: interrupt}
+	ioStates[id] = &ioState{src: src, interrupt: parent.interrupt, stopped: parent.stopped}
 	ioMu.Unlock()
 	buf := avMalloc(ioBufferSize)
 	pb := avioAllocContext(buf, ioBufferSize, 0, id, readCB, 0, seekCB)
@@ -242,7 +257,7 @@ func OpenInput(url string, src Source, interrupt *atomic.Bool, o InputOptions) (
 	ioMu.Lock()
 	ioNext++
 	in := &Input{id: ioNext}
-	st := &ioState{src: src, interrupt: interrupt, open: o.Open, children: map[unsafe.Pointer]uintptr{}}
+	st := &ioState{src: src, interrupt: interrupt, open: o.Open, children: map[unsafe.Pointer]uintptr{}, stopped: new(atomic.Bool)}
 	ioStates[in.id] = st
 	ioMu.Unlock()
 
@@ -317,14 +332,37 @@ func (in *Input) ReadErr() error {
 // that made it stop. FFmpeg keeps a failed read's error in the I/O context
 // even across a seek, and returns it in place of the next end of the file.
 // It also takes the read for the end of the file, where a seek a short way
-// forward finds nothing. Any other error stays.
-func (in *Input) ClearInterrupt() {
-	pb := pp(in.Format.p(), offAVFormatContextPb)
+// forward finds nothing. Any other error stays. It reports whether the
+// interrupt stopped anything since the last call: a demuxer that reads
+// through others, as DASH's does, may be left within a packet.
+func (in *Input) ClearInterrupt() (stopped bool) {
+	clearInterrupt(pp(in.Format.p(), offAVFormatContextPb))
+	ioMu.Lock()
+	defer ioMu.Unlock()
+	st := ioStates[in.id]
+	for pb := range st.children {
+		clearInterrupt(pb)
+	}
+	return st.stopped.Swap(false)
+}
+
+func clearInterrupt(pb unsafe.Pointer) {
 	if pb == nil || Error(i32(pb, offAVIOContextError)) != ErrExit {
 		return
 	}
 	*(*int32)(at(pb, offAVIOContextError)) = 0
 	*(*int32)(at(pb, offAVIOContextEofReached)) = 0
+}
+
+// RewindOpened moves the resources the demuxer opened and has yet to close
+// back to their start, where their Sources can.
+func (in *Input) RewindOpened() {
+	ioMu.Lock()
+	children := slices.Collect(maps.Keys(ioStates[in.id].children))
+	ioMu.Unlock()
+	for _, pb := range children {
+		avioSeek(pb, 0, io.SeekStart)
+	}
 }
 
 // Close closes the demuxer and the custom I/O.

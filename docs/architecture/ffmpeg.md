@@ -50,7 +50,11 @@ Libraries linked statically into FFmpeg's, each with its license shipped beside 
 
 The HLS and DASH demuxers open playlists, segments and keys themselves, and only by URLs of a protocol FFmpeg has. So the core gives FFmpeg every HTTP(S) URL as a path under `/nsgo-media/`, which FFmpeg takes for a file, and its `io_open` and `io_close2` hand each one back to Go.
 
-Go rewrites every manifest it serves so that absolute and root-relative references are such paths, downloads segments with their byte ranges, decrypts AES-128 and measures the bandwidth. Libraries without libxml2, such as Homebrew's, play HLS but not DASH.
+Go rewrites every manifest it serves so that absolute and root-relative references are such paths, downloads segments with their byte ranges, decrypts AES-128 and measures the bandwidth.
+
+The DASH demuxer seeks well only in numbered segments. So Go lists a representation that is a single file with its index at the head, an MP4's `sidx` or a WebM's `Cues`, as numbered segments of the index's byte ranges. Any other single file, or one from a server that ignores ranges, stays whole: after an end or an interrupted read, a seek downloads all before its target.
+
+Libraries without libxml2, such as Homebrew's, play HLS but not DASH.
 
 ## Publishing
 

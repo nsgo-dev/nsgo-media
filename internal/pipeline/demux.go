@@ -35,13 +35,19 @@ func (p *Pipeline) demux(d *input) {
 		p.mu.Unlock()
 
 		if req != nil {
-			d.in.ClearInterrupt()
+			if d.in.ClearInterrupt() {
+				d.broken = true
+			}
 			p.doSeek(d, req)
 			continue
 		}
 
 		pkt := ffmpeg.NewPacket()
 		err := f.ReadPacket(pkt)
+		d.broken = d.broken || err != nil
+		if err == nil {
+			d.video, d.audio = video, audio
+		}
 		if err != nil {
 			pkt.Free()
 			if p.stopped() {
@@ -154,10 +160,14 @@ func (p *Pipeline) doSeek(d *input, req *seekRequest) {
 			if idx >= 0 {
 				ts = f.Streams()[idx].TimeBase().Units(req.target)
 			}
+			if p.adaptive.kind == "dash" {
+				p.prepareDASH(d)
+			}
 		}
 		if err := f.Seek(idx, math.MinInt64, ts, ts, 0); err != nil {
 			// Some inputs seek only forward of the target.
-			f.Seek(idx, math.MinInt64, ts, math.MaxInt64, 0)
+			err = f.Seek(idx, math.MinInt64, ts, math.MaxInt64, 0)
+			d.broken = d.broken || err != nil
 		}
 	}
 	marker := item{flush: true, gen: req.gen, target: req.target, exact: req.exact, vdrop: req.vdrop, back: req.back}

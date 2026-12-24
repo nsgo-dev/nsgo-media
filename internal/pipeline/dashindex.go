@@ -1,0 +1,608 @@
+package pipeline
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"math"
+	"math/bits"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nsgo-dev/nsgo-media/internal/ffmpeg"
+)
+
+// FFmpeg's DASH demuxer seeks in a representation of numbered segments by
+// opening the segment anew, but in one that is a single file by moving the
+// demuxer it has, which it cannot move back, breaks when a seek interrupts
+// it, and starts over at the file's first byte after a change of variant.
+// So a single file with an index, an MP4's sidx or a WebM's Cues, is given
+// to it as numbered segments, whose paths under segmentPrefix stand for the
+// index's ranges.
+const segmentPrefix = mapPrefix + "segments/"
+
+// Limits of the index read from a single file.
+const (
+	indexProbe   = 64 << 10 // read where the manifest names no range
+	maxIndexSize = 4 << 20
+	indexReaders = 6 // files read at once
+)
+
+// dashFile is a representation that is a single file.
+type dashFile struct {
+	at       int64  // where its element's children end in the manifest
+	url      string // the first BaseURL, resolved
+	kind     string // "video", "audio" or "text"
+	indexEnd int64  // the end of the index the manifest names, 0 for none
+}
+
+// probed reports whether to look for f's index: a subtitle file, which the
+// demuxer reads whole, has one only when the manifest names it.
+func (f dashFile) probed() bool { return f.kind != "text" || f.indexEnd > 0 }
+
+// indexedFile is a single file served as numbered segments.
+type indexedFile struct {
+	url      string
+	init     []byte // what comes before the index
+	segments []fileSegment
+	end      time.Duration // the last segment's
+}
+
+// fileSegment is a segment's byte range and when it starts.
+type fileSegment struct {
+	off, end int64
+	start    time.Duration
+}
+
+// indexFiles reads the indexes of a manifest's single files and has the
+// manifest list them as numbered segments. Changing the variant, the
+// demuxer takes over a segment's number, so all files of a kind are listed
+// or none, and in the same segments.
+func (a *adaptiveStream) indexFiles(manifest []byte, files []dashFile) []byte {
+	found := make([]*indexedFile, len(files))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, indexReaders)
+	for i, f := range files {
+		if !f.probed() {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			found[i] = a.readIndex(f)
+			<-slots
+		}()
+	}
+	wg.Wait()
+	whole := map[string]bool{} // the kinds left as single files
+	for i, f := range files {
+		if f.probed() && found[i] == nil {
+			whole[f.kind] = true
+			a.unindexed = true
+		}
+	}
+	kinds := map[string][]*indexedFile{}
+	for i, f := range files {
+		if found[i] != nil && !whole[f.kind] {
+			kinds[f.kind] = append(kinds[f.kind], found[i])
+		}
+	}
+	for _, xs := range kinds {
+		alignSegments(xs)
+	}
+	var b bytes.Buffer
+	var at int64
+	for i, f := range files {
+		if found[i] == nil || whole[f.kind] {
+			continue
+		}
+		b.Write(manifest[at:f.at])
+		found[i].writeTemplate(&b, len(a.files))
+		a.files = append(a.files, found[i])
+		at = f.at
+	}
+	b.Write(manifest[at:])
+	return b.Bytes()
+}
+
+// readIndex is f's index, or nil when it has none to use, or the server
+// ignores byte ranges, where each segment would download all before it.
+func (a *adaptiveStream) readIndex(f dashFile) *indexedFile {
+	n := f.indexEnd
+	if n <= 0 {
+		n = indexProbe
+	}
+	for range 2 {
+		if n > maxIndexSize {
+			return nil
+		}
+		head, src, err := a.readRange(f.url, 0, n)
+		if err != nil {
+			return nil
+		}
+		parse := parseMP4Index
+		if bytes.HasPrefix(head, []byte{0x1a, 0x45, 0xdf, 0xa3}) {
+			parse = parseWebMIndex
+		}
+		x, need := parse(head, src.size)
+		if x != nil {
+			x.url = f.url
+			if !src.ranged || !a.covers(x, src.size) {
+				return nil
+			}
+			return x
+		}
+		if need <= n {
+			return nil
+		}
+		n = need
+	}
+	return nil
+}
+
+// readRange reads the bytes of url from off to end.
+func (a *adaptiveStream) readRange(url string, off, end int64) ([]byte, *segmentSource, error) {
+	src, err := newSegmentSource(a.ctx, url, a.header, off, end, new(bandwidth))
+	if err != nil {
+		return nil, nil, err
+	}
+	defer src.Close()
+	b, err := io.ReadAll(src)
+	return b, src, err
+}
+
+// covers reports x's segments being all of the media in its file of size
+// bytes, not the first of several indexes'. A box or two may follow them,
+// such as an mfra.
+func (a *adaptiveStream) covers(x *indexedFile, size int64) bool {
+	if len(x.segments) == 0 || size <= 0 {
+		return false
+	}
+	end := x.segments[len(x.segments)-1].end
+	for range 3 {
+		if end >= size {
+			return end == size
+		}
+		head, _, err := a.readRange(x.url, end, end+8)
+		if err != nil || len(head) < 8 {
+			return false
+		}
+		n := binary.BigEndian.Uint32(head)
+		switch string(head[4:]) {
+		case "styp", "sidx", "moof", "mdat", "emsg", "prft":
+			return false
+		}
+		if n < 8 {
+			return n == 0 // to the end of the file
+		}
+		end += int64(n)
+	}
+	return false
+}
+
+// Segments start together within startDrift, as codecs put their first
+// frame at different times, and are no shorter than minSegment.
+const (
+	startDrift = 100 * time.Millisecond
+	minSegment = 500 * time.Millisecond
+)
+
+// alignSegments joins the segments of each of xs so that all start at the
+// same times, those every one of xs has. Where they drift, the latest is
+// what all are given, so a seek finds a segment that starts by its target.
+func alignSegments(xs []*indexedFile) {
+	var starts []time.Duration
+	for _, s := range xs[0].segments {
+		starts = append(starts, s.start)
+	}
+	end := xs[0].end
+	for i, x := range xs {
+		end = max(end, x.end)
+		shared := starts[:0]
+		for j, at := range starts {
+			s := x.segments[x.nearest(at)].start
+			switch {
+			case j == 0:
+				s = x.segments[0].start
+			case i == 0 && at-shared[len(shared)-1] < minSegment, (s - at).Abs() > startDrift:
+				continue
+			}
+			shared = append(shared, max(at, s))
+		}
+		starts = shared
+	}
+	for _, x := range xs {
+		var joined []fileSegment
+		for j, at := range starts {
+			s := x.segments[0]
+			if j > 0 {
+				s = x.segments[x.nearest(at)]
+				joined[j-1].end = s.off
+			}
+			joined = append(joined, fileSegment{s.off, x.segments[len(x.segments)-1].end, at})
+		}
+		x.segments, x.end = joined, end
+	}
+}
+
+// nearest is the segment that starts nearest to t.
+func (x *indexedFile) nearest(t time.Duration) int {
+	i := sort.Search(len(x.segments), func(i int) bool { return x.segments[i].start >= t })
+	if i == len(x.segments) || i > 0 && t-x.segments[i-1].start < x.segments[i].start-t {
+		i--
+	}
+	return i
+}
+
+// ticks is n of a scale of ticks a second as a duration, -1 when that is
+// out of reach.
+func ticks(n uint64, scale uint32) time.Duration {
+	s, rest := n/uint64(scale), n%uint64(scale)
+	if s > 1<<31 {
+		return -1
+	}
+	return time.Duration(s)*time.Second + time.Duration(rest*uint64(time.Second)/uint64(scale))
+}
+
+// parseMP4Index reads the sidx after the moov at the head of an MP4. need
+// is how much of the file it takes when head ends within the sidx.
+func parseMP4Index(head []byte, _ int64) (x *indexedFile, need int64) {
+	var moov bool
+	for off := 0; len(head)-off >= 8; {
+		size := int64(binary.BigEndian.Uint32(head[off:]))
+		end := int64(off) + size
+		switch string(head[off+4 : off+8]) {
+		case "moov":
+			moov = true
+		case "moof", "mdat":
+			return nil, 0
+		case "sidx":
+			if !moov || size < 8 {
+				return nil, 0
+			}
+			if end > int64(len(head)) {
+				return nil, end
+			}
+			x = parseSidx(head[off+8:end], end)
+			if x != nil {
+				x.init = head[:off]
+			}
+			return x, 0
+		}
+		if size < 8 || end > int64(len(head)) {
+			return nil, 0
+		}
+		off = int(end)
+	}
+	return nil, 0
+}
+
+// parseSidx reads a sidx box's body, whose references count from the byte
+// at end. It is nil for one that lists other indexes.
+func parseSidx(b []byte, end int64) *indexedFile {
+	if len(b) < 12 {
+		return nil
+	}
+	x, scale := &indexedFile{}, binary.BigEndian.Uint32(b[8:])
+	version := b[0]
+	b = b[12:]
+	var at, first uint64
+	switch {
+	case version == 0 && len(b) >= 12:
+		at, first = uint64(binary.BigEndian.Uint32(b)), uint64(binary.BigEndian.Uint32(b[4:]))
+		b = b[8:]
+	case version == 1 && len(b) >= 20:
+		at, first = binary.BigEndian.Uint64(b), binary.BigEndian.Uint64(b[8:])
+		b = b[16:]
+	default:
+		return nil
+	}
+	n := int(binary.BigEndian.Uint16(b[2:]))
+	b = b[4:]
+	if scale == 0 || at > 1<<62 || first > 1<<62 || n == 0 || len(b) < 12*n {
+		return nil
+	}
+	off, keyed := end+int64(first), false
+	for i := range n {
+		size, duration, sap := binary.BigEndian.Uint32(b[12*i:]), binary.BigEndian.Uint32(b[12*i+4:]), binary.BigEndian.Uint32(b[12*i+8:])
+		if size>>31 != 0 {
+			return nil
+		}
+		s := fileSegment{off, off + int64(size), ticks(at, scale)}
+		at += uint64(duration)
+		x.end = ticks(at, scale)
+		if s.start < 0 || x.end < 0 {
+			return nil
+		}
+		off = s.end
+		// Where the index tells the segments a keyframe starts, the
+		// others belong to the one before, so a seek finds its keyframe.
+		key := sap>>31 != 0
+		if keyed = keyed || key; keyed && !key {
+			x.segments[len(x.segments)-1].end = s.end
+			continue
+		}
+		x.segments = append(x.segments, s)
+	}
+	return x
+}
+
+// parseWebMIndex reads the Cues at the head of a WebM file of size bytes,
+// each cluster they name starting a segment. need is as parseMP4Index's.
+func parseWebMIndex(head []byte, size int64) (x *indexedFile, need int64) {
+	id, _, off, end := ebmlElement(head, 0) // the EBML header
+	if off < 0 || end < 0 {
+		return nil, 0
+	}
+	id, _, base, _ := ebmlElement(head, end)
+	if id != 0x18538067 || base < 0 || size <= 0 {
+		return nil, 0
+	}
+	scale, total := uint64(1e6), 0.0
+	for at := base; ; {
+		id, start, body, end := ebmlElement(head, at)
+		if body < 0 || end < 0 || id == 0x1f43b675 { // a Cluster
+			return nil, 0
+		}
+		if end > int64(len(head)) {
+			if id == 0x1c53bb6b {
+				return nil, end
+			}
+			return nil, 0
+		}
+		switch id {
+		case 0x1549a966: // Info
+			for _, e := range ebmlChildren(head[body:end]) {
+				switch {
+				case e.id == 0x2ad7b1: // TimestampScale, in nanoseconds
+					scale = e.uint()
+				case e.id == 0x4489 && len(e.data) == 4: // Duration
+					total = float64(math.Float32frombits(uint32(e.uint())))
+				case e.id == 0x4489 && len(e.data) == 8:
+					total = math.Float64frombits(e.uint())
+				}
+			}
+		case 0x1c53bb6b: // Cues
+			x = &indexedFile{init: head[:start]}
+			for _, cue := range ebmlChildren(head[body:end]) {
+				var t, cluster uint64
+				for _, e := range ebmlChildren(cue.data) {
+					switch e.id {
+					case 0xb3: // CueTime
+						t = e.uint()
+					case 0xb7: // CueTrackPositions
+						for _, e := range ebmlChildren(e.data) {
+							if e.id == 0xf1 { // CueClusterPosition
+								cluster = e.uint()
+							}
+						}
+					}
+				}
+				off, at := base+int64(cluster), time.Duration(t*scale)
+				if n := len(x.segments); n > 0 {
+					last := &x.segments[n-1]
+					if off == last.off {
+						continue // another keyframe of the cluster
+					}
+					if off < last.off || at < last.start {
+						return nil, 0
+					}
+					last.end = off
+				}
+				if off < end || off >= size || at < 0 {
+					return nil, 0
+				}
+				x.segments = append(x.segments, fileSegment{off, size, at})
+			}
+			if len(x.segments) == 0 {
+				return nil, 0
+			}
+			x.end = max(time.Duration(total*float64(scale)), x.segments[len(x.segments)-1].start)
+			return x, 0
+		}
+		at = end
+	}
+}
+
+// ebml is a WebM element.
+type ebml struct {
+	id   uint32
+	data []byte
+}
+
+// uint is an unsigned element's value.
+func (e ebml) uint() (v uint64) {
+	for _, b := range e.data {
+		v = v<<8 | uint64(b)
+	}
+	return v
+}
+
+// ebmlChildren are the elements within one's data.
+func ebmlChildren(b []byte) (l []ebml) {
+	for at := int64(0); ; {
+		id, _, body, end := ebmlElement(b, at)
+		if body < 0 || end < 0 || end > int64(len(b)) {
+			return l
+		}
+		l = append(l, ebml{id, b[body:end]})
+		at = end
+	}
+}
+
+// ebmlElement reads the header of the element at start: where its data
+// starts, -1 when b ends before, and ends, -1 when the size is unknown.
+func ebmlElement(b []byte, at int64) (id uint32, start, body, end int64) {
+	start = at
+	number := func(most int, keep bool) (v uint64, unknown, ok bool) {
+		if at >= int64(len(b)) || b[at] == 0 {
+			return 0, false, false
+		}
+		n := bits.LeadingZeros8(b[at]) + 1
+		if n > most || at+int64(n) > int64(len(b)) {
+			return 0, false, false
+		}
+		v = ebml{data: b[at : at+int64(n)]}.uint()
+		at += int64(n)
+		if !keep {
+			mask := uint64(1)<<(7*n) - 1
+			v &= mask
+			unknown = v == mask
+		}
+		return v, unknown, true
+	}
+	v, _, ok := number(4, true)
+	if !ok {
+		return 0, start, -1, -1
+	}
+	size, unknown, ok := number(8, false)
+	if !ok {
+		return 0, start, -1, -1
+	}
+	if unknown {
+		return uint32(v), start, at, -1
+	}
+	return uint32(v), start, at, at + int64(size)
+}
+
+// writeTemplate writes the SegmentTemplate that lists x, the i-th file.
+func (x *indexedFile) writeTemplate(b *bytes.Buffer, i int) {
+	fmt.Fprintf(b, `<SegmentTemplate timescale="1000000" startNumber="1" initialization="%s%d/init" media="%[1]s%[2]d/$Number$"><SegmentTimeline>`,
+		segmentPrefix, i)
+	for j, s := range x.segments {
+		end := x.end
+		if j+1 < len(x.segments) {
+			end = x.segments[j+1].start
+		}
+		fmt.Fprintf(b, `<S t="%d" d="%d"/>`, s.start.Microseconds(), end.Microseconds()-s.start.Microseconds())
+	}
+	b.WriteString("</SegmentTimeline></SegmentTemplate>")
+}
+
+// openSegment opens what name, a path after segmentPrefix, stands for.
+func (a *adaptiveStream) openSegment(name string) (ffmpeg.Source, error) {
+	file, seg, _ := strings.Cut(name, "/")
+	i, err := strconv.Atoi(file)
+	if err != nil || i < 0 || i >= len(a.files) {
+		return nil, fmt.Errorf("dash: no file %q", name)
+	}
+	x := a.files[i]
+	if seg == "init" {
+		return &memSource{Reader: bytes.NewReader(x.init)}, nil
+	}
+	n, err := strconv.Atoi(seg)
+	if err != nil || n < 1 || n > len(x.segments) {
+		return nil, fmt.Errorf("dash: no segment %q", name)
+	}
+	s := x.segments[n-1]
+	return newSegmentSource(a.ctx, x.url, a.header, s.off, s.end, &a.bw)
+}
+
+// prepareDASH readies the DASH demuxer d for a seek. The demuxer turns off
+// the streams that reached their end, for good, so they are turned on
+// again. That is all numbered segments need: a seek opens those anew.
+//
+// In a single file with no index a seek moves the demuxer it has, so that
+// is started over at the file's first byte when it cannot go on: after an
+// end or an error, or for a track not read before.
+func (p *Pipeline) prepareDASH(d *input) {
+	f := d.in.Format
+	p.mu.Lock()
+	p.setDiscards()
+	video, audio := p.videoStream, p.audioStream
+	p.mu.Unlock()
+	if !p.adaptive.unindexed || !d.broken && video == d.video && audio == d.audio {
+		return
+	}
+	pkt := ffmpeg.NewPacket()
+	defer pkt.Free()
+	if d.broken {
+		// Reading with every stream off closes their demuxers.
+		for _, s := range f.Streams() {
+			s.SetDiscard(ffmpeg.DiscardAll)
+		}
+		for f.ReadPacket(pkt) == nil {
+			pkt.Unref()
+		}
+		// One that an interrupt stopped opening left its file open where
+		// it read, which opening it again reads on from.
+		d.in.RewindOpened()
+		p.mu.Lock()
+		p.setDiscards()
+		p.mu.Unlock()
+	}
+	// The next read opens those turned on, which a seek leaves closed.
+	d.broken = f.ReadPacket(pkt) != nil
+	d.video, d.audio = video, audio
+}
+
+// fileSource is a file read whole, from its start, which a seek may move
+// back in by downloading it anew from there. An MP4's sidx boxes read as
+// free space: by them the demuxer's seeks at times pass over the fragment
+// they are for.
+type fileSource struct {
+	*segmentSource
+	a    *adaptiveStream
+	next int64   // where the next box starts, -1 once it cannot tell
+	sidx []int64 // where the sidx boxes read start
+}
+
+func (s *fileSource) Read(p []byte) (n int, err error) {
+	at := s.pos
+	switch {
+	case at == s.next && len(p) >= 16:
+		n, err = io.ReadFull(s.segmentSource, p[:16])
+		if n > 0 {
+			err = nil
+		}
+		s.box(at, p[:n])
+	case at < s.next:
+		p = p[:min(int64(len(p)), s.next-at)]
+		fallthrough
+	default:
+		n, err = s.segmentSource.Read(p)
+	}
+	for _, box := range s.sidx {
+		for i := max(box+4, at); i < min(box+8, at+int64(n)); i++ {
+			p[i-at] = "free"[i-box-4]
+		}
+	}
+	return n, err
+}
+
+// box takes the header of the box at at.
+func (s *fileSource) box(at int64, b []byte) {
+	s.next = -1
+	if len(b) < 8 || at == 0 && string(b[4:8]) != "ftyp" {
+		return
+	}
+	if string(b[4:8]) == "sidx" {
+		s.sidx = append(s.sidx, at)
+	}
+	size := int64(binary.BigEndian.Uint32(b))
+	if size == 1 && len(b) == 16 {
+		size = int64(binary.BigEndian.Uint64(b[8:]))
+	}
+	if size >= 8 {
+		s.next = at + size
+	}
+}
+
+func (s *fileSource) Seek(off int64, whence int) (int64, error) {
+	at, err := s.segmentSource.Seek(off, whence)
+	if err == nil || whence != io.SeekStart || off < 0 {
+		return at, err
+	}
+	src, err := newSegmentSource(s.a.ctx, s.url, s.a.header, off, 0, &s.a.bw)
+	if err != nil {
+		return 0, err
+	}
+	s.segmentSource.Close()
+	s.segmentSource = src
+	return off, nil
+}

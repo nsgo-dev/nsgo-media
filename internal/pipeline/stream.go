@@ -99,6 +99,11 @@ type adaptiveStream struct {
 	// live is set once a manifest shows a stream without an end.
 	live atomic.Bool
 	bw   bandwidth
+	// files are the DASH representations served as numbered segments, and
+	// unindexed is set when others stay single files. Both are set before
+	// the demuxer opens.
+	files     []*indexedFile
+	unindexed bool
 }
 
 func newAdaptiveStream(ctx context.Context, kind string, header http.Header) *adaptiveStream {
@@ -119,9 +124,13 @@ func (a *adaptiveStream) manifest(body io.Reader, from string) (*memSource, erro
 	if a.kind == "hls" {
 		data, live = rewriteHLS(data, from)
 	} else {
-		data, live, err = rewriteDASH(data, from)
+		var files []dashFile
+		data, live, files, err = rewriteDASH(data, from)
 		if err != nil {
 			return nil, err
+		}
+		if !live && len(files) > 0 {
+			data = a.indexFiles(data, files)
 		}
 	}
 	if live {
@@ -133,6 +142,9 @@ func (a *adaptiveStream) manifest(body io.Reader, from string) (*memSource, erro
 // open is the demuxer's io_open: a manifest it reloads, a segment, an
 // initialization section or a key.
 func (a *adaptiveStream) open(name string, opts map[string]string) (ffmpeg.Source, error) {
+	if rest, ok := strings.CutPrefix(name, segmentPrefix); ok {
+		return a.openSegment(rest)
+	}
 	var key, iv []byte
 	if rest, ok := strings.CutPrefix(name, "crypto"); ok && len(rest) > 0 && (rest[0] == ':' || rest[0] == '+') {
 		name = rest[1:]
@@ -160,6 +172,9 @@ func (a *adaptiveStream) open(name string, opts map[string]string) (ffmpeg.Sourc
 	}
 	if key != nil {
 		return newDecryptSource(seg, key, iv)
+	}
+	if a.kind == "dash" && a.unindexed && off <= 0 && end <= 0 {
+		return &fileSource{segmentSource: seg, a: a}, nil
 	}
 	return seg, nil
 }
@@ -266,6 +281,7 @@ type segmentSource struct {
 	finalURL    string
 	contentType string
 	size        int64 // the whole resource's, -1 when unknown
+	ranged      bool  // the server sent the range asked for
 	bw          *bandwidth
 	cancel      context.CancelFunc
 	done        chan struct{}
@@ -310,6 +326,7 @@ func newSegmentSource(ctx context.Context, url string, header http.Header, off, 
 	s.cond = sync.NewCond(&s.mu)
 	switch resp.StatusCode {
 	case http.StatusPartialContent:
+		s.ranged = true
 		if cr := resp.Header.Get("Content-Range"); cr != "" {
 			if i := strings.LastIndexByte(cr, '/'); i >= 0 {
 				s.size, _ = strconv.ParseInt(cr[i+1:], 10, 64)
@@ -544,8 +561,9 @@ var dashURLAttrs = regexp.MustCompile(`(\s(?:media|initialization|index|sourceUR
 // against the ones above it and from becomes a mapped absolute path, and
 // absolute or root-relative templates and Locations become mapped too.
 // Relative templates are left for the demuxer to resolve against the
-// mapped BaseURLs. live reports a dynamic manifest.
-func rewriteDASH(data []byte, from string) (out []byte, live bool, err error) {
+// mapped BaseURLs. live reports a dynamic manifest, and files are the
+// representations that are single files.
+func rewriteDASH(data []byte, from string) (out []byte, live bool, files []dashFile, err error) {
 	type edit struct {
 		start, end int64
 		text       string
@@ -555,6 +573,8 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, err error) {
 	dec.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
 	// bases[i] is the base URL of the i-th open element's children.
 	bases := []string{from}
+	// open is what the open elements say of their representations.
+	open := []dashElement{{}}
 	text := "" // the element whose text is being read: BaseURL or Location
 	var textStart int64 = -1
 	for {
@@ -564,7 +584,7 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, err error) {
 			break
 		}
 		if terr != nil {
-			return nil, false, fmt.Errorf("dash: %w", terr)
+			return nil, false, nil, fmt.Errorf("dash: %w", terr)
 		}
 		end := dec.InputOffset()
 		base := bases[len(bases)-1]
@@ -587,6 +607,12 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, err error) {
 				})})
 			}
 			bases = append(bases, base)
+			open = append(open, open[len(open)-1].child(t))
+			if t.Name.Local == "SegmentTemplate" || t.Name.Local == "SegmentList" {
+				open[len(open)-2].segmented = true
+			} else if t.Name.Local == "SegmentBase" {
+				open[len(open)-2].index = open[len(open)-1].index
+			}
 		case xml.EndElement:
 			if t.Name.Local == text && textStart >= 0 {
 				raw := strings.TrimSpace(string(data[textStart:start]))
@@ -596,6 +622,9 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, err error) {
 					// A BaseURL sets the base of its parent's other children.
 					abs = resolveURL(bases[len(bases)-2], ref)
 					bases[len(bases)-2] = abs
+					if parent := &open[len(open)-2]; parent.url == "" {
+						parent.url = abs
+					}
 				} else {
 					abs = resolveURL(from, ref)
 				}
@@ -604,18 +633,62 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, err error) {
 				edits = append(edits, edit{textStart, start, esc.String()})
 				text, textStart = "", -1
 			}
+			if e := open[len(open)-1]; t.Name.Local == "Representation" && !e.segmented && e.kind != "" && e.url != "" && end > start {
+				files = append(files, dashFile{at: start, url: e.url, kind: e.kind, indexEnd: e.index})
+			}
 			bases = bases[:len(bases)-1]
+			open = open[:len(open)-1]
 		}
 	}
 	var b bytes.Buffer
 	var at int64
+	moved := files // whose offsets are still data's
 	for _, e := range edits {
+		for len(moved) > 0 && moved[0].at < e.end {
+			moved[0].at += int64(b.Len()) - at
+			moved = moved[1:]
+		}
 		b.Write(data[at:e.start])
 		b.WriteString(e.text)
 		at = e.end
 	}
+	for i := range moved {
+		moved[i].at += int64(b.Len()) - at
+	}
 	b.Write(data[at:])
-	return b.Bytes(), live, nil
+	return b.Bytes(), live, files, nil
+}
+
+// dashElement is what an element of a DASH manifest and those around it
+// say of the representations within.
+type dashElement struct {
+	segmented bool   // a SegmentTemplate or SegmentList names the segments
+	index     int64  // the end of SegmentBase's indexRange, 0 for none
+	kind      string // "video", "audio" or "text", as the demuxer tells
+	url       string // the element's own first BaseURL
+}
+
+// child is t's element within e.
+func (e dashElement) child(t xml.StartElement) dashElement {
+	e.url = ""
+	for _, a := range t.Attr {
+		switch a.Name.Local {
+		case "contentType", "mimeType":
+			for _, kind := range []string{"video", "audio", "text"} {
+				if strings.Contains(strings.ToLower(a.Value), kind) {
+					e.kind = kind
+					break
+				}
+			}
+		case "indexRange":
+			if _, last, ok := strings.Cut(a.Value, "-"); ok {
+				if n, err := strconv.ParseInt(strings.TrimSpace(last), 10, 64); err == nil && n > 0 {
+					e.index = n + 1
+				}
+			}
+		}
+	}
+	return e
 }
 
 // mapRawRef maps an attribute's raw value when it is absolute or
