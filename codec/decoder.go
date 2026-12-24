@@ -90,13 +90,9 @@ func openDecoder(cfg DecoderConfig, devices []string) (*Decoder, error) {
 		return nil, err
 	}
 
-	extra := cfg.HardwareFrames
-	if gpuframe.Copies {
-		extra = 0 // held frames keep no surface of the decoder's
-	}
 	var dec *ffmpeg.Decoder
 	for dec == nil && len(devices) > 0 {
-		dec = openHardwareDecoder(cfg.Codec, devices[0], extra)
+		dec = openHardwareDecoder(cfg.Codec, devices[0], cfg.HardwareFrames)
 		devices = devices[1:]
 	}
 	if dec == nil {
@@ -140,11 +136,16 @@ func openDecoder(cfg DecoderConfig, devices []string) (*Decoder, error) {
 	return d, nil
 }
 
-// openHardwareDecoder opens codec's decoder on the device hw, whose pool
-// keeps extra surfaces, or gives nil where hw does not decode codec.
-func openHardwareDecoder(codec, hw string, extra int) *ffmpeg.Decoder {
+// openHardwareDecoder opens codec's decoder on the device hw, for a caller
+// who may hold frames of DecodeHardware's, or gives nil where hw does not
+// decode codec.
+func openHardwareDecoder(codec, hw string, frames int) *ffmpeg.Decoder {
 	if needsSample(codec, hw) && !hardwareDecodes(codec, hw) {
 		return nil
+	}
+	extra := frames
+	if gpuframe.Copies || hw == "cuda" {
+		extra = 0 // held frames keep no surface of the decoder's, and NVDEC's are never held
 	}
 	dec, err := ffmpeg.NewRawDecoder(codec, 1, hw, extra)
 	if err != nil {
@@ -298,10 +299,14 @@ func (d *Decoder) receive(unit []byte) (bool, error) {
 // yet that decodes the unit in d.pkt to NV12 or P010, and puts that picture
 // in d.frame. Without one, it reports false and leaves both as they are.
 func (d *Decoder) nextDevice() bool {
+	frames := 0
+	if d.held != nil {
+		frames = d.held.limit
+	}
 	for len(d.next) > 0 {
 		hw := d.next[0]
 		d.next = d.next[1:]
-		dec := openHardwareDecoder(d.codec, hw, 0)
+		dec := openHardwareDecoder(d.codec, hw, frames)
 		if dec == nil {
 			continue
 		}
