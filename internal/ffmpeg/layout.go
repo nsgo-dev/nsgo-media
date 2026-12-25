@@ -5,6 +5,7 @@
 package ffmpeg
 
 const (
+	offAVBSFContextParIn                   = 24
 	offAVBufferRefData                     = 8
 	sizeAVChannelLayout                    = 24
 	offAVChannelLayoutOrder                = 0
@@ -23,6 +24,7 @@ const (
 	offAVCodecContextCodec                 = 16
 	offAVCodecContextCodecType             = 12
 	offAVCodecContextCodecId               = 24
+	offAVCodecContextPrivData              = 32
 	offAVCodecContextBitRate               = 56
 	offAVCodecContextTimeBase              = 84
 	offAVCodecContextWidth                 = 112
@@ -131,6 +133,7 @@ const (
 	offAVInputFormatName                   = 0
 	offAVInputFormatLongName               = 8
 	offAVInputFormatFlags                  = 16
+	offAVOptionOffset                      = 16
 	offAVOutputFormatFlags                 = 44
 	offAVPacketPts                         = 8
 	offAVPacketDts                         = 16

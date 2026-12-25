@@ -349,13 +349,9 @@ func roundTrip(t *testing.T, cap codec.Capability, decCaps []codec.Capability) {
 	}
 }
 
-// nv12ToRGB converts one NV12 sample to RGB with limited-range m, or BT.709
-// where Media Foundation's streams do not say.
+// nv12ToRGB converts one NV12 sample to RGB with limited-range m.
 func nv12ToRGB(m codec.ColorMatrix, y, u, v byte) (r, g, b int) {
-	kr, kb, ok := m.Coefficients()
-	if !ok {
-		kr, kb, _ = codec.MatrixBT709.Coefficients()
-	}
+	kr, kb, _ := m.Coefficients()
 	kg := 1 - kr - kb
 	yf := (float64(y) - 16) * 255 / 219
 	uf := (float64(u) - 128) * 255 / 224

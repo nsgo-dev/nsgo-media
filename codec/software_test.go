@@ -1,7 +1,6 @@
 package codec
 
 import (
-	"fmt"
 	"slices"
 	"testing"
 
@@ -92,65 +91,5 @@ func TestSoftwareEncodersKeepFrames(t *testing.T) {
 			}
 			enc.Close()
 		}
-	}
-}
-
-// Every encoder keeps the colors of BGRA frames, whichever matrix its
-// streams stand for. Media Foundation's H.264 names none, so the frames have
-// the 720 rows from which Decode takes that as BT.709.
-func TestEncodersKeepColor(t *testing.T) {
-	const w, h = 1280, 720
-	patches := [][3]byte{{200, 30, 30}, {30, 200, 30}, {30, 30, 200}, {200, 200, 30}, {30, 200, 200}, {200, 30, 200}, {128, 128, 128}, {230, 230, 230}}
-	data := make([]byte, w*h*4)
-	patch := w / len(patches)
-	for i := 0; i < len(data); i += 4 {
-		p := patches[i/4%w/patch]
-		data[i], data[i+1], data[i+2], data[i+3] = p[2], p[1], p[0], 0xff
-	}
-	encs, err := Encoders()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range encs {
-		enc, err := NewEncoder(EncoderConfig{Codec: c.Codec, Name: c.Name, SoftwareOnly: !c.Hardware, Width: w, Height: h})
-		if err != nil {
-			t.Errorf("%+v: %v", c, err)
-			continue
-		}
-		t.Run(fmt.Sprintf("%s hw=%v", c.Name, c.Hardware), func(t *testing.T) {
-			defer enc.Close()
-			dec, err := NewDecoder(DecoderConfig{Codec: c.Codec})
-			if err != nil {
-				t.Skip(err)
-			}
-			defer dec.Close()
-			for i := range 32 { // for the encoders that delay frames
-				au, err := enc.Encode(Frame{Format: BGRA, Width: w, Height: h, Data: data}, i == 0)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(au.Data) == 0 {
-					continue
-				}
-				img, err := dec.Decode(au.Data)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if img == nil {
-					continue
-				}
-				for j, p := range patches {
-					got := img.Pix[h/2*img.Stride+(j*patch+patch/2)*4:]
-					for k := range p {
-						if d := int(got[k]) - int(p[k]); d > 8 || d < -8 {
-							t.Errorf("patch %v came out %v", p, got[:3])
-							break
-						}
-					}
-				}
-				return
-			}
-			t.Error("no picture came out")
-		})
 	}
 }

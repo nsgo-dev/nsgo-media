@@ -191,6 +191,10 @@ func (e *Encoder) SetBitRate(bps int) error {
 // Encode encodes frame into a single AccessUnit. Setting keyframe forces an
 // IDR keyframe (an AV1 key frame) with inline parameter sets or sequence
 // header so a remote decoder can recover after packet or frame loss.
+//
+// An encoder that delays frames, as Media Foundation's other than its
+// software H.264 one may, gives an AccessUnit without Data until its first
+// unit is ready, and each frame's unit that many calls later.
 func (e *Encoder) Encode(frame Frame, keyframe bool) (AccessUnit, error) {
 	if e.closed {
 		return AccessUnit{}, errors.New("codec: encoder is closed")
@@ -258,9 +262,9 @@ func (e *Encoder) receive() (AccessUnit, error) {
 }
 
 // drain flushes the encoder about to be replaced into held, so the frames it
-// delays, as Media Foundation's software transform does, still come out of
-// the next Encode calls. The new encoder starts with a keyframe, so an error
-// here costs only those frames.
+// delays, as Media Foundation's transforms may, still come out of the next
+// Encode calls. The new encoder starts with a keyframe, so an error here
+// costs only those frames.
 func (e *Encoder) drain() {
 	if e.enc.Send(nil) != nil {
 		return

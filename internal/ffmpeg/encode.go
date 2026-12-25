@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"unsafe"
 )
 
@@ -73,6 +74,7 @@ type Encoder struct {
 	hwFrames unsafe.Pointer // AVBufferRef, non-nil when HWDevice is used
 	hwFrame  *Frame         // reusable hardware surface for upload
 	name     string
+	color    *colorTagger // tags keyframes, nil when the encoder does itself
 }
 
 // NewEncoder opens a video encoder: with no B-frames for low latency,
@@ -196,7 +198,31 @@ func NewEncoder(cfg EncoderConfig) (*Encoder, error) {
 		e.Close()
 		return nil, fmt.Errorf("ffmpeg: open %s encoder: %w", cfg.Name, err)
 	}
+	if !cfg.File && strings.HasSuffix(cfg.Name, "_mf") {
+		if err := e.fixMediaFoundation(cfg); err != nil {
+			e.Close()
+			return nil, fmt.Errorf("ffmpeg: open %s encoder: %w", cfg.Name, err)
+		}
+	}
 	return e, nil
+}
+
+// fixMediaFoundation makes up for what FFmpeg's Media Foundation wrapper
+// leaves out for streams: their color, and low latency in the software H.264
+// encoder. The hardware transforms and other codecs' keep what they do by
+// themselves, as none was at hand to try.
+func (e *Encoder) fixMediaFoundation(cfg EncoderConfig) error {
+	if cfg.Name == "h264_mf" && cfg.Options["hw_encoding"] != "1" {
+		if err := e.mfLowLatency(); err != nil {
+			return err
+		}
+	}
+	if cfg.ColorSpace != ColorSpaceBT709 || cfg.FullRange {
+		return nil
+	}
+	var err error
+	e.color, err = newColorTagger(i32(unsafe.Pointer(e.ctx), offAVCodecContextCodecId))
+	return err
 }
 
 // Name is the FFmpeg encoder name.
@@ -239,7 +265,15 @@ func (e *Encoder) Send(f *Frame) error {
 
 // Receive reads the next encoded packet into p. ErrAgain means more frames
 // are needed; ErrEOF that the encoder is drained.
-func (e *Encoder) Receive(p *Packet) error { return check(avcodecReceivePacket(e.ctx, p)) }
+func (e *Encoder) Receive(p *Packet) error {
+	if err := check(avcodecReceivePacket(e.ctx, p)); err != nil {
+		return err
+	}
+	if e.color != nil && p.Key() {
+		e.color.tag(p)
+	}
+	return nil
+}
 
 // SetBitRate updates the encoder context's target bit rate in bits per second.
 func (e *Encoder) SetBitRate(bps int64) {
@@ -251,6 +285,10 @@ func (e *Encoder) SetBitRate(bps int64) {
 
 // Close frees the encoder and any hardware contexts it owns.
 func (e *Encoder) Close() {
+	if e.color != nil {
+		e.color.close()
+		e.color = nil
+	}
 	if e.hwFrame != nil {
 		e.hwFrame.Free()
 		e.hwFrame = nil
