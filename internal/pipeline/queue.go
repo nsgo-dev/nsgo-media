@@ -35,14 +35,14 @@ type packetQueue struct {
 	// head and tail are the first queued packet's timestamp and the
 	// latest one's, in tb, which give the time the queue holds.
 	head, tail int64
-	flushed    uint64 // the latest flush's generation
+	flushed    uint64 // the latest flush's generation, at first the pipeline's
 	closed     bool
 	// wake is called after a get, so the demuxer can read more.
 	wake func()
 }
 
 func newPacketQueue(tb ffmpeg.Rational, wake func()) *packetQueue {
-	q := &packetQueue{tb: tb, wake: wake, head: ffmpeg.NoPTS}
+	q := &packetQueue{tb: tb, wake: wake, head: ffmpeg.NoPTS, flushed: 1}
 	q.cond = sync.NewCond(&q.mu)
 	return q
 }
@@ -130,6 +130,26 @@ func (q *packetQueue) stats() (n, bytes int, dur time.Duration) {
 		dur = q.tb.Duration(q.tail - q.head)
 	}
 	return n, q.bytes, dur
+}
+
+// absent reports q holding nothing in the generation gen while other,
+// read from the same input, holds so much that q's track has nothing there.
+func (q *packetQueue) absent(other *packetQueue, gen uint64) bool {
+	if q.holds(gen) {
+		return false
+	}
+	other.mu.Lock()
+	flushed := other.flushed
+	other.mu.Unlock()
+	_, bytes, dur := other.stats()
+	return flushed == gen && (dur >= absentTime || bytes > maxQueueBytes)
+}
+
+// holds reports q holding packets, or having yet to flush for gen.
+func (q *packetQueue) holds(gen uint64) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.n > 0 || q.flushed != gen
 }
 
 // setTimeBase changes the time base, for a queue whose stream changed.

@@ -51,8 +51,13 @@ func (p *Pipeline) Tick() Status {
 	p.frames.frames = fq
 	p.frames.mu.Unlock()
 
+	// Past its sound a picture plays on; with none left, the clock stays at
+	// the sound's end.
+	soundOver := hasAudio && (audioEOF || p.audioAbsent(gen))
+	p.ring.setSilent(soundOver && (!audioEOF || hasVideo && !(videoEOF && len(fq) == 0)), p.Rate())
+
 	videoReady := !hasVideo || len(fq) > 0 || videoEOF
-	audioReady := !hasAudio || queued >= 100*time.Millisecond || audioEOF
+	audioReady := !hasAudio || queued >= 100*time.Millisecond || soundOver
 
 	if p.waitFirst {
 		if !videoReady || !audioReady {
@@ -79,9 +84,21 @@ func (p *Pipeline) Tick() Status {
 
 	pos := p.clock(hasAudio, paused)
 	if !p.waitFirst && !paused {
+		// Timestamps that jump in every track are no gap to wait out.
+		if p.running && haveAudio && firstAudio-pos > breakTime {
+			next := firstAudio
+			if hasVideo && len(fq) > 0 {
+				next = min(next, fq[0].PTS)
+			}
+			if next-pos > breakTime && (!hasVideo || len(fq) > 0 || videoEOF) {
+				p.begin(next, false)
+				pos = next
+			}
+		}
 		// Buffering: playback ran out of data the demuxer has yet to read.
 		if p.running && !demuxEOF {
-			out := hasAudio && starved && queued == 0 || hasVideo && !hasAudio && len(p.frames.snapshot()) == 0 && !videoEOF
+			silent := !hasAudio || soundOver && queued == 0
+			out := !silent && starved && queued == 0 || hasVideo && silent && len(p.frames.snapshot()) == 0 && !videoEOF
 			if out {
 				p.running = false
 				p.ring.stop()
@@ -144,12 +161,28 @@ func (p *Pipeline) begin(t time.Duration, paused bool) {
 	p.lastPos = t
 }
 
+// audioAbsent reports the audio track having nothing for now after what was
+// decoded of it: the picture is read well past it. That lasts until more of
+// the track is read.
+func (p *Pipeline) audioAbsent(gen uint64) bool {
+	p.mu.Lock()
+	same := p.videoStream >= 0 && p.audioInput() == p.inputs[0]
+	p.mu.Unlock()
+	switch {
+	case p.aq.holds(gen):
+		p.silentGen = 0
+	case same && p.aq.absent(p.vq, gen):
+		p.silentGen = gen
+	}
+	return p.silentGen == gen
+}
+
 func (p *Pipeline) clock(hasAudio, paused bool) time.Duration {
 	if p.waitFirst {
 		return p.target
 	}
-	if paused {
-		// Paused, the clock stays where it stopped or a step put it.
+	if paused || p.ended {
+		// The clock stays where it stopped, ended or a step put it.
 		p.smooth.valid = false
 		return p.lastPos
 	}
@@ -241,18 +274,19 @@ func (p *Pipeline) show(f *Frame) {
 func (p *Pipeline) Shown() *Frame { return p.shown }
 
 // enoughQueued reports the packet queues holding enough to resume after
-// buffering.
+// buffering, or all there is of their tracks.
 func (p *Pipeline) enoughQueued() bool {
-	ok := true
-	if p.video() >= 0 {
-		_, _, d := p.vq.stats()
-		ok = ok && d >= resumeTime
+	p.mu.Lock()
+	video, audio, gen := p.videoStream >= 0, p.audioStream >= 0, p.gen
+	vin, ain := p.inputs[0], p.audioInput()
+	vEOF, aEOF := vin.eof, ain.eof
+	p.mu.Unlock()
+	enough := func(q, other *packetQueue) bool {
+		_, _, d := q.stats()
+		return d >= resumeTime || video && audio && vin == ain && q.absent(other, gen)
 	}
-	if p.AudioTrack() >= 0 {
-		_, _, d := p.aq.stats()
-		ok = ok && d >= resumeTime
-	}
-	return ok
+	return (!video || vEOF || enough(p.vq, p.aq)) &&
+		(!audio || aEOF || p.silentGen == gen || enough(p.aq, p.vq))
 }
 
 func (q *frameQueue) snapshot() []*Frame {

@@ -19,6 +19,8 @@ The demuxer fills a bounded packet queue per stream. The audio decoder resamples
 
 The device's played count is the master clock: each device frame filled is recorded against the media time it plays, eased between the device's updates. Without audio a monotonic clock stands in.
 
+Silence holds that time while playback waits, and passes it at the rate where the audio track has no sound: before it starts, in a gap and after its end while there is a picture left. A track also counts as having none where its input is read 5 s of picture past it. A jump of over 10 s in every track is a break in the timestamps, which the clock follows at once.
+
 The video decoder delivers a frame in one of three forms, chosen per player by what every view can take:
 
 | Form | When |

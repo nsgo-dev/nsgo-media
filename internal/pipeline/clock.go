@@ -62,7 +62,7 @@ type chunk struct {
 	off      int    // frames already played
 	pts      time.Duration
 	perFrame float64 // nanoseconds
-	media    bool    // a burst of the media, not a pause
+	media    bool    // a burst of the media, not a pause, which holds the time at perFrame 0
 	silent   bool    // a burst sent as pauses, muted
 }
 
@@ -74,7 +74,8 @@ func (c *chunk) frames(ch int) int {
 }
 
 // span maps device frames [dev, dev+n) to media time from pts, perFrame
-// nanoseconds each; perFrame 0 holds pts, as silence does.
+// nanoseconds each; perFrame 0 holds pts, as silence does unless the media
+// has no sound there.
 type span struct {
 	dev      int64
 	n        int64
@@ -96,15 +97,21 @@ type audioRing struct {
 	gen      uint64
 	written  int64 // device frames filled
 	spans    []span
-	hold     time.Duration // the media time silence holds
+	last     int64         // the device frame after the last with the generation's sound
+	hold     time.Duration // the media time silence holds, or goes on from
 	skipTo   time.Duration // media before this is dropped, -1 for none
 	running  bool          // whether filling plays the queue
 	paused   bool
 	eof      bool // the decoder queued the generation's last samples
 	starved  bool // filling ran out while running
-	volume   float32
-	muted    bool
-	closed   bool
+	// silent is the media having no sound after the queue's: silence there
+	// passes media time at speed instead of holding it.
+	silent  bool
+	speed   float64
+	passing bool // such silence was the last filled
+	volume  float32
+	muted   bool
+	closed  bool
 
 	// An IEC 61937 stream's: bursts play whole, gaps are pause bursts.
 	iec   *audioout.IEC
@@ -113,7 +120,7 @@ type audioRing struct {
 }
 
 func newAudioRing(gen uint64) *audioRing {
-	r := &audioRing{volume: 1, skipTo: -1, rate: 48000, ch: 2, gen: gen}
+	r := &audioRing{volume: 1, skipTo: -1, rate: 48000, ch: 2, gen: gen, speed: 1}
 	r.cond = sync.NewCond(&r.mu)
 	return r
 }
@@ -137,7 +144,7 @@ func (r *audioRing) reset(rate, ch int, f *audioout.IEC) {
 		r.pause = pauseUnit(f)
 	}
 	r.chunks, r.frames = nil, 0
-	r.written = 0
+	r.written, r.last = 0, 0
 	r.spans = []span{{pts: r.hold}}
 	r.cond.Broadcast()
 	r.mu.Unlock()
@@ -173,11 +180,12 @@ func (r *audioRing) flush(gen uint64, t time.Duration) {
 	r.mu.Lock()
 	r.gen = gen
 	r.chunks, r.frames = nil, 0
-	r.eof, r.starved, r.running = false, false, false
+	r.eof, r.starved, r.running, r.silent = false, false, false, false
+	r.last, r.passing = 0, false
 	r.hold, r.skipTo = t, -1
 	r.spans = []span{{dev: r.written, pts: t}}
 	// The burst being sent goes on to its end, holding the clock.
-	r.burst.media = false
+	r.burst.media, r.burst.perFrame = false, 0
 	r.cond.Broadcast()
 	r.mu.Unlock()
 }
@@ -196,6 +204,26 @@ func (r *audioRing) stop() {
 	r.running = false
 	r.mu.Unlock()
 }
+
+// setSilent tells whether the media has no sound after the queue's, and the
+// rate its silence plays at.
+func (r *audioRing) setSilent(silent bool, speed float64) {
+	r.mu.Lock()
+	r.silent, r.speed = silent, speed
+	r.mu.Unlock()
+}
+
+// gap is the device frames of silence before c, whose sound comes later
+// than where the queue is. A difference the clock eases over begins none.
+func (r *audioRing) gap(c *chunk) int {
+	if d := c.pts - r.hold; d > maxClockDrift || r.passing && d > 0 {
+		return int(float64(d) / r.silence())
+	}
+	return 0
+}
+
+// silence is the media time a device frame of it passes, in nanoseconds.
+func (r *audioRing) silence() float64 { return float64(time.Second) / float64(r.rate) * r.speed }
 
 func (r *audioRing) setPaused(p bool) {
 	r.mu.Lock()
@@ -236,11 +264,11 @@ func (r *audioRing) status() (queued time.Duration, first time.Duration, haveFir
 }
 
 // drained reports the generation's last sample played: the queue is empty
-// after its end and the device played everything filled.
+// after its end and the device played it all.
 func (r *audioRing) drained(played int64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.eof && len(r.chunks) == 0 && played >= r.written-int64(r.rate/20)
+	return r.eof && len(r.chunks) == 0 && played >= r.last
 }
 
 // fill is the device's Fill: it plays the queue while running and not
@@ -277,6 +305,12 @@ func (r *audioRing) fill(dst []float32) {
 				}
 				r.skipTo = -1
 			}
+			if n := min(total-i, r.gap(c)); n > 0 {
+				clear(dst[i*ch : (i+n)*ch])
+				r.pass(int64(i), n, r.silence())
+				i += n
+				continue
+			}
 			n := min(total-i, c.frames(ch))
 			src := c.samples[c.off*ch : (c.off+n)*ch]
 			out := dst[i*ch : (i+n)*ch]
@@ -289,20 +323,36 @@ func (r *audioRing) fill(dst []float32) {
 			r.hold = c.pts
 			r.frames -= n
 			i += n
+			r.last, r.passing = r.written+int64(i), false
 			if c.frames(ch) == 0 {
 				r.chunks = r.chunks[1:]
 			}
 		}
-		if i < total && !r.eof {
+		if i < total && r.silent {
+			clear(dst[i*ch:])
+			r.pass(int64(i), total-i, r.silence())
+			i = total
+		} else if i < total && !r.eof {
 			r.starved = true
 		}
 		r.cond.Broadcast()
 	}
 	if i < total {
 		clear(dst[i*ch:])
-		r.addSpan(span{dev: r.written + int64(i), n: int64(total - i), pts: r.hold})
+		r.pass(int64(i), total-i, 0)
 	}
 	r.written += int64(total)
+}
+
+// pass records n frames of silence, off after those written, each passing
+// perFrame of media time. Sound of a time that passed is late, and dropped.
+func (r *audioRing) pass(off int64, n int, perFrame float64) {
+	s := span{dev: r.written + off, n: int64(n), pts: r.hold, perFrame: perFrame}
+	r.addSpan(s)
+	if perFrame > 0 {
+		r.hold, r.passing = s.end(), true
+		r.skipTo = r.hold
+	}
 }
 
 func (r *audioRing) addSpan(s span) {
@@ -352,8 +402,9 @@ func (r *audioRing) fillIEC(dst []byte) {
 			pts := b.pts + time.Duration(float64(b.off)*b.perFrame)
 			r.addSpan(span{dev: r.written + int64(i), n: int64(n), pts: pts, perFrame: b.perFrame})
 			r.hold = pts + time.Duration(float64(n)*b.perFrame)
+			r.last, r.passing = r.written+int64(i+n), false
 		} else {
-			r.addSpan(span{dev: r.written + int64(i), n: int64(n), pts: r.hold})
+			r.pass(int64(i), n, b.perFrame)
 		}
 		b.off += n
 		i += n
@@ -363,19 +414,26 @@ func (r *audioRing) fillIEC(dst []byte) {
 }
 
 // nextBurst takes the next queued burst, dropping those before skipTo,
-// or makes a pause burst when there is none or play is false.
+// or makes a pause burst when there is none yet or play is false.
 func (r *audioRing) nextBurst(play bool) chunk {
 	if play {
 		for len(r.chunks) > 0 {
 			c := r.chunks[0]
+			late := r.skipTo >= 0 && c.pts+burstDuration(&c, r.ch) <= r.skipTo
+			if !late && r.gap(&c) > 0 {
+				return chunk{data: r.pause, perFrame: r.silence()}
+			}
 			r.chunks = r.chunks[1:]
 			r.frames -= c.frames(r.ch)
-			if r.skipTo >= 0 && c.pts+burstDuration(&c, r.ch) <= r.skipTo {
+			if late {
 				continue
 			}
 			r.skipTo = -1
 			c.media = true
 			return c
+		}
+		if r.silent {
+			return chunk{data: r.pause, perFrame: r.silence()}
 		}
 		if !r.eof {
 			r.starved = true

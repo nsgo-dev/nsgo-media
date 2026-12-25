@@ -9,6 +9,7 @@ Small clips the pipeline's tests decode, made with FFmpeg's test sources:
 # bitmap.mkv: 8 s of 160×90 H.264 at 25 fps, keyframes each second, with the PGS stream bitmapsubs writes as PGS (eng), DVD (fra) and DVB (deu) tracks:
 #   A at 0.5 s, A and B updating it at 1 s, a clear at 1.5 s, C from 2 s to a clear at 6 s, D from 7.2 s to a clear at 7.7 s
 # vobsub.idx, vobsub.sub: the same cues as a VobSub file, DVD subtitles on a 160×90 canvas
+# gaps.mkv: 8 s of 160×90 H.264 at 25 fps with a 440 Hz tone, as AAC until 1 s, AAC from 3 s, AAC until 1 s and from 4 s to 5 s, and AC-3 as the last
 # vfr.mkv: 2 s of 160×90 H.264 at a variable rate, frames 20 to 60 ms apart, B-frames, a keyframe every 12 frames
 # hls/: 6 s in two variants, 320×180 and 160×90 H.264 with their own AAC, in 1 s TS segments
 # hls-aes/: 3 s of 160×90 in 1 s TS segments encrypted with AES-128 (key.bin)
@@ -32,6 +33,9 @@ ffmpeg -f lavfi -i testsrc2=size=160x90:rate=25:duration=8 -copyts -fix_sub_dura
 ffmpeg -fix_sub_duration -i pgs.sup -c:s dvdsub -palette 000000,ebebeb,f03c3c,808080,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,000000 -f vob -muxpreload 0 -muxdelay 0 vobsub.sub
 go run ./bitmapsubs idx vobsub.sub > vobsub.idx
 rm pgs.sup
+ffmpeg -f lavfi -i testsrc2=size=160x90:rate=25:duration=8 -f lavfi -i sine=frequency=440:sample_rate=48000:duration=8 -map 0:v -map 1:a -map 1:a -c:v libx264 -pix_fmt yuv420p -g 25 -bf 0 -b:v 20k -c:a:0 aac -b:a:0 24k -c:a:1 ac3 -b:a:1 96k full.mkv
+ffmpeg -i full.mkv -map 0:v -map 0:a:0 -map 0:a:0 -map 0:a:0 -map 0:a:1 -c copy -bsf:a:0 "noise=drop='gte(pts*tb,1)'" -bsf:a:1 "noise=drop='lt(pts*tb,3)'" -bsf:a:2 "noise=drop='between(pts*tb,1,4)+gte(pts*tb,5)'" -bsf:a:3 "noise=drop='between(pts*tb,1,4)+gte(pts*tb,5)'" -metadata:s:a:0 title=Short -metadata:s:a:1 title=Late -metadata:s:a:2 title=Gap -metadata:s:a:3 title="Gap in AC-3" gaps.mkv
+rm full.mkv
 ffmpeg -f lavfi -i testsrc2=size=160x90:rate=50:duration=2 -vf "select='not(mod(n\,3))+eq(mod(n\,7)\,1)'" -fps_mode vfr -c:v libx264 -pix_fmt yuv420p -g 12 -bf 2 vfr.mkv
 ffmpeg -f lavfi -i sine=frequency=440:sample_rate=48000:duration=2 -ac 2 -c:a dca -strict -2 -b:a 320k core.dts
 go run ./dtsext core.dts hd.dts

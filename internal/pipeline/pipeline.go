@@ -32,6 +32,13 @@ const (
 	queuedFrames    = 3 // decoded frames waiting for display
 	poolFrames      = queuedFrames + 4
 	resumeTime      = time.Second
+	// absentTime is how far one track is read past another of the same
+	// input before the other counts as having nothing there. Files keep
+	// their tracks closer together.
+	absentTime = 5 * time.Second
+	// breakTime is a gap in every track too long to be one: the source's
+	// timestamps jump, as where a live stream starts over.
+	breakTime = 10 * time.Second
 	// extraSurfaces are the surfaces a hardware decoder's pool keeps
 	// beyond what decoding needs: 4 for FFmpeg, and where pictures go to
 	// the GPU, one for each frame of the pool holding one.
@@ -143,6 +150,7 @@ type Pipeline struct {
 	wall           wallClock
 	lastPos        time.Duration
 	smooth         smoothClock
+	silentGen      uint64 // the generation whose sound read so far is over
 	halfFrame      time.Duration
 	dropped, empty int
 	lead           time.Duration // how early a frame shows

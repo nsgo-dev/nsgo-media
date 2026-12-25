@@ -423,6 +423,7 @@ func (p *Pipeline) decodeAudio(dec *ffmpeg.Decoder) {
 	anchored := false
 	idle := false          // a history fill needs no sound
 	var next time.Duration // the media time the tempo's next output starts at
+	var fed time.Duration  // and its next input
 	var stretched []float32
 
 	// choose decides how the track plays from its first packet, data:
@@ -541,10 +542,17 @@ func (p *Pipeline) decodeAudio(dec *ffmpeg.Decoder) {
 			}
 			perFrame := float64(time.Second) / float64(outRate)
 			var buf []float32
+			if tempo != nil && anchored && absDur(pts-fed) > maxClockDrift {
+				// The tempo knows no gap: it starts anew after one.
+				tempo.Close()
+				tempo, _ = ffmpeg.NewTempo(outRate, ch, rate)
+				anchored = false
+			}
 			if tempo != nil {
 				if !anchored {
 					next, anchored = pts, true
 				}
+				fed = pts + time.Duration(float64(len(samples)/ch)*perFrame)
 				stretched, _ = tempo.Process(samples, stretched[:0])
 				buf = append([]float32(nil), stretched...)
 				perFrame *= rate
