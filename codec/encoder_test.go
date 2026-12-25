@@ -210,3 +210,61 @@ func TestSetBitRateKeepsFrames(t *testing.T) {
 		}
 	})
 }
+
+// TestEncodersKeepColor encodes BGRA patches with fewer than the 720 rows from
+// which a decoder takes a stream that names no matrix for BT.709: every
+// backend's pictures must come with the matrix they were made with, BT.601
+// for VP8 and BT.709 for the others, and the colors come back.
+func TestEncodersKeepColor(t *testing.T) {
+	const w, h = 640, 360
+	patches := [][3]byte{{200, 30, 30}, {30, 200, 30}, {30, 30, 200}, {200, 200, 30}, {30, 200, 200}, {200, 30, 200}, {128, 128, 128}, {230, 230, 230}}
+	patch := w / len(patches)
+	data := make([]byte, w*h*4)
+	for i := 0; i < len(data); i += 4 {
+		p := patches[i/4%w/patch]
+		data[i], data[i+1], data[i+2], data[i+3] = p[2], p[1], p[0], 0xff
+	}
+	eachEncoder(t, 8_000_000, func(t *testing.T, enc *Encoder) {
+		// Two decoders, as a picture goes to only one format.
+		rgba, err := NewDecoder(DecoderConfig{Codec: enc.spec.codec})
+		if err != nil {
+			t.Skip(err)
+		}
+		defer rgba.Close()
+		yuv := newDecoder(t, DecoderConfig{Codec: enc.spec.codec})
+		for i := range 32 { // for the encoders that delay frames
+			au, err := enc.Encode(Frame{Format: BGRA, Width: w, Height: h, Data: data}, i == 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(au.Data) == 0 {
+				continue
+			}
+			img, err := rgba.Decode(au.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f, err := yuv.DecodeNV12(au.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if img == nil || f == nil {
+				continue
+			}
+			if want := ColorMatrix(colorSpace(enc.spec.codec)); f.Color.Matrix != want || f.Color.Range != RangeLimited {
+				t.Errorf("the picture has %+v, want matrix %d in limited range", f.Color, want)
+			}
+			for j, p := range patches {
+				got := img.Pix[h/2*img.Stride+(j*patch+patch/2)*4:]
+				for k := range p {
+					if d := int(got[k]) - int(p[k]); d > 8 || d < -8 {
+						t.Errorf("patch %v came out %v", p, got[:3])
+						break
+					}
+				}
+			}
+			return
+		}
+		t.Error("no picture came out")
+	})
+}

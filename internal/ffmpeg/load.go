@@ -179,6 +179,7 @@ var (
 	avChannelLayoutUninit  func(l ptr)
 	avChannelLayoutCopy    func(dst, src ptr) int32
 	avOptSet               func(obj ptr, name, value string, flags int32) int32
+	avOptFind              func(obj ptr, name string, unit ptr, optFlags, searchFlags int32) ptr
 	avOptSetInt            func(obj ptr, name string, value int64, flags int32) int32
 
 	swresampleVersion func() uint32
@@ -214,6 +215,7 @@ var (
 	avPacketFree            func(p **Packet)
 	avPacketUnref           func(p *Packet)
 	avPacketMoveRef         func(dst, src *Packet)
+	avPacketRef             func(dst, src *Packet) int32
 	avNewPacket             func(p *Packet, size int32) int32
 	avPacketSideDataGet     func(sd ptr, nb int32, typ int32) ptr
 	avPacketGetSideData     func(p *Packet, typ int32, size *uintptr) ptr
@@ -223,6 +225,11 @@ var (
 	avcodecGetSupportedCfg  func(c *CodecContext, codec *Codec, config int32, flags uint32, out *ptr, n *int32) int32
 	avcodecParametersAlloc  func() *CodecParameters
 	avcodecParametersFree   func(p **CodecParameters)
+	avBsfListParseStr       func(filters string, bsf *ptr) int32
+	avBsfInit               func(bsf ptr) int32
+	avBsfSendPacket         func(bsf ptr, p *Packet) int32
+	avBsfReceivePacket      func(bsf ptr, p *Packet) int32
+	avBsfFree               func(bsf *ptr)
 	avformatVersion         func() uint32
 	avformatAllocContext    func() *FormatContext
 	avformatOpenInput       func(c **FormatContext, url string, fmt ptr, opts *ptr) int32
@@ -294,6 +301,7 @@ var symbols = []sym{
 	{"avutil", "av_channel_layout_copy", &avChannelLayoutCopy},
 	{"avutil", "av_opt_set", &avOptSet},
 	{"avutil", "av_opt_set_int", &avOptSetInt},
+	{"avutil", "av_opt_find", &avOptFind},
 
 	{"swresample", "swresample_version", &swresampleVersion},
 	{"swresample", "swr_alloc_set_opts2", &swrAllocSetOpts2},
@@ -328,6 +336,7 @@ var symbols = []sym{
 	{"avcodec", "av_packet_free", &avPacketFree},
 	{"avcodec", "av_packet_unref", &avPacketUnref},
 	{"avcodec", "av_packet_move_ref", &avPacketMoveRef},
+	{"avcodec", "av_packet_ref", &avPacketRef},
 	{"avcodec", "av_new_packet", &avNewPacket},
 	{"avcodec", "av_packet_side_data_get", &avPacketSideDataGet},
 	{"avcodec", "av_packet_get_side_data", &avPacketGetSideData},
@@ -337,6 +346,11 @@ var symbols = []sym{
 	{"avcodec", "avcodec_get_supported_config", &avcodecGetSupportedCfg},
 	{"avcodec", "avcodec_parameters_alloc", &avcodecParametersAlloc},
 	{"avcodec", "avcodec_parameters_free", &avcodecParametersFree},
+	{"avcodec", "av_bsf_list_parse_str", &avBsfListParseStr},
+	{"avcodec", "av_bsf_init", &avBsfInit},
+	{"avcodec", "av_bsf_send_packet", &avBsfSendPacket},
+	{"avcodec", "av_bsf_receive_packet", &avBsfReceivePacket},
+	{"avcodec", "av_bsf_free", &avBsfFree},
 
 	{"avformat", "avformat_version", &avformatVersion},
 	{"avformat", "avformat_alloc_context", &avformatAllocContext},

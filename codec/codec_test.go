@@ -214,15 +214,13 @@ func TestSoftwareFallbackEncoder(t *testing.T) {
 	defer dec.Close()
 
 	var gotKey, gotImg bool
-	// Some software encoders (e.g. Windows Media Foundation's software MFT)
-	// prime several frames before emitting the first packet.
 	for i := range 32 {
 		au, err := enc.Encode(makeNV12Frame(w, h, i), i == 0)
 		if err != nil {
 			t.Fatalf("Encode %d: %v", i, err)
 		}
 		if len(au.Data) == 0 {
-			continue
+			t.Fatalf("Encode %d gave no unit", i)
 		}
 		t.Logf("SoftwareOnly %s emitted frame %d (len=%d key=%v)", enc.Name(), i, len(au.Data), au.Keyframe)
 		if au.Keyframe {

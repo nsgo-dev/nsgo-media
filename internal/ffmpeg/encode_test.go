@@ -23,6 +23,7 @@ func TestEncodeDecode(t *testing.T) {
 	}{
 		{"VP8", "libvpx", "yuv420p", map[string]string{"deadline": "realtime", "cpu-used": "8", "lag-in-frames": "0"}, []decoder{{"vp8", ""}, {"vp8", "cuda"}}},
 		{"AV1", "libaom-av1", "yuv420p", map[string]string{"usage": "realtime", "aom-params": "cpu-used=9", "row-mt": "1", "lag-in-frames": "0"}, []decoder{{"libdav1d", ""}, {"av1", "cuda"}}},
+		{"H.264 Media Foundation", "h264_mf", "nv12", map[string]string{"rate_control": "cbr", "hw_encoding": "0"}, []decoder{{"h264", ""}}},
 		{"H.264 NVENC", "h264_nvenc", "nv12", nvenc, []decoder{{"h264", ""}, {"h264", "cuda"}}},
 		{"HEVC NVENC", "hevc_nvenc", "nv12", nvenc, []decoder{{"hevc", ""}, {"hevc", "cuda"}}},
 		{"AV1 NVENC", "av1_nvenc", "nv12", nvenc, []decoder{{"libdav1d", ""}, {"av1", "cuda"}}},
