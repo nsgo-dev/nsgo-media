@@ -222,11 +222,6 @@ func (p *Pipeline) step(videoEOF bool) *Frame {
 		return nil
 	}
 	if p.filling != 0 {
-		if p.genA.Load() != p.fillGen {
-			// The decoder changed and decodes again from the shown frame.
-			p.filling, p.steps, p.detached = 0, 0, false
-			return nil
-		}
 		if !p.hist.finished(p.filling) {
 			return nil
 		}
@@ -303,7 +298,7 @@ func (p *Pipeline) fillBefore(cur time.Duration) {
 	id := p.hist.begin(cur, atStart, p.hist.first(cur))
 	gen := p.restart(seekTo, false, -1, &backFill{id: id, from: from, end: cur})
 	p.ring.flush(gen, cur)
-	p.filling, p.fillID, p.fillGen, p.fillFor, p.fillSpan, p.fillAtStart = id, id, gen, cur, span, atStart
+	p.filling, p.fillID, p.fillFor, p.fillSpan, p.fillAtStart = id, id, cur, span, atStart
 	p.detached = true
 }
 

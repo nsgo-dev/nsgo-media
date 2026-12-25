@@ -25,6 +25,9 @@ func (p *Pipeline) Tick() Status {
 	if p.adaptive != nil {
 		p.adapt(time.Now())
 	}
+	if gen := p.fellBack.Swap(0); gen != 0 && gen == p.genA.Load() {
+		p.redecode()
+	}
 	gen := p.genA.Load()
 	// The frame shown before the last one went out in a commit that ran,
 	// so its pixels may be written again.
@@ -148,6 +151,29 @@ func (p *Pipeline) Tick() Status {
 	st.Ended = p.ended
 	p.mu.Unlock()
 	return st
+}
+
+// redecode starts decoding again after the video decoder changed: with the
+// seek or the history fill it was in, or from the shown frame.
+func (p *Pipeline) redecode() {
+	switch {
+	case p.ended:
+	case p.waitFirst:
+		p.seekTo(p.target, p.exact, p.vdrop)
+	case p.filling != 0:
+		// The steps left fill the history again.
+		p.filling, p.fillSpan = 0, 0
+	case p.detached:
+		// Stepping forward or resuming seeks.
+	default:
+		vdrop := p.lastPos
+		if p.shown != nil {
+			vdrop = p.shown.PTS
+		}
+		steps := p.steps
+		p.seekTo(p.lastPos, true, vdrop)
+		p.steps = steps
+	}
 }
 
 // begin starts the clock at t: running unless paused, and with audio

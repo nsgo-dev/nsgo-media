@@ -84,6 +84,9 @@ type Options struct {
 	// OnEvent receives events on the pipeline's goroutines; it must not
 	// block.
 	OnEvent func(Event)
+	// failHardware, for tests, fails the hardware decoder's picture at a
+	// media time. Where no device opens, a software decoder poses as one.
+	failHardware func(pts time.Duration) error
 }
 
 // Pipeline is one opened source.
@@ -116,7 +119,8 @@ type Pipeline struct {
 	hwDevice    atomic.Value // string
 	gpuKind     atomic.Int32 // the GPUKind pictures go to the views as
 	reopenVideo atomic.Bool
-	audioOnly   atomic.Bool // the picture is not decoded (SetAudioOnly)
+	fellBack    atomic.Uint64 // the generation a hardware decoder failed in, for Tick
+	audioOnly   atomic.Bool   // the picture is not decoded (SetAudioOnly)
 
 	genA atomic.Uint64 // gen, for workers to read without the lock
 	rate atomic.Uint64 // float64 bits
@@ -144,6 +148,7 @@ type Pipeline struct {
 	waitFirst      bool
 	target         time.Duration
 	exact          bool
+	vdrop          time.Duration // the video a seek to target drops before
 	running        bool
 	buffering      bool
 	ended          bool
@@ -164,7 +169,6 @@ type Pipeline struct {
 	detached    bool // the decoders do not go on from the shown frame
 	filling     uint64
 	fillID      uint64 // the last fill, and what it was for
-	fillGen     uint64
 	fillFor     time.Duration
 	fillSpan    time.Duration
 	fillAtStart bool
@@ -341,7 +345,7 @@ func (p *Pipeline) OpenSources(src Source, audio *Source) (*Info, error) {
 		return nil, errClosed
 	}
 	p.waitFirst = true
-	p.target = p.start
+	p.target, p.vdrop = p.start, -1
 	p.lastPos = p.start
 	p.wall.set(p.start)
 	p.wg.Add(2 + len(p.inputs))
@@ -349,7 +353,7 @@ func (p *Pipeline) OpenSources(src Source, audio *Source) (*Info, error) {
 		go p.demux(d)
 	}
 	go p.decodeVideo(vdec, p.videoStream)
-	go p.decodeAudio(adec)
+	go p.decodeAudio(adec, p.audioStream)
 	p.opened.Store(true)
 	return p.info, nil
 }
@@ -443,6 +447,14 @@ func (p *Pipeline) openVideoDecoder(hardware bool) (*ffmpeg.Decoder, error) {
 				p.hwDevice.Store(dev)
 				return d, nil
 			}
+		}
+		if p.opts.failHardware != nil {
+			d, err := ffmpeg.NewDecoder(s.Params(), s.TimeBase(), 0, "", 0)
+			if err == nil {
+				d.HWDevice = "test"
+				p.hwDevice.Store(d.HWDevice)
+			}
+			return d, err
 		}
 	}
 	p.hwDevice.Store("")
@@ -601,7 +613,7 @@ func (p *Pipeline) seekTo(t time.Duration, exact bool, vdrop time.Duration) {
 	p.hist.clear()
 	p.steps, p.detached, p.filling = 0, false, 0
 	p.waitFirst, p.running, p.buffering = true, false, false
-	p.target, p.exact, p.lastPos = t, exact, t
+	p.target, p.exact, p.vdrop, p.lastPos = t, exact, vdrop, t
 	p.smooth.valid = false
 	p.wall.set(t)
 }

@@ -190,11 +190,13 @@ func (r *audioRing) flush(gen uint64, t time.Duration) {
 	r.mu.Unlock()
 }
 
-// start plays the queue from media time t, dropping what comes before it.
+// start plays the queue from media time t, where the clock is until the
+// device plays it, dropping what comes before it.
 func (r *audioRing) start(t time.Duration) {
 	r.mu.Lock()
 	r.running, r.starved = true, false
 	r.hold, r.skipTo = t, t
+	r.spans = []span{{dev: r.written, pts: t}}
 	r.mu.Unlock()
 }
 

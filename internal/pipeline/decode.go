@@ -90,6 +90,12 @@ func (p *Pipeline) decodeVideo(dec *ffmpeg.Decoder, stream int) {
 				ts = frame.PTS()
 			}
 			pts := p.vp.Load().tb.Duration(ts)
+			if fail := p.opts.failHardware; fail != nil && dec.HWDevice != "" {
+				if err := fail(pts); err != nil {
+					frame.Unref()
+					return err
+				}
+			}
 			if back != nil {
 				if err := fill(pts); err != nil {
 					return err
@@ -169,12 +175,6 @@ func (p *Pipeline) decodeVideo(dec *ffmpeg.Decoder, stream int) {
 				err = receive()
 			}
 			dec.Flush()
-			if back == nil {
-				p.frames.setEOF(gen)
-			} else if !backDone {
-				p.endFill(back, gen)
-				backDone = true
-			}
 		} else {
 			err = dec.Send(it.pkt)
 			if ffmpeg.IsAgain(err) {
@@ -185,21 +185,28 @@ func (p *Pipeline) decodeVideo(dec *ffmpeg.Decoder, stream int) {
 			}
 			freeItem(it)
 		}
-		if err == nil || errors.Is(err, ffmpeg.ErrInvalidData) {
-			continue
-		}
+		failed := err != nil && !errors.Is(err, ffmpeg.ErrInvalidData)
 		// A hardware decoder that fails gives way to software decoding,
-		// which starts again from the keyframe before the shown frame.
-		if dec.HWDevice != "" && (errors.Is(err, errHardware) || failures > 2) {
+		// which starts at the keyframe the presenter seeks to.
+		if failed && dec.HWDevice != "" && (errors.Is(err, errHardware) || failures > 2) {
 			if sw, serr := p.openVideoDecoder(false); serr == nil {
 				dec.Close()
 				dec = sw
+				p.fellBack.Store(gen)
+				gen = 0
 				p.emit(Event{Kind: EventHardware, Device: ""})
-				p.seekForFallback()
 				continue
 			}
 		}
-		failures++
+		if failed {
+			failures++
+		}
+		if it.eof && back == nil {
+			p.frames.setEOF(gen)
+		} else if it.eof && !backDone {
+			p.endFill(back, gen)
+			backDone = true
+		}
 	}
 }
 
@@ -224,19 +231,6 @@ func (p *Pipeline) frameDurationOf(id int) time.Duration {
 		return time.Duration(float64(time.Second) / fr)
 	}
 	return 40 * time.Millisecond
-}
-
-// seekForFallback restarts decoding at the shown position after the
-// decoder changed.
-func (p *Pipeline) seekForFallback() {
-	p.mu.Lock()
-	t := p.lastPos
-	p.gen++
-	gen := p.gen
-	p.genA.Store(gen)
-	p.requestSeek(&seekRequest{target: t, exact: true, vdrop: t - p.frameDurationOf(p.videoStream)/2, gen: gen})
-	p.mu.Unlock()
-	p.ring.flush(gen, t)
 }
 
 // convert scales and rotates a decoded picture into a pool frame, at the
@@ -381,11 +375,11 @@ func u32(b []byte) []uint32 {
 	return unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(b))), len(b)/4)
 }
 
-// decodeAudio decodes the audio queue into device samples for the ring,
-// or wraps its packets in IEC 61937 bursts when they pass through. How a
-// track plays is decided at its first packet, after it opened or was
-// chosen again, and the device changes to play it so.
-func (p *Pipeline) decodeAudio(dec *ffmpeg.Decoder) {
+// decodeAudio decodes the audio queue, at first of track, into device
+// samples for the ring, or wraps its packets in IEC 61937 bursts when they
+// pass through. How a track plays is decided at its first packet, after it
+// opened or was chosen again, and the device changes to play it so.
+func (p *Pipeline) decodeAudio(dec *ffmpeg.Decoder, track int) {
 	defer p.wg.Done()
 	var packer *ffmpeg.Packer
 	defer func() {
@@ -414,7 +408,7 @@ func (p *Pipeline) decodeAudio(dec *ffmpeg.Decoder) {
 	var stream *ffmpeg.Stream
 	streamIdx := -1 // the audio stream's index in its input
 	if dec != nil {
-		_, stream = p.stream(p.AudioTrack())
+		_, stream = p.stream(track)
 		tb, streamIdx = stream.TimeBase(), stream.Index()
 	}
 	decide := dec != nil     // how the track plays waits for its first packet

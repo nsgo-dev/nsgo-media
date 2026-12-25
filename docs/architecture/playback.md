@@ -58,7 +58,7 @@ Changing the variant discards the other tracks, plays the variant's own audio wh
 
 ## Seek and step
 
-A seek raises the pipeline's generation, flushes the queues and holds the clock at the target. Packets, frames and samples of an older generation are dropped wherever they are met, so a stale frame never shows. An exact seek drops what decodes before the target; a fast one starts at the keyframe. A hardware decoder that fails gives way to software and seeks again to the shown position.
+A seek raises the pipeline's generation, flushes the queues and holds the clock at the target. Packets, frames and samples of an older generation are dropped wherever they are met, so a stale frame never shows. An exact seek drops what decodes before the target; a fast one starts at the keyframe. A hardware decoder that fails gives way to software, and the presenter repeats the seek or step it was in, or seeks to the shown frame.
 
 While paused, a step forward shows the next queued frame. A step backward shows the previous frame from a bounded history of decoded pictures before the shown one. On a miss the decoder seeks to a window before the shown frame and keeps the frames up to it, doubling the window while it holds none.
 
