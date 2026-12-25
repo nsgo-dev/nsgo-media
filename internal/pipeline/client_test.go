@@ -188,17 +188,15 @@ func TestClientCarriesSingleFiles(t *testing.T) {
 			p.Seek(1020*time.Millisecond, true)
 			landsAt(t, p, 1020*time.Millisecond)
 			back := via.requests()[opened:]
-			// And back from the end, where the demuxer starts over.
+			// And back from the end, where the demuxer starts over, to play
+			// what is left: paused, it reads no further than the queues need.
 			p.Seek(5020*time.Millisecond, true)
 			landsAt(t, p, 5020*time.Millisecond)
 			endRead(t, p)
 			p.Seek(3420*time.Millisecond, true)
 			landsAt(t, p, 3420*time.Millisecond)
-			endRead(t, p)
+			playsOut(t, p, &ev, 3420*time.Millisecond)
 			p.Close()
-			if errs := ev.errors(); len(errs) != 0 {
-				t.Errorf("the seeks gave %v", errs)
-			}
 			sent := sentAll(t, via, got())
 			for rep := range 3 {
 				if r := fmt.Sprintf("/one/%d.mp4 %s", rep, probe); !slices.Contains(sent, r) {

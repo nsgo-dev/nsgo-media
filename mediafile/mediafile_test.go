@@ -71,7 +71,8 @@ func tone(n, rate, channels int) []float32 {
 	return s
 }
 
-// written is what probe reads back from a file.
+// written is what probe reads back from a file, but for the packets its edit
+// lists hide, which only decoding needs.
 type written struct {
 	format                string
 	videoCodec, pixFmt    string
@@ -138,12 +139,17 @@ func probe(t *testing.T, path string) written {
 	}
 	for in.Format.ReadPacket(pkt) == nil {
 		i := pkt.StreamIndex()
-		if f, ok := first[i]; !ok || pkt.PTS() < f {
-			first[i] = pkt.PTS()
+		shown := !pkt.Discard()
+		if shown {
+			if f, ok := first[i]; !ok || pkt.PTS() < f {
+				first[i] = pkt.PTS()
+			}
+			end[i] = max(end[i], pkt.PTS()+pkt.DurationTS())
 		}
-		end[i] = max(end[i], pkt.PTS()+pkt.DurationTS())
 		if i == video.Index() {
-			w.frames++
+			if shown {
+				w.frames++
+			}
 			if w.first == nil {
 				dec.Send(pkt)
 				got()

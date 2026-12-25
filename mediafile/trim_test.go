@@ -2,6 +2,7 @@ package mediafile
 
 import (
 	"bytes"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"slices"
@@ -167,6 +168,61 @@ func TestTrimsAudio(t *testing.T) {
 		if got, want := len(pcm)/2, int((end-start)*rate/time.Second); got < want-1024 || got > want+1024 {
 			t.Errorf("from frame %d %d samples decode, want about %d", first, got, want)
 		}
+		if w.frames != 36 {
+			t.Errorf("from frame %d %d frames show, want 36", first, w.frames)
+		}
+		playsFor(t, dst, 2, end-start)
+	}
+}
+
+// playsFor checks what tells any player how long the MP4 or MOV file at path plays, without a demuxer's reading of it: its header and each of its tracks' edit lists, one edit at the normal rate, last want.
+func playsFor(t *testing.T, path string, tracks int, want time.Duration) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	be := binary.BigEndian
+	var timescale, movie uint32
+	var edits [][]byte
+	var walk func(b []byte)
+	walk = func(b []byte) {
+		for len(b) >= 8 {
+			n := int(be.Uint32(b))
+			if n < 8 || n > len(b) {
+				return // the media data's 64-bit size, or the end
+			}
+			switch body := b[8:n]; string(b[4:8]) {
+			case "moov", "trak", "edts":
+				walk(body)
+			case "mvhd":
+				if body[0] != 0 {
+					t.Fatal("a movie header of version 1")
+				}
+				timescale, movie = be.Uint32(body[12:]), be.Uint32(body[16:])
+			case "elst":
+				edits = append(edits, body)
+			}
+			b = b[n:]
+		}
+	}
+	walk(data)
+	last := func(d uint32) time.Duration {
+		return time.Duration(float64(d) / float64(timescale) * float64(time.Second))
+	}
+	if d := last(movie); !near(d, want, time.Millisecond) {
+		t.Errorf("the movie lasts %v, want %v", d, want)
+	}
+	if len(edits) != tracks {
+		t.Fatalf("%d edit lists, want %d", len(edits), tracks)
+	}
+	for i, e := range edits {
+		if e[0] != 0 || be.Uint32(e[4:]) != 1 {
+			t.Fatalf("track %d has the edit list %x, want one edit", i, e)
+		}
+		if d := last(be.Uint32(e[8:])); !near(d, want, time.Millisecond) || int32(be.Uint32(e[12:])) < 0 || be.Uint32(e[16:]) != 1<<16 {
+			t.Errorf("track %d plays %v from %d, want %v", i, d, int32(be.Uint32(e[12:])), want)
+		}
 	}
 }
 
@@ -288,6 +344,10 @@ func TestTrimsAcrossBFrames(t *testing.T) {
 			}
 		}
 		r.Close()
+		if w := probe(t, dst); w.frames != c.last-c.first+1 {
+			t.Errorf("frames %d to %d: %d show", c.first, c.last, w.frames)
+		}
+		playsFor(t, dst, 1, want)
 		got, _ := videoPackets(t, dst)
 		all, _ := videoPackets(t, srcPath)
 		if !sameRun(got, all) {

@@ -382,6 +382,9 @@ func (p *Packet) SetDiscard(discard bool) {
 	}
 }
 
+// Discard reports the packet being one to decode but not to show, as a demuxer marks those outside the edit list.
+func (p *Packet) Discard() bool { return i32(p.ptr(), offAVPacketFlags)&pktFlagDiscard != 0 }
+
 // MoveTo moves the packet's data and properties to dst, leaving it empty.
 func (p *Packet) MoveTo(dst *Packet) { avPacketMoveRef(dst, p) }
 
