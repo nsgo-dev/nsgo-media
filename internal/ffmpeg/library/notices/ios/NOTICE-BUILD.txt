@@ -22,10 +22,11 @@ Configured with:
   --disable-iconv
   --enable-libxml2
   --disable-encoders
-  --enable-encoder=aac,prores_ks,libvpx_vp9,libopus,libmp3lame
+  --enable-encoder=aac,prores_ks,libvpx_vp8,libvpx_vp9,libopus,libmp3lame
   --enable-libvpx
   --enable-libopus
   --enable-libmp3lame
+  --enable-libdav1d
   --disable-decoder=libvpx_vp8,libvpx_vp9,libopus
   --disable-muxers
   --enable-muxer=spdif,mov,mp4,ipod,webm,adts,mp3
@@ -51,7 +52,7 @@ libavformat links libxml2 statically, under the MIT license in COPYING.libxml2, 
 Source: https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz
 SHA-256: 98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821
 
-libavcodec links libvpx's VP9 encoder statically, under the BSD 3-Clause license in COPYING.libvpx.
+libavcodec links libvpx's VP8 and VP9 encoders statically, under the BSD 3-Clause license in COPYING.libvpx.
 Source: https://github.com/webmproject/libvpx/archive/refs/tags/v1.17.0.tar.gz
 SHA-256: 1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a
 
@@ -62,3 +63,7 @@ SHA-256: 65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1
 libavcodec links LAME's MP3 encoder statically, unchanged, under the LGPL 2.0 or later in COPYING.lame; its source, lame-3.100.tar.gz, ships beside FFmpeg's.
 Source: https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
 SHA-256: ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+
+libavcodec links dav1d statically, under the BSD 2-Clause license in COPYING.dav1d and the Alliance for Open Media Patent License 1.0 in PATENTS.dav1d.
+Source: https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz
+SHA-256: ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
