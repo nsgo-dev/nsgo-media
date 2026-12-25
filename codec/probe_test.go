@@ -14,6 +14,12 @@ func TestSamples(t *testing.T) {
 		t.Fatalf("Decoders: %v", err)
 	}
 	for _, c := range codecs {
+		if samples[c] == nil {
+			if hw := slices.IndexFunc(decs, func(d Capability) bool { return d.Codec == c && d.Hardware }); hw >= 0 {
+				t.Errorf("Decoders lists %+v, which no sample tells", decs[hw])
+			}
+			continue
+		}
 		names := []string{softwareDecoder(c)}
 		for _, hw := range hardwareDecodeDevices() {
 			decodes := hardwareDecodes(c, hw)

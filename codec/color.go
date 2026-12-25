@@ -8,6 +8,8 @@ import "github.com/nsgo-dev/nsgo-media/internal/ffmpeg"
 // limited range, and BT.709 for pictures of 720 rows or more and BT.601
 // below.
 //
+// VP8 streams cannot declare color: theirs is always BT.601.
+//
 // A Decoder keeps what an H.264 stream last said: parameter sets that leave
 // color out after others declared it do not make it unspecified again. Open
 // a new Decoder for a new stream.
@@ -107,4 +109,13 @@ func colorOf(f *ffmpeg.Frame) Color {
 		Transfer:  ColorTransfer(f.ColorTrc()),
 		Primaries: ColorPrimaries(f.ColorPrimaries()),
 	}
+}
+
+// colorSpace is the matrix Encoder makes YUV of RGB with for codec: BT.709,
+// but BT.601 for VP8, whose streams cannot name another.
+func colorSpace(codec string) int32 {
+	if codec == VP8 {
+		return ffmpeg.ColorSpaceBT470BG
+	}
+	return ffmpeg.ColorSpaceBT709
 }

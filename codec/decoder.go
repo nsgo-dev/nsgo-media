@@ -14,8 +14,8 @@ import (
 
 // DecoderConfig configures a low-latency video decoder.
 type DecoderConfig struct {
-	// Codec is the stream codec name: H264, HEVC or AV1; defaults to H264
-	// when empty.
+	// Codec is the stream codec name: H264, HEVC, AV1 or VP8; defaults to
+	// H264 when empty.
 	Codec string
 	// SoftwareOnly skips hardware acceleration and decodes in software.
 	SoftwareOnly bool
@@ -65,7 +65,8 @@ type Decoder struct {
 // NewDecoder opens a low-latency video decoder, preferring the platform's
 // hardware decoder and falling back to software when unavailable. On Linux
 // that is VAAPI, then NVIDIA's NVDEC, which also takes over a stream VAAPI
-// turns out not to decode. Decoders lists what this machine has.
+// turns out not to decode. VP8 always decodes in software. Decoders lists
+// what this machine has.
 func NewDecoder(cfg DecoderConfig) (*Decoder, error) {
 	var devices []string
 	if !cfg.SoftwareOnly {

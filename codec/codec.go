@@ -2,7 +2,7 @@
 // hardware capability probing on top of NSGo Media's bundled FFmpeg
 // libraries.
 //
-// Video encoders handle H.264, HEVC and AV1, configured for interactive
+// Video encoders handle H.264, HEVC, AV1 and VP8, configured for interactive
 // streaming: no B-frames, low-delay settings, on-demand keyframes with inline
 // parameter sets or sequence headers, and dynamic bit-rate updates. Video
 // decoders prefer platform hardware acceleration and fall back to software
@@ -26,11 +26,12 @@ const (
 	H264 = "h264"
 	HEVC = "hevc"
 	AV1  = "av1"
+	VP8  = "vp8"
 )
 
 // codecs are the codecs the package handles, in the order Encoders and
 // Decoders report them.
-var codecs = []string{H264, HEVC, AV1}
+var codecs = []string{H264, HEVC, AV1, VP8}
 
 func supported(codec string) bool { return slices.Contains(codecs, codec) }
 
@@ -81,14 +82,16 @@ type Frame struct {
 	// Stride (or Width).
 	UVStride int
 	// Color is what a decoded picture's stream says of its color. Encoder
-	// ignores it: it takes NV12 as limited-range BT.709.
+	// ignores it: it takes NV12 as limited-range BT.709, or BT.601 for VP8,
+	// whose streams stand for nothing else.
 	Color Color
 }
 
 // AccessUnit is one encoded video frame: H.264 and HEVC in Annex B format,
-// AV1 as a temporal unit of low-overhead OBUs. Keyframes carry inline
-// parameter sets (H.264's SPS and PPS, HEVC's VPS, SPS and PPS) or AV1's
-// sequence header, so a decoder can recover immediately after dropped frames.
+// AV1 as a temporal unit of low-overhead OBUs, VP8 as a frame of RFC 6386.
+// Keyframes carry inline parameter sets (H.264's SPS and PPS, HEVC's VPS, SPS
+// and PPS), AV1's sequence header or VP8's frame header, so a decoder can
+// recover immediately after dropped frames.
 type AccessUnit struct {
 	Data     []byte
 	Keyframe bool
@@ -97,11 +100,11 @@ type AccessUnit struct {
 
 // Capability describes an encoder or decoder available on this machine.
 type Capability struct {
-	// Codec is the standard codec name: H264, HEVC or AV1.
+	// Codec is the standard codec name: H264, HEVC, AV1 or VP8.
 	Codec string
 	// Name is the underlying FFmpeg encoder, decoder or hardware device
 	// name (e.g. "h264_videotoolbox", "hevc_nvenc", "av1_qsv",
-	// "libopenh264", "videotoolbox", "hevc").
+	// "libopenh264", "libvpx", "videotoolbox", "hevc", "libdav1d").
 	Name string
 	// Hardware reports whether the implementation uses hardware acceleration.
 	Hardware bool

@@ -40,8 +40,11 @@ func capabilitiesOf(caps []codec.Capability, c string) []codec.Capability {
 
 // hasParameterSets reports whether a keyframe's access unit carries what a
 // decoder joining there needs: H.264's SPS and PPS, HEVC's VPS, SPS and
-// PPS, or AV1's sequence header.
+// PPS, AV1's sequence header or VP8's keyframe header.
 func hasParameterSets(c string, data []byte) bool {
+	if c == codec.VP8 {
+		return len(data) > 10 && data[0]&1 == 0 && data[3] == 0x9d && data[4] == 0x01 && data[5] == 0x2a
+	}
 	found := map[int]bool{}
 	if c == codec.AV1 {
 		for _, t := range obuTypes(data) {
@@ -150,13 +153,12 @@ func TestCodecCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Decoders: %v", err)
 	}
-	valid := map[string]bool{codec.H264: true, codec.HEVC: true, codec.AV1: true}
 	for _, list := range [][]codec.Capability{encs, decs} {
 		// Each codec's capabilities come together, hardware first.
-		order := map[string]int{codec.H264: 0, codec.HEVC: 1, codec.AV1: 2}
+		order := map[string]int{codec.H264: 0, codec.HEVC: 1, codec.AV1: 2, codec.VP8: 3}
 		last, sawSoftware := -1, map[string]bool{}
 		for _, cap := range list {
-			if !valid[cap.Codec] {
+			if _, ok := order[cap.Codec]; !ok {
 				t.Fatalf("capability %+v has an unknown codec", cap)
 			}
 			if order[cap.Codec] < last {
@@ -171,7 +173,7 @@ func TestCodecCapabilities(t *testing.T) {
 			}
 		}
 	}
-	for _, c := range []string{codec.H264, codec.HEVC} {
+	for _, c := range []string{codec.H264, codec.HEVC, codec.VP8} {
 		var sw bool
 		for _, cap := range capabilitiesOf(decs, c) {
 			sw = sw || !cap.Hardware
@@ -190,23 +192,22 @@ func TestCodecCapabilities(t *testing.T) {
 			t.Errorf("Decoders lists no VideoToolbox HEVC decoder: %+v", decs)
 		}
 	}
-	for _, c := range []string{codec.H264, codec.HEVC, codec.AV1} {
+	for _, c := range []string{codec.H264, codec.HEVC, codec.AV1, codec.VP8} {
 		t.Logf("%s encoders: %+v", c, capabilitiesOf(encs, c))
 		t.Logf("%s decoders: %+v", c, capabilitiesOf(decs, c))
 	}
 }
 
 func TestUnsupportedCodec(t *testing.T) {
-	if _, err := codec.NewEncoder(codec.EncoderConfig{Codec: "vp8", Width: 64, Height: 64}); err == nil {
-		t.Error("NewEncoder took codec vp8")
+	if _, err := codec.NewEncoder(codec.EncoderConfig{Codec: "vp9", Width: 64, Height: 64}); err == nil {
+		t.Error("NewEncoder took codec vp9")
 	}
-	if _, err := codec.NewDecoder(codec.DecoderConfig{Codec: "vp8"}); err == nil {
-		t.Error("NewDecoder took codec vp8")
+	if _, err := codec.NewDecoder(codec.DecoderConfig{Codec: "vp9"}); err == nil {
+		t.Error("NewDecoder took codec vp9")
 	}
 }
 
-// TestCodecRoundTrip encodes with every encoder Encoders reports, HEVC and
-// AV1 among them, and decodes with every decoder of the codec: no frame is
+// TestCodecRoundTrip encodes with every encoder Encoders reports and decodes with every decoder of the codec: no frame is
 // held back or reordered, forced keyframes carry their parameter sets or
 // sequence header, a fresh decoder joins at a keyframe after a bit-rate
 // change, and the pictures match the input.
@@ -219,11 +220,11 @@ func TestCodecRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Decoders: %v", err)
 	}
-	for _, c := range []string{codec.H264, codec.HEVC, codec.AV1} {
+	for _, c := range []string{codec.H264, codec.HEVC, codec.AV1, codec.VP8} {
 		t.Run(c, func(t *testing.T) {
 			caps := capabilitiesOf(encs, c)
 			if len(caps) == 0 {
-				if runtime.GOOS == "darwin" && c != codec.AV1 {
+				if runtime.GOOS == "darwin" && (c == codec.H264 || c == codec.HEVC) {
 					t.Fatalf("no %s encoder on macOS", c)
 				}
 				t.Skipf("no %s encoder on this machine", c)
@@ -348,14 +349,19 @@ func roundTrip(t *testing.T, cap codec.Capability, decCaps []codec.Capability) {
 	}
 }
 
-// nv12ToRGB converts one NV12 sample to RGB with limited-range BT.709, as
-// the encoders tag their streams.
-func nv12ToRGB(y, u, v byte) (r, g, b int) {
+// nv12ToRGB converts one NV12 sample to RGB with limited-range m, or BT.709
+// where Media Foundation's streams do not say.
+func nv12ToRGB(m codec.ColorMatrix, y, u, v byte) (r, g, b int) {
+	kr, kb, ok := m.Coefficients()
+	if !ok {
+		kr, kb, _ = codec.MatrixBT709.Coefficients()
+	}
+	kg := 1 - kr - kb
 	yf := (float64(y) - 16) * 255 / 219
 	uf := (float64(u) - 128) * 255 / 224
 	vf := (float64(v) - 128) * 255 / 224
 	clamp := func(f float64) int { return max(0, min(255, int(f+0.5))) }
-	return clamp(yf + 1.5748*vf), clamp(yf - 0.1873*uf - 0.4681*vf), clamp(yf + 1.8556*uf)
+	return clamp(yf + 2*(1-kr)*vf), clamp(yf - 2*(1-kb)*kb/kg*uf - 2*(1-kr)*kr/kg*vf), clamp(yf + 2*(1-kb)*uf)
 }
 
 // TestDecodeNV12 decodes the same units with Decode and DecodeNV12, on
@@ -372,7 +378,7 @@ func TestDecodeNV12(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Decoders: %v", err)
 	}
-	for _, c := range []string{codec.H264, codec.HEVC, codec.AV1} {
+	for _, c := range []string{codec.H264, codec.HEVC, codec.AV1, codec.VP8} {
 		t.Run(c, func(t *testing.T) {
 			caps, decCaps := capabilitiesOf(encs, c), capabilitiesOf(decs, c)
 			if len(caps) == 0 || len(decCaps) == 0 {
@@ -480,7 +486,7 @@ func compareNV12RGBA(t *testing.T, i int, f *codec.Frame, img *image.RGBA) {
 	for y := range f.Height {
 		for x := range f.Width {
 			uv := f.UV[(y/2)*f.UVStride+(x/2)*2:]
-			r, g, b := nv12ToRGB(f.Data[y*f.Stride+x], uv[0], uv[1])
+			r, g, b := nv12ToRGB(f.Color.Matrix, f.Data[y*f.Stride+x], uv[0], uv[1])
 			p := img.Pix[y*img.Stride+x*4:]
 			for k, v := range [3]int{r, g, b} {
 				d := v - int(p[k])

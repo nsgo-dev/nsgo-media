@@ -69,6 +69,17 @@ On Linux, `codec` tries NVENC before VAAPI. On a machine with both an RTX 5080 a
 
 VAAPI's pictures were 0.4 to 1.4 dB closer to the source at slightly lower rates. The other cost is probing: `Encoders` took about 0.4 s there on every call and `Decoders` as much on its first, against under 30 ms with the Intel GPU alone.
 
+The software encoders of AV1 and VP8 run on up to 4 threads. The same test encodes 60 NV12 frames with each at 60 fps, 6 Mbps for 720p and 12 Mbps for 1080p, on a Core Ultra 9 285K under Linux (2026-12-25):
+
+| Encoder | Size | Mean | p95 | CPU a frame |
+| --- | --- | --- | --- | --- |
+| `libvpx` | 720p | 1.9 ms | 2.3 ms | 4.2 ms |
+| `libvpx` | 1080p | 4.0 ms | 4.5 ms | 9.0 ms |
+| `libaom-av1` | 720p | 3.1 ms | 3.7 ms | 8.3 ms |
+| `libaom-av1` | 1080p | 5.8 ms | 6.7 ms | 15.3 ms |
+
+A keyframe costs more, as at a new bit rate: at 1080p up to about 17 ms with `libvpx` and 44 ms with `libaom-av1` on screens of text.
+
 `TestMeasureDecodeNV12` decodes 30 such 1080p H.264 frames on the default decoder: on a MacBook Pro (M1 Max) with VideoToolbox, `Decode` took 6.69 ms a picture and `DecodeNV12`, which skips the conversion to RGBA, 3.51 ms (2026-12-17).
 
 `BenchmarkDecode` decodes a 1080p H.264 keyframe of raw samples, so what follows the decoding weighs most. On a Core Ultra 9 285K's integrated GPU with VAAPI on Linux, `DecodeNV12` took 4.2 ms and allocated 3.1 MB a picture, `DecodeNV12Into` 3.8 ms and 5 KB, and `DecodeHardware`, which copies nothing, 2.4 ms (2026-12-23).

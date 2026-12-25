@@ -67,6 +67,7 @@ const (
 	colorRangeMPEG      = 1
 	colorRangeJPEG      = 2
 	ColorSpaceBT709     = 1
+	ColorSpaceBT470BG   = 5 // BT.601
 	ColorSpaceBT2020NCL = 9
 	ColorSpaceBT2020CL  = 10
 

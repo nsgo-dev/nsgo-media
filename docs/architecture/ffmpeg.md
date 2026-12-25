@@ -45,7 +45,7 @@ Libraries linked statically into FFmpeg's, each with its license shipped beside 
 | nv-codec-headers (`windows_x64`, Linux) | MIT | The loader of NVIDIA's driver, compiled into libavutil and libavcodec |
 | Cisco's `openh264` (Linux) | BSD 2-Clause | Software H.264 where no hardware encoder opens |
 
-libaom encodes AV1 rather than SVT-AV1: built for real time only it is about half SVT-AV1's size, needs a few threads rather than dozens, and changes its bit rate while encoding. Its cost is CMake, which the tool downloads pinned. iOS has no software AV1 encoder, as VideoToolbox encodes H.264 and HEVC there at a fraction of the power.
+libaom encodes AV1 rather than SVT-AV1: built for real time only it is about half SVT-AV1's size, and needs a few threads rather than dozens. It could change its bit rate while encoding, but FFmpeg 9.1's `avcodec_encode_reconfigure` crashes with it, so `codec` opens it anew, as it does libvpx, which has no such call. Its cost is CMake, which the tool downloads pinned. iOS has no software AV1 encoder, as VideoToolbox encodes H.264 and HEVC there at a fraction of the power.
 
 - Each archive, `ffmpeg-<version>-<target>.zip`, holds the six libraries under their run-time names, their licenses' notices, `ffmpeg.patch` and `BUILD.txt` with the sources, the changes and the configure line.
 - `dist/ffmpeg/source` gets FFmpeg's and LAME's release tarballs and `ffmpeg.patch`, the libraries' complete source.

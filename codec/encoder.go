@@ -13,8 +13,8 @@ import (
 
 // EncoderConfig configures a low-latency video encoder.
 type EncoderConfig struct {
-	// Codec is the target codec name: H264, HEVC or AV1; defaults to H264
-	// when empty.
+	// Codec is the target codec name: H264, HEVC, AV1 or VP8; defaults to
+	// H264 when empty.
 	Codec string
 	// Width and Height are the picture dimensions in pixels (must be positive
 	// and even for 4:2:0 encoding).
@@ -58,7 +58,8 @@ type Encoder struct {
 // NewEncoder opens a low-latency video encoder for cfg, preferring hardware
 // encoders and falling back to available alternatives unless cfg.Name or
 // cfg.SoftwareOnly restricts the choice. On Linux it takes NVIDIA's NVENC
-// before VAAPI, so a machine with both GPUs encodes on NVIDIA's.
+// before VAAPI, so a machine with both GPUs encodes on NVIDIA's. AV1 falls
+// back to libaom, except on iOS, and VP8 always encodes in software.
 func NewEncoder(cfg EncoderConfig) (*Encoder, error) {
 	if cfg.Codec == "" {
 		cfg.Codec = H264
@@ -129,7 +130,7 @@ func NewEncoder(cfg EncoderConfig) (*Encoder, error) {
 		pkt.Free()
 		return nil, err
 	}
-	swFrame.SetColor(ffmpeg.ColorSpaceBT709, false)
+	swFrame.SetColor(colorSpace(cfg.Codec), false)
 
 	return &Encoder{
 		spec:     chosen,
@@ -172,8 +173,9 @@ func (e *Encoder) Hardware() bool { return e.spec.hardware }
 
 // SetBitRate changes the target bit rate (in bits per second) from the next
 // frame. Backends that fix the rate when they open, VideoToolbox, Media
-// Foundation, VAAPI and OpenH264, start anew there. That makes the frame a
-// keyframe, as NVENC does too; setting the rate they already run at does not.
+// Foundation, VAAPI, OpenH264, libvpx and libaom, start anew there. That
+// makes the frame a keyframe, as NVENC does too; setting the rate they
+// already run at does not.
 func (e *Encoder) SetBitRate(bps int) error {
 	if e.closed {
 		return errors.New("codec: encoder is closed")
@@ -323,7 +325,7 @@ func (e *Encoder) fillInput(f Frame) error {
 			return nil
 		}
 		e.srcWrap.SetGeometry(e.width, e.height, e.nv12Fmt)
-		e.srcWrap.SetColor(ffmpeg.ColorSpaceBT709, false)
+		e.srcWrap.SetColor(colorSpace(e.spec.codec), false)
 		e.srcWrap.SetPlane(0, unsafe.Pointer(&f.Data[0]), yStride)
 		e.srcWrap.SetPlane(1, unsafe.Pointer(&uvData[0]), uvStride)
 		err := e.scaler.Convert(e.swFrame, e.srcWrap)

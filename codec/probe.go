@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"runtime"
+	"strconv"
 	"sync"
 	"unsafe"
 
@@ -25,6 +26,11 @@ type encoderSpec struct {
 	// Foundation opens transforms that refuse every frame, as Windows on
 	// ARM's HEVC Video Extension does.
 	probe bool
+	// cbr gives the encoder a constant bit rate through FFmpeg's options,
+	// for those that otherwise let it vary.
+	cbr bool
+	// threads is the most threads the encoder has, 0 for FFmpeg's choice.
+	threads int
 }
 
 // platformEncoders returns candidate encoders of codec for the current OS,
@@ -33,8 +39,12 @@ func platformEncoders(codec string) []encoderSpec {
 	switch codec {
 	case H264:
 		return h264Encoders()
-	case HEVC, AV1:
+	case HEVC:
 		return hevcAV1Encoders(codec)
+	case AV1:
+		return append(hevcAV1Encoders(codec), libaom)
+	case VP8:
+		return []encoderSpec{libvpx}
 	}
 	return nil
 }
@@ -56,6 +66,43 @@ func nvenc(codec string) encoderSpec {
 			"forced-idr":  "1",
 		},
 	}
+}
+
+// libvpx is the software VP8 encoder of every platform, with the speed
+// WebRTC gives it on desktops.
+var libvpx = encoderSpec{
+	codec:           VP8,
+	name:            "libvpx",
+	pixFmt:          "yuv420p",
+	reopenOnBitRate: true,
+	cbr:             true,
+	threads:         4,
+	options: map[string]string{
+		"deadline":      "realtime",
+		"cpu-used":      "-6",
+		"lag-in-frames": "0",
+	},
+}
+
+// libaom is the software AV1 encoder, which the libraries lack on iOS. As
+// tuned for screens it keeps text sharp at the same rate, and gives up
+// little on a camera's pictures. libaom can change its rate while it runs,
+// but FFmpeg 9.1's avcodec_encode_reconfigure crashes, so it starts anew.
+var libaom = encoderSpec{
+	codec:           AV1,
+	name:            "libaom-av1",
+	pixFmt:          "yuv420p",
+	reopenOnBitRate: true,
+	cbr:             true,
+	threads:         4,
+	options: map[string]string{
+		"usage":         "realtime",
+		"lag-in-frames": "0",
+		"row-mt":        "1",
+		"aq-mode":       "3",
+		// FFmpeg's own tile-columns fails for pictures too narrow for two.
+		"aom-params": "cpu-used=10:tune-content=screen:tile-columns=1",
+	},
 }
 
 func h264Encoders() []encoderSpec {
@@ -176,8 +223,8 @@ func h264Encoders() []encoderSpec {
 // with the same low-latency tuning as H.264's: no B-frames, parameter sets
 // or sequence headers on every keyframe, and keyframes on demand. Outside
 // VideoToolbox's software mode and Media Foundation's software transforms
-// they need hardware: no LGPL software HEVC encoder is bundled, and AV1's,
-// libaom, is not among them yet.
+// they need hardware: no LGPL software HEVC encoder is bundled, and AV1's
+// is libaom.
 func hevcAV1Encoders(codec string) []encoderSpec {
 	prefix := codec + "_"
 	switch runtime.GOOS {
@@ -306,7 +353,7 @@ func hardwareDecodeDevices() []string {
 }
 
 // Encoders probes the machine's available video encoders of every codec
-// (H264, HEVC, then AV1), each codec's ordered with preferred hardware
+// (H264, HEVC, AV1, then VP8), each codec's ordered with preferred hardware
 // encoders first and software fallbacks after. Each reported encoder has
 // been verified to open on the current system, which takes a few tenths of a
 // second on every call where there is an NVIDIA GPU.
@@ -345,7 +392,7 @@ func Encoders() ([]Capability, error) {
 }
 
 // Decoders probes the machine's available video decoders of every codec
-// (H264, HEVC, then AV1), each codec's ordered with hardware acceleration
+// (H264, HEVC, AV1, then VP8), each codec's ordered with hardware acceleration
 // first and software fallback after. Hardware AV1 decoding, and any on
 // NVIDIA's NVDEC (cuda), is reported only when the device decodes a sample
 // keyframe, since GPUs differ in the codecs they decode. A device is asked
@@ -378,10 +425,10 @@ func Decoders() ([]Capability, error) {
 
 // softwareDecoder is the FFmpeg decoder that decodes codec without
 // hardware, empty when none is compiled in. FFmpeg's own AV1 decoder only
-// drives hardware, so AV1 needs libdav1d or libaom.
+// drives hardware, so AV1 needs libdav1d, or libaom in other builds.
 func softwareDecoder(codec string) string {
 	switch codec {
-	case H264, HEVC:
+	case H264, HEVC, VP8:
 		if ffmpeg.HasDecoder(codec) {
 			return codec
 		}
@@ -397,12 +444,17 @@ func softwareDecoder(codec string) string {
 
 // needsSample reports whether only decoding a sample tells that the device
 // hw decodes codec: opening the device does for the others.
-func needsSample(codec, hw string) bool { return codec == AV1 || hw == "cuda" }
+func needsSample(codec, hw string) bool { return codec == AV1 || codec == VP8 || hw == "cuda" }
 
 // hardwareDecodes reports whether codec decodes on the hardware device hw.
+// VP8, which has no sample, never does here: not every GPU takes it, and
+// software decodes it.
 func hardwareDecodes(codec, hw string) bool {
 	if !needsSample(codec, hw) {
 		return ffmpeg.DecoderSupportsHW(codec, hw)
+	}
+	if samples[codec] == nil {
+		return false
 	}
 	once, _ := sampled.LoadOrStore([2]string{codec, hw}, sync.OnceValue(func() bool {
 		return decodesOnHardware(codec, hw, samples[codec])
@@ -567,6 +619,12 @@ func encodeBlack(enc *ffmpeg.Encoder, pixFmt string, w, h int) error {
 func openSpec(spec encoderSpec, w, h, fps int, bitRate int64) (*ffmpeg.Encoder, error) {
 	opts := make(map[string]string, len(spec.options))
 	maps.Copy(opts, spec.options)
+	if spec.cbr {
+		// The rate as the minimum makes it constant, with a buffer of a
+		// second that starts half full, as a keyframe may take that much.
+		opts["minrate"] = strconv.FormatInt(bitRate, 10)
+		opts["rc_init_occupancy"] = strconv.FormatInt(min(bitRate, 1<<30)/2, 10)
+	}
 	return ffmpeg.NewEncoder(ffmpeg.EncoderConfig{
 		Name:       spec.name,
 		HWDevice:   spec.hwDevice,
@@ -577,8 +635,9 @@ func openSpec(spec encoderSpec, w, h, fps int, bitRate int64) (*ffmpeg.Encoder, 
 		FPS:        fps,
 		BitRate:    bitRate,
 		GOPSize:    fps * 2,
-		ColorSpace: ffmpeg.ColorSpaceBT709,
+		ColorSpace: colorSpace(spec.codec),
 		FullRange:  false,
+		Threads:    min(spec.threads, runtime.NumCPU()),
 		Options:    opts,
 	})
 }

@@ -304,17 +304,28 @@ func TestAllAvailableEncoders(t *testing.T) {
 }
 
 func TestMeasureEncodeLatency(t *testing.T) {
-	const w, h = 1920, 1080
+	measureEncode(t, codec.EncoderConfig{Codec: codec.H264, Width: 1920, Height: 1080, BitRate: 12_000_000})
+	encs, err := codec.Encoders()
+	if err != nil {
+		t.Fatalf("Encoders: %v", err)
+	}
+	for _, cap := range encs {
+		if cap.Hardware || cap.Codec != codec.AV1 && cap.Codec != codec.VP8 {
+			continue
+		}
+		measureEncode(t, codec.EncoderConfig{Codec: cap.Codec, Name: cap.Name, SoftwareOnly: true, Width: 1280, Height: 720, BitRate: 6_000_000})
+		measureEncode(t, codec.EncoderConfig{Codec: cap.Codec, Name: cap.Name, SoftwareOnly: true, Width: 1920, Height: 1080, BitRate: 12_000_000})
+	}
+}
+
+// measureEncode logs how long the encoder of cfg takes for a frame at 60 fps,
+// and the CPU time of the process meanwhile.
+func measureEncode(t *testing.T, cfg codec.EncoderConfig) {
+	t.Helper()
 	const warmup = 10
 	const samples = 60
 
-	enc, err := codec.NewEncoder(codec.EncoderConfig{
-		Codec:   codec.H264,
-		Width:   w,
-		Height:  h,
-		FPS:     60,
-		BitRate: 12_000_000,
-	})
+	enc, err := codec.NewEncoder(cfg)
 	if err != nil {
 		t.Fatalf("NewEncoder: %v", err)
 	}
@@ -323,7 +334,7 @@ func TestMeasureEncodeLatency(t *testing.T) {
 	// Pre-generate NV12 frames so we measure encoding, not test-frame generation.
 	frames := make([]codec.Frame, 4)
 	for i := range frames {
-		frames[i] = makeNV12Frame(w, h, i)
+		frames[i] = makeNV12Frame(cfg.Width, cfg.Height, i)
 	}
 	for i := range warmup {
 		if _, err := enc.Encode(frames[i%len(frames)], i == 0); err != nil {
@@ -333,6 +344,7 @@ func TestMeasureEncodeLatency(t *testing.T) {
 
 	durs := make([]time.Duration, 0, samples)
 	var totalBytes int
+	cpu := cpuTime()
 	for i := range samples {
 		start := time.Now()
 		au, err := enc.Encode(frames[i%len(frames)], false)
@@ -343,6 +355,7 @@ func TestMeasureEncodeLatency(t *testing.T) {
 		durs = append(durs, d)
 		totalBytes += len(au.Data)
 	}
+	cpu = cpuTime() - cpu
 	slices.Sort(durs)
 	var sum time.Duration
 	for _, d := range durs {
@@ -351,9 +364,9 @@ func TestMeasureEncodeLatency(t *testing.T) {
 	mean := sum / time.Duration(len(durs))
 	p50 := durs[len(durs)/2]
 	p95 := durs[int(math.Ceil(float64(len(durs))*0.95))-1]
-	t.Logf("1080p NV12 encode latency (%s, hw=%v): mean=%s p50=%s p95=%s min=%s max=%s avgBytes=%d",
-		enc.Name(), enc.Hardware(),
-		fmtDur(mean), fmtDur(p50), fmtDur(p95), fmtDur(durs[0]), fmtDur(durs[len(durs)-1]),
+	t.Logf("%dp NV12 encode latency (%s, hw=%v): mean=%s p50=%s p95=%s min=%s max=%s cpu=%s avgBytes=%d",
+		cfg.Height, enc.Name(), enc.Hardware(),
+		fmtDur(mean), fmtDur(p50), fmtDur(p95), fmtDur(durs[0]), fmtDur(durs[len(durs)-1]), fmtDur(cpu/samples),
 		totalBytes/samples)
 }
 
