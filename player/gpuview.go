@@ -505,11 +505,11 @@ func (g *gpuPicture) setMatrix(pic *pipeline.GPUPicture) {
 		return
 	}
 	g.paramsData, g.paramsSet = p, true
-	buf := make([]byte, 64)
+	var buf [64]byte
 	for i, v := range p {
 		binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(v))
 	}
-	g.dev.WriteBuffer(g.params, 0, buf)
+	g.dev.WriteBuffer(g.params, 0, buf[:])
 }
 
 // shaderParams packs the YUV-to-RGB matrix and HDR mode flags into the

@@ -110,3 +110,29 @@ func TestSDRClipIsNotHDR(t *testing.T) {
 		t.Fatal("av.mkv reported HDR=true, want false")
 	}
 }
+
+func TestToneMapHLGLUTAccuracy(t *testing.T) {
+	initToneMap()
+	// Check every 12-bit HLG grayscale and saturated color value above the knee
+	// against the exact bt2390Linear formula.
+	for i := range 4096 {
+		r := hlgInvLUT[i]
+		if r <= 0 {
+			continue
+		}
+		yi := min(int(r*4095.0+0.5), 4095)
+		m := r * hlgOOTFLUT[yi]
+		got := hlgScale(m)
+		var want float32
+		if m <= bt2390KneeL {
+			want = sdrWhiteScale
+		} else {
+			want = float32(bt2390Linear(float64(m))) / m
+		}
+		got8 := toSRGB8(m * got)
+		want8 := toSRGB8(m * want)
+		if got8 != want8 {
+			t.Fatalf("i=%d m=%g: LUT sRGB8=%d, exact sRGB8=%d (gotScale=%g wantScale=%g)", i, m, got8, want8, got, want)
+		}
+	}
+}

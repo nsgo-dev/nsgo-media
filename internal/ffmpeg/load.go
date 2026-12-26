@@ -134,6 +134,10 @@ func bind(handles map[string]uintptr) (err error) {
 		if err != nil {
 			return fmt.Errorf("ffmpeg: lib%s has no %s: %w", s.lib, s.name, err)
 		}
+		if p, ok := s.fn.(*uintptr); ok {
+			*p = addr
+			continue
+		}
 		purego.RegisterFunc(s.fn, addr)
 	}
 	return nil
@@ -142,57 +146,205 @@ func bind(handles map[string]uintptr) (err error) {
 // ptr is a C pointer argument or result.
 type ptr = unsafe.Pointer
 
+// Hot-path C function addresses called through purego.SyscallN to avoid
+// purego.RegisterFunc's per-call reflect allocations and dispatch overhead.
 var (
-	avutilVersion          func() uint32
-	avVersionInfo          func() string
-	avLogSetLevel          func(level int32)
-	avStrerror             func(code int32, buf *byte, size uintptr) int32
-	avMalloc               func(size uintptr) ptr
-	avFree                 func(p ptr)
-	avDictGet              func(d ptr, key string, prev ptr, flags int32) ptr
-	avDictIterate          func(d ptr, prev ptr) ptr
-	avDictSet              func(d *ptr, key, value string, flags int32) int32
-	avDictFree             func(d *ptr)
-	avFrameAlloc           func() *Frame
-	avFrameFree            func(f **Frame)
-	avFrameUnref           func(f *Frame)
-	avFrameMoveRef         func(dst, src *Frame)
-	avFrameClone           func(f *Frame) *Frame
-	avFrameGetBuffer       func(f *Frame, align int32) int32
-	avFrameMakeWritable    func(f *Frame) int32
-	avFrameCopyProps       func(dst, src *Frame) int32
-	avGetPixFmt            func(name string) int32
-	avGetPixFmtName        func(f int32) string
-	avGetSampleFmt         func(name string) int32
-	avGetSampleFmtName     func(f int32) string
-	avSampleFmtIsPlanar    func(f int32) int32
-	avGetBytesPerSample    func(f int32) int32
-	avHwdeviceFindType     func(name string) int32
-	avHwdeviceCtxCreate    func(ref *ptr, typ int32, device ptr, opts ptr, flags int32) int32
-	avHwframeCtxAlloc      func(deviceCtx ptr) ptr
-	avHwframeCtxInit       func(ref ptr) int32
-	avHwframeGetBuffer     func(hwframeCtx ptr, f *Frame, flags int32) int32
-	avHwframeTransferData  func(dst, src *Frame, flags int32) int32
-	avBufferUnref          func(ref *ptr)
-	avBufferRef            func(ref ptr) ptr
-	avChannelLayoutDefault func(l ptr, channels int32)
-	avChannelLayoutUninit  func(l ptr)
-	avChannelLayoutCopy    func(dst, src ptr) int32
-	avOptSet               func(obj ptr, name, value string, flags int32) int32
-	avOptFind              func(obj ptr, name string, unit ptr, optFlags, searchFlags int32) ptr
-	avOptSetInt            func(obj ptr, name string, value int64, flags int32) int32
+	symAvFree                  uintptr
+	symAvFrameUnref            uintptr
+	symAvFrameMoveRef          uintptr
+	symAvFrameGetBuffer        uintptr
+	symAvFrameCopyProps        uintptr
+	symAvFrameMakeWritable     uintptr
+	symAvHwframeGetBuffer      uintptr
+	symAvHwframeTransferData   uintptr
+	symAvChannelLayoutDefault  uintptr
+	symSwrConvert              uintptr
+	symSwsScaleFrame           uintptr
+	symAvcodecSendPacket       uintptr
+	symAvcodecReceiveFrame     uintptr
+	symAvcodecSendFrame        uintptr
+	symAvcodecReceivePacket    uintptr
+	symAvcodecFlushBuffers     uintptr
+	symAvPacketUnref           uintptr
+	symAvPacketMoveRef         uintptr
+	symAvPacketRef             uintptr
+	symAvNewPacket             uintptr
+	symAvReadFrame             uintptr
+	symAvioFlush               uintptr
+	symAvioSeek                uintptr
+	symAvWriteFrame            uintptr
+	symAvInterleavedWriteFrame uintptr
+	symAvBuffersrcAddFrame     uintptr
+	symAvBuffersinkGetFrame    uintptr
+)
+
+func avFree(p ptr) {
+	purego.SyscallN(symAvFree, uintptr(p))
+}
+
+func avFrameUnref(f *Frame) {
+	purego.SyscallN(symAvFrameUnref, uintptr(unsafe.Pointer(f)))
+}
+
+func avFrameMoveRef(dst, src *Frame) {
+	purego.SyscallN(symAvFrameMoveRef, uintptr(unsafe.Pointer(dst)), uintptr(unsafe.Pointer(src)))
+}
+
+func avFrameGetBuffer(f *Frame, align int32) int32 {
+	r, _, _ := purego.SyscallN(symAvFrameGetBuffer, uintptr(unsafe.Pointer(f)), uintptr(uint32(align)))
+	return int32(r)
+}
+
+func avFrameCopyProps(dst, src *Frame) int32 {
+	r, _, _ := purego.SyscallN(symAvFrameCopyProps, uintptr(unsafe.Pointer(dst)), uintptr(unsafe.Pointer(src)))
+	return int32(r)
+}
+
+func avFrameMakeWritable(f *Frame) int32 {
+	r, _, _ := purego.SyscallN(symAvFrameMakeWritable, uintptr(unsafe.Pointer(f)))
+	return int32(r)
+}
+
+func avHwframeGetBuffer(hwframeCtx ptr, f *Frame, flags int32) int32 {
+	r, _, _ := purego.SyscallN(symAvHwframeGetBuffer, uintptr(hwframeCtx), uintptr(unsafe.Pointer(f)), uintptr(uint32(flags)))
+	return int32(r)
+}
+
+func avHwframeTransferData(dst, src *Frame, flags int32) int32 {
+	r, _, _ := purego.SyscallN(symAvHwframeTransferData, uintptr(unsafe.Pointer(dst)), uintptr(unsafe.Pointer(src)), uintptr(uint32(flags)))
+	return int32(r)
+}
+
+func avChannelLayoutDefault(l ptr, channels int32) {
+	purego.SyscallN(symAvChannelLayoutDefault, uintptr(l), uintptr(uint32(channels)))
+}
+
+func swrConvert(s ptr, out *ptr, outCount int32, in *ptr, inCount int32) int32 {
+	r, _, _ := purego.SyscallN(symSwrConvert, uintptr(s), uintptr(unsafe.Pointer(out)), uintptr(uint32(outCount)), uintptr(unsafe.Pointer(in)), uintptr(uint32(inCount)))
+	return int32(r)
+}
+
+func swsScaleFrame(ctx ptr, dst, src *Frame) int32 {
+	r, _, _ := purego.SyscallN(symSwsScaleFrame, uintptr(ctx), uintptr(unsafe.Pointer(dst)), uintptr(unsafe.Pointer(src)))
+	return int32(r)
+}
+
+func avcodecSendPacket(c *CodecContext, p *Packet) int32 {
+	r, _, _ := purego.SyscallN(symAvcodecSendPacket, uintptr(unsafe.Pointer(c)), uintptr(unsafe.Pointer(p)))
+	return int32(r)
+}
+
+func avcodecReceiveFrame(c *CodecContext, f *Frame) int32 {
+	r, _, _ := purego.SyscallN(symAvcodecReceiveFrame, uintptr(unsafe.Pointer(c)), uintptr(unsafe.Pointer(f)))
+	return int32(r)
+}
+
+func avcodecSendFrame(c *CodecContext, f *Frame) int32 {
+	r, _, _ := purego.SyscallN(symAvcodecSendFrame, uintptr(unsafe.Pointer(c)), uintptr(unsafe.Pointer(f)))
+	return int32(r)
+}
+
+func avcodecReceivePacket(c *CodecContext, p *Packet) int32 {
+	r, _, _ := purego.SyscallN(symAvcodecReceivePacket, uintptr(unsafe.Pointer(c)), uintptr(unsafe.Pointer(p)))
+	return int32(r)
+}
+
+func avcodecFlushBuffers(c *CodecContext) {
+	purego.SyscallN(symAvcodecFlushBuffers, uintptr(unsafe.Pointer(c)))
+}
+
+func avPacketUnref(p *Packet) {
+	purego.SyscallN(symAvPacketUnref, uintptr(unsafe.Pointer(p)))
+}
+
+func avPacketMoveRef(dst, src *Packet) {
+	purego.SyscallN(symAvPacketMoveRef, uintptr(unsafe.Pointer(dst)), uintptr(unsafe.Pointer(src)))
+}
+
+func avPacketRef(dst, src *Packet) int32 {
+	r, _, _ := purego.SyscallN(symAvPacketRef, uintptr(unsafe.Pointer(dst)), uintptr(unsafe.Pointer(src)))
+	return int32(r)
+}
+
+func avNewPacket(p *Packet, size int32) int32 {
+	r, _, _ := purego.SyscallN(symAvNewPacket, uintptr(unsafe.Pointer(p)), uintptr(uint32(size)))
+	return int32(r)
+}
+
+func avReadFrame(c *FormatContext, p *Packet) int32 {
+	r, _, _ := purego.SyscallN(symAvReadFrame, uintptr(unsafe.Pointer(c)), uintptr(unsafe.Pointer(p)))
+	return int32(r)
+}
+
+func avioFlush(pb ptr) {
+	purego.SyscallN(symAvioFlush, uintptr(pb))
+}
+
+func avioSeek(pb ptr, offset int64, whence int32) int64 {
+	r, _, _ := purego.SyscallN(symAvioSeek, uintptr(pb), uintptr(offset), uintptr(uint32(whence)))
+	return int64(r)
+}
+
+func avWriteFrame(c *FormatContext, p *Packet) int32 {
+	r, _, _ := purego.SyscallN(symAvWriteFrame, uintptr(unsafe.Pointer(c)), uintptr(unsafe.Pointer(p)))
+	return int32(r)
+}
+
+func avInterleavedWriteFrame(c *FormatContext, p *Packet) int32 {
+	r, _, _ := purego.SyscallN(symAvInterleavedWriteFrame, uintptr(unsafe.Pointer(c)), uintptr(unsafe.Pointer(p)))
+	return int32(r)
+}
+
+func avBuffersrcAddFrame(ctx ptr, f *Frame, flags int32) int32 {
+	r, _, _ := purego.SyscallN(symAvBuffersrcAddFrame, uintptr(ctx), uintptr(unsafe.Pointer(f)), uintptr(uint32(flags)))
+	return int32(r)
+}
+
+func avBuffersinkGetFrame(ctx ptr, f *Frame) int32 {
+	r, _, _ := purego.SyscallN(symAvBuffersinkGetFrame, uintptr(ctx), uintptr(unsafe.Pointer(f)))
+	return int32(r)
+}
+
+var (
+	avutilVersion         func() uint32
+	avVersionInfo         func() string
+	avLogSetLevel         func(level int32)
+	avStrerror            func(code int32, buf *byte, size uintptr) int32
+	avMalloc              func(size uintptr) ptr
+	avDictGet             func(d ptr, key string, prev ptr, flags int32) ptr
+	avDictIterate         func(d ptr, prev ptr) ptr
+	avDictSet             func(d *ptr, key, value string, flags int32) int32
+	avDictFree            func(d *ptr)
+	avFrameAlloc          func() *Frame
+	avFrameFree           func(f **Frame)
+	avFrameClone          func(f *Frame) *Frame
+	avGetPixFmt           func(name string) int32
+	avGetPixFmtName       func(f int32) string
+	avGetSampleFmt        func(name string) int32
+	avGetSampleFmtName    func(f int32) string
+	avSampleFmtIsPlanar   func(f int32) int32
+	avGetBytesPerSample   func(f int32) int32
+	avHwdeviceFindType    func(name string) int32
+	avHwdeviceCtxCreate   func(ref *ptr, typ int32, device ptr, opts ptr, flags int32) int32
+	avHwframeCtxAlloc     func(deviceCtx ptr) ptr
+	avHwframeCtxInit      func(ref ptr) int32
+	avBufferUnref         func(ref *ptr)
+	avBufferRef           func(ref ptr) ptr
+	avChannelLayoutUninit func(l ptr)
+	avChannelLayoutCopy   func(dst, src ptr) int32
+	avOptSet              func(obj ptr, name, value string, flags int32) int32
+	avOptFind             func(obj ptr, name string, unit ptr, optFlags, searchFlags int32) ptr
+	avOptSetInt           func(obj ptr, name string, value int64, flags int32) int32
 
 	swresampleVersion func() uint32
 	swrAllocSetOpts2  func(s *ptr, outLayout ptr, outFmt, outRate int32, inLayout ptr, inFmt, inRate int32, logOffset int32, logCtx ptr) int32
 	swrInit           func(s ptr) int32
-	swrConvert        func(s ptr, out *ptr, outCount int32, in *ptr, inCount int32) int32
 	swrFree           func(s *ptr)
 	swrGetDelay       func(s ptr, base int64) int64
 
 	swscaleVersion  func() uint32
 	swsFreeContext  func(ctx ptr)
 	swsAllocContext func() ptr
-	swsScaleFrame   func(ctx ptr, dst, src *Frame) int32
 
 	avcodecVersion          func() uint32
 	avcodecFindDecoder      func(id int32) *Codec
@@ -202,21 +354,12 @@ var (
 	avcodecFreeContext      func(c **CodecContext)
 	avcodecParametersToCtx  func(c *CodecContext, par *CodecParameters) int32
 	avcodecOpen2            func(c *CodecContext, codec *Codec, opts *ptr) int32
-	avcodecSendPacket       func(c *CodecContext, p *Packet) int32
-	avcodecReceiveFrame     func(c *CodecContext, f *Frame) int32
-	avcodecSendFrame        func(c *CodecContext, f *Frame) int32
-	avcodecReceivePacket    func(c *CodecContext, p *Packet) int32
-	avcodecFlushBuffers     func(c *CodecContext)
 	avcodecGetName          func(id int32) string
 	avcodecGetHWConfig      func(c *Codec, i int32) ptr
 	avcodecDecodeSubtitle2  func(c *CodecContext, sub ptr, got *int32, p *Packet) int32
 	avsubtitleFree          func(sub ptr)
 	avPacketAlloc           func() *Packet
 	avPacketFree            func(p **Packet)
-	avPacketUnref           func(p *Packet)
-	avPacketMoveRef         func(dst, src *Packet)
-	avPacketRef             func(dst, src *Packet) int32
-	avNewPacket             func(p *Packet, size int32) int32
 	avPacketSideDataGet     func(sd ptr, nb int32, typ int32) ptr
 	avPacketGetSideData     func(p *Packet, typ int32, size *uintptr) ptr
 	avcodecDescriptorByID   func(id int32) ptr
@@ -236,18 +379,13 @@ var (
 	avFindInputFormat       func(name string) ptr
 	avformatFindStreamInfo  func(c *FormatContext, opts ptr) int32
 	avformatCloseInput      func(c **FormatContext)
-	avReadFrame             func(c *FormatContext, p *Packet) int32
 	avformatSeekFile        func(c *FormatContext, stream int32, minTS, ts, maxTS int64, flags int32) int32
 	avioAllocContext        func(buf ptr, size int32, write int32, opaque uintptr, read, writeFn, seek uintptr) ptr
 	avioContextFree         func(c *ptr)
-	avioFlush               func(pb ptr)
-	avioSeek                func(pb ptr, offset int64, whence int32) int64
 	avGuessFormat           func(name string, filename, mime ptr) ptr
 	avformatAllocOutputCtx2 func(c **FormatContext, ofmt ptr, name, filename string) int32
 	avformatNewStream       func(c *FormatContext, codec ptr) *Stream
 	avformatWriteHeader     func(c *FormatContext, opts *ptr) int32
-	avWriteFrame            func(c *FormatContext, p *Packet) int32
-	avInterleavedWriteFrame func(c *FormatContext, p *Packet) int32
 	avWriteTrailer          func(c *FormatContext) int32
 	avioOpen                func(pb *ptr, url string, flags int32) int32
 	avioClosep              func(pb *ptr) int32
@@ -259,8 +397,6 @@ var (
 	avfilterGraphCreateFilt func(ctx *ptr, filt ptr, name, args string, opaque ptr, graph ptr) int32
 	avfilterLink            func(src ptr, srcPad uint32, dst ptr, dstPad uint32) int32
 	avfilterGraphConfig     func(graph ptr, log ptr) int32
-	avBuffersrcAddFrame     func(ctx ptr, f *Frame, flags int32) int32
-	avBuffersinkGetFrame    func(ctx ptr, f *Frame) int32
 )
 
 var symbols = []sym{
@@ -269,19 +405,19 @@ var symbols = []sym{
 	{"avutil", "av_log_set_level", &avLogSetLevel},
 	{"avutil", "av_strerror", &avStrerror},
 	{"avutil", "av_malloc", &avMalloc},
-	{"avutil", "av_free", &avFree},
+	{"avutil", "av_free", &symAvFree},
 	{"avutil", "av_dict_get", &avDictGet},
 	{"avutil", "av_dict_iterate", &avDictIterate},
 	{"avutil", "av_dict_set", &avDictSet},
 	{"avutil", "av_dict_free", &avDictFree},
 	{"avutil", "av_frame_alloc", &avFrameAlloc},
 	{"avutil", "av_frame_free", &avFrameFree},
-	{"avutil", "av_frame_unref", &avFrameUnref},
-	{"avutil", "av_frame_move_ref", &avFrameMoveRef},
+	{"avutil", "av_frame_unref", &symAvFrameUnref},
+	{"avutil", "av_frame_move_ref", &symAvFrameMoveRef},
 	{"avutil", "av_frame_clone", &avFrameClone},
-	{"avutil", "av_frame_get_buffer", &avFrameGetBuffer},
-	{"avutil", "av_frame_copy_props", &avFrameCopyProps},
-	{"avutil", "av_frame_make_writable", &avFrameMakeWritable},
+	{"avutil", "av_frame_get_buffer", &symAvFrameGetBuffer},
+	{"avutil", "av_frame_copy_props", &symAvFrameCopyProps},
+	{"avutil", "av_frame_make_writable", &symAvFrameMakeWritable},
 	{"avutil", "av_get_pix_fmt", &avGetPixFmt},
 	{"avutil", "av_get_pix_fmt_name", &avGetPixFmtName},
 	{"avutil", "av_get_sample_fmt", &avGetSampleFmt},
@@ -292,11 +428,11 @@ var symbols = []sym{
 	{"avutil", "av_hwdevice_ctx_create", &avHwdeviceCtxCreate},
 	{"avutil", "av_hwframe_ctx_alloc", &avHwframeCtxAlloc},
 	{"avutil", "av_hwframe_ctx_init", &avHwframeCtxInit},
-	{"avutil", "av_hwframe_get_buffer", &avHwframeGetBuffer},
-	{"avutil", "av_hwframe_transfer_data", &avHwframeTransferData},
+	{"avutil", "av_hwframe_get_buffer", &symAvHwframeGetBuffer},
+	{"avutil", "av_hwframe_transfer_data", &symAvHwframeTransferData},
 	{"avutil", "av_buffer_unref", &avBufferUnref},
 	{"avutil", "av_buffer_ref", &avBufferRef},
-	{"avutil", "av_channel_layout_default", &avChannelLayoutDefault},
+	{"avutil", "av_channel_layout_default", &symAvChannelLayoutDefault},
 	{"avutil", "av_channel_layout_uninit", &avChannelLayoutUninit},
 	{"avutil", "av_channel_layout_copy", &avChannelLayoutCopy},
 	{"avutil", "av_opt_set", &avOptSet},
@@ -306,14 +442,14 @@ var symbols = []sym{
 	{"swresample", "swresample_version", &swresampleVersion},
 	{"swresample", "swr_alloc_set_opts2", &swrAllocSetOpts2},
 	{"swresample", "swr_init", &swrInit},
-	{"swresample", "swr_convert", &swrConvert},
+	{"swresample", "swr_convert", &symSwrConvert},
 	{"swresample", "swr_free", &swrFree},
 	{"swresample", "swr_get_delay", &swrGetDelay},
 
 	{"swscale", "swscale_version", &swscaleVersion},
 	{"swscale", "sws_freeContext", &swsFreeContext},
 	{"swscale", "sws_alloc_context", &swsAllocContext},
-	{"swscale", "sws_scale_frame", &swsScaleFrame},
+	{"swscale", "sws_scale_frame", &symSwsScaleFrame},
 
 	{"avcodec", "avcodec_version", &avcodecVersion},
 	{"avcodec", "avcodec_find_decoder", &avcodecFindDecoder},
@@ -323,21 +459,21 @@ var symbols = []sym{
 	{"avcodec", "avcodec_free_context", &avcodecFreeContext},
 	{"avcodec", "avcodec_parameters_to_context", &avcodecParametersToCtx},
 	{"avcodec", "avcodec_open2", &avcodecOpen2},
-	{"avcodec", "avcodec_send_packet", &avcodecSendPacket},
-	{"avcodec", "avcodec_receive_frame", &avcodecReceiveFrame},
-	{"avcodec", "avcodec_send_frame", &avcodecSendFrame},
-	{"avcodec", "avcodec_receive_packet", &avcodecReceivePacket},
-	{"avcodec", "avcodec_flush_buffers", &avcodecFlushBuffers},
+	{"avcodec", "avcodec_send_packet", &symAvcodecSendPacket},
+	{"avcodec", "avcodec_receive_frame", &symAvcodecReceiveFrame},
+	{"avcodec", "avcodec_send_frame", &symAvcodecSendFrame},
+	{"avcodec", "avcodec_receive_packet", &symAvcodecReceivePacket},
+	{"avcodec", "avcodec_flush_buffers", &symAvcodecFlushBuffers},
 	{"avcodec", "avcodec_get_name", &avcodecGetName},
 	{"avcodec", "avcodec_get_hw_config", &avcodecGetHWConfig},
 	{"avcodec", "avcodec_decode_subtitle2", &avcodecDecodeSubtitle2},
 	{"avcodec", "avsubtitle_free", &avsubtitleFree},
 	{"avcodec", "av_packet_alloc", &avPacketAlloc},
 	{"avcodec", "av_packet_free", &avPacketFree},
-	{"avcodec", "av_packet_unref", &avPacketUnref},
-	{"avcodec", "av_packet_move_ref", &avPacketMoveRef},
-	{"avcodec", "av_packet_ref", &avPacketRef},
-	{"avcodec", "av_new_packet", &avNewPacket},
+	{"avcodec", "av_packet_unref", &symAvPacketUnref},
+	{"avcodec", "av_packet_move_ref", &symAvPacketMoveRef},
+	{"avcodec", "av_packet_ref", &symAvPacketRef},
+	{"avcodec", "av_new_packet", &symAvNewPacket},
 	{"avcodec", "av_packet_side_data_get", &avPacketSideDataGet},
 	{"avcodec", "av_packet_get_side_data", &avPacketGetSideData},
 	{"avcodec", "avcodec_descriptor_get", &avcodecDescriptorByID},
@@ -358,18 +494,18 @@ var symbols = []sym{
 	{"avformat", "av_find_input_format", &avFindInputFormat},
 	{"avformat", "avformat_find_stream_info", &avformatFindStreamInfo},
 	{"avformat", "avformat_close_input", &avformatCloseInput},
-	{"avformat", "av_read_frame", &avReadFrame},
+	{"avformat", "av_read_frame", &symAvReadFrame},
 	{"avformat", "avformat_seek_file", &avformatSeekFile},
 	{"avformat", "avio_alloc_context", &avioAllocContext},
 	{"avformat", "avio_context_free", &avioContextFree},
-	{"avformat", "avio_flush", &avioFlush},
-	{"avformat", "avio_seek", &avioSeek},
+	{"avformat", "avio_flush", &symAvioFlush},
+	{"avformat", "avio_seek", &symAvioSeek},
 	{"avformat", "av_guess_format", &avGuessFormat},
 	{"avformat", "avformat_alloc_output_context2", &avformatAllocOutputCtx2},
 	{"avformat", "avformat_new_stream", &avformatNewStream},
 	{"avformat", "avformat_write_header", &avformatWriteHeader},
-	{"avformat", "av_write_frame", &avWriteFrame},
-	{"avformat", "av_interleaved_write_frame", &avInterleavedWriteFrame},
+	{"avformat", "av_write_frame", &symAvWriteFrame},
+	{"avformat", "av_interleaved_write_frame", &symAvInterleavedWriteFrame},
 	{"avformat", "av_write_trailer", &avWriteTrailer},
 	{"avformat", "avio_open", &avioOpen},
 	{"avformat", "avio_closep", &avioClosep},
@@ -382,6 +518,6 @@ var symbols = []sym{
 	{"avfilter", "avfilter_graph_create_filter", &avfilterGraphCreateFilt},
 	{"avfilter", "avfilter_link", &avfilterLink},
 	{"avfilter", "avfilter_graph_config", &avfilterGraphConfig},
-	{"avfilter", "av_buffersrc_add_frame_flags", &avBuffersrcAddFrame},
-	{"avfilter", "av_buffersink_get_frame", &avBuffersinkGetFrame},
+	{"avfilter", "av_buffersrc_add_frame_flags", &symAvBuffersrcAddFrame},
+	{"avfilter", "av_buffersink_get_frame", &symAvBuffersinkGetFrame},
 }

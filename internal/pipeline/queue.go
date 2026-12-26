@@ -22,16 +22,63 @@ type item struct {
 	back   *backFill
 }
 
+// packetPool recycles unreferenced FFmpeg packets across the demuxer and
+// decoders so steady-state playback avoids per-packet C malloc/free calls.
+type packetPool struct {
+	mu   sync.Mutex
+	free []*ffmpeg.Packet
+}
+
+func (p *packetPool) get() *ffmpeg.Packet {
+	p.mu.Lock()
+	if n := len(p.free); n > 0 {
+		pkt := p.free[n-1]
+		p.free[n-1] = nil
+		p.free = p.free[:n-1]
+		p.mu.Unlock()
+		return pkt
+	}
+	p.mu.Unlock()
+	return ffmpeg.NewPacket()
+}
+
+func (p *packetPool) put(pkt *ffmpeg.Packet) {
+	if pkt == nil {
+		return
+	}
+	pkt.Unref()
+	p.mu.Lock()
+	if len(p.free) < 64 {
+		p.free = append(p.free, pkt)
+		p.mu.Unlock()
+		return
+	}
+	p.mu.Unlock()
+	pkt.Free()
+}
+
+func (p *packetPool) close() {
+	p.mu.Lock()
+	pkts := p.free
+	p.free = nil
+	p.mu.Unlock()
+	for _, pkt := range pkts {
+		pkt.Free()
+	}
+}
+
 // packetQueue is one stream's packets between the demuxer and its
 // decoder. The demuxer bounds all queues together (see demux), so put
 // never waits; get waits for a packet or for the queue to close.
 type packetQueue struct {
-	mu    sync.Mutex
-	cond  *sync.Cond
-	items []item
-	bytes int
-	n     int // packets, not markers
-	tb    ffmpeg.Rational
+	mu      sync.Mutex
+	cond    *sync.Cond
+	ring    []item
+	headIdx int
+	count   int
+	bytes   int
+	n       int // packets, not markers
+	tb      ffmpeg.Rational
 	// head and tail are the first queued packet's timestamp and the
 	// latest one's, in tb, which give the time the queue holds.
 	head, tail int64
@@ -39,19 +86,52 @@ type packetQueue struct {
 	closed     bool
 	// wake is called after a get, so the demuxer can read more.
 	wake func()
+	pool *packetPool
 }
 
 func newPacketQueue(tb ffmpeg.Rational, wake func()) *packetQueue {
-	q := &packetQueue{tb: tb, wake: wake, head: ffmpeg.NoPTS, flushed: 1}
+	q := &packetQueue{
+		ring:    make([]item, 64),
+		tb:      tb,
+		wake:    wake,
+		head:    ffmpeg.NoPTS,
+		flushed: 1,
+	}
 	q.cond = sync.NewCond(&q.mu)
 	return q
+}
+
+func (q *packetQueue) growLocked() {
+	old := q.ring
+	n := len(old)
+	next := make([]item, max(n*2, 64))
+	if q.count > 0 {
+		first := min(q.count, n-q.headIdx)
+		copy(next, old[q.headIdx:q.headIdx+first])
+		if first < q.count {
+			copy(next[first:], old[:q.count-first])
+		}
+	}
+	q.ring = next
+	q.headIdx = 0
+}
+
+func (q *packetQueue) releaseItem(it item) {
+	if it.pkt == nil {
+		return
+	}
+	if q.pool != nil {
+		q.pool.put(it.pkt)
+		return
+	}
+	it.pkt.Free()
 }
 
 func (q *packetQueue) put(it item) {
 	q.mu.Lock()
 	if q.closed {
 		q.mu.Unlock()
-		freeItem(it)
+		q.releaseItem(it)
 		return
 	}
 	if it.pkt != nil {
@@ -64,7 +144,12 @@ func (q *packetQueue) put(it item) {
 			q.tail = max(q.tail, ts)
 		}
 	}
-	q.items = append(q.items, it)
+	if q.count == len(q.ring) {
+		q.growLocked()
+	}
+	mask := len(q.ring) - 1
+	q.ring[(q.headIdx+q.count)&mask] = it
+	q.count++
 	q.cond.Signal()
 	q.mu.Unlock()
 }
@@ -78,13 +163,17 @@ func (q *packetQueue) flush(marker item) {
 		return
 	}
 	q.flushed = marker.gen
-	for _, it := range q.items {
-		freeItem(it)
+	mask := len(q.ring) - 1
+	for i := range q.count {
+		idx := (q.headIdx + i) & mask
+		q.releaseItem(q.ring[idx])
+		q.ring[idx] = item{}
 	}
-	q.items = q.items[:0]
+	q.headIdx, q.count = 0, 0
 	q.bytes, q.n, q.head, q.tail = 0, 0, ffmpeg.NoPTS, 0
 	if !q.closed {
-		q.items = append(q.items, marker)
+		q.ring[0] = marker
+		q.count = 1
 	}
 	q.cond.Signal()
 	q.mu.Unlock()
@@ -93,22 +182,24 @@ func (q *packetQueue) flush(marker item) {
 // get waits for the next item; ok is false once the queue is closed.
 func (q *packetQueue) get() (it item, ok bool) {
 	q.mu.Lock()
-	for len(q.items) == 0 && !q.closed {
+	for q.count == 0 && !q.closed {
 		q.cond.Wait()
 	}
 	if q.closed {
 		q.mu.Unlock()
 		return item{}, false
 	}
-	it = q.items[0]
-	q.items[0] = item{}
-	q.items = q.items[1:]
+	mask := len(q.ring) - 1
+	it = q.ring[q.headIdx]
+	q.ring[q.headIdx] = item{}
+	q.headIdx = (q.headIdx + 1) & mask
+	q.count--
 	if it.pkt != nil {
 		q.bytes -= it.pkt.Size()
 		q.n--
 		q.head = ffmpeg.NoPTS
-		for _, next := range q.items {
-			if next.pkt != nil {
+		for i := range q.count {
+			if next := q.ring[(q.headIdx+i)&mask]; next.pkt != nil {
 				q.head = packetTime(next.pkt)
 				break
 			}
@@ -170,16 +261,16 @@ func packetTime(p *ffmpeg.Packet) int64 {
 func (q *packetQueue) close() {
 	q.mu.Lock()
 	q.closed = true
-	for _, it := range q.items {
-		freeItem(it)
+	if len(q.ring) > 0 {
+		mask := len(q.ring) - 1
+		for i := range q.count {
+			idx := (q.headIdx + i) & mask
+			q.releaseItem(q.ring[idx])
+			q.ring[idx] = item{}
+		}
 	}
-	q.items = nil
+	q.headIdx, q.count = 0, 0
+	q.ring = nil
 	q.cond.Broadcast()
 	q.mu.Unlock()
-}
-
-func freeItem(it item) {
-	if it.pkt != nil {
-		it.pkt.Free()
-	}
 }

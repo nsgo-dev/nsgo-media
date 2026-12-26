@@ -3,6 +3,7 @@ package ffmpeg
 import (
 	"encoding/binary"
 	"math"
+	"runtime"
 	"sync"
 )
 
@@ -29,12 +30,14 @@ const (
 )
 
 var (
-	tmOnce      sync.Once
-	pqEOTFLUT   [4096]float32 // 12-bit PQ code -> linear [0, 1] (1.0 = 10000 nits)
-	pqScaleLUT  [4096]float32 // 12-bit max PQ code -> scale from linear [0, 1] to SDR linear [0, 1]
-	hlgInvLUT   [4096]float32 // 12-bit HLG code -> scene linear [0, 1]
-	hlgOOTFLUT  [4096]float32 // 12-bit scene luma -> y^0.2 * 0.1 (1000-nit ref display in 10000-nit units)
-	srgbOETFLUT [4096]uint8   // 12-bit SDR linear [0, 1] -> 8-bit sRGB
+	tmOnce          sync.Once
+	pqEOTFLUT       [4096]float32 // 12-bit PQ code -> linear [0, 1] (1.0 = 10000 nits)
+	pqScaleLUT      [4096]float32 // 12-bit max PQ code -> scale from linear [0, 1] to SDR linear [0, 1]
+	hlgInvLUT       [4096]float32 // 12-bit HLG code -> scene linear [0, 1]
+	hlgOOTFLUT      [4096]float32 // 12-bit scene luma -> y^0.2 * 0.1 (1000-nit ref display in 10000-nit units)
+	hlgScaleLUT     [4097]float32 // linear m in [bt2390KneeL, hlgPeakNorm] -> bt2390Linear(m)/m
+	srgbOETFLUT     [4096]uint8   // 12-bit SDR linear [0, 1] -> 8-bit sRGB
+	hlgScaleInvSpan float32
 
 	bt2390PQMax  float64
 	bt2390MaxLum float64
@@ -115,6 +118,12 @@ func initToneMap() {
 		bt2390MaxLum = pqOETF(sdrWhiteNorm) / bt2390PQMax
 		bt2390KS = 1.5*bt2390MaxLum - 0.5
 		bt2390KneeL = float32(pqEOTF(bt2390KS * bt2390PQMax))
+		hlgSpan := hlgPeakNorm - float64(bt2390KneeL)
+		hlgScaleInvSpan = float32(4096.0 / hlgSpan)
+		for i := range 4097 {
+			m := float64(bt2390KneeL) + hlgSpan*float64(i)/4096.0
+			hlgScaleLUT[i] = float32(bt2390Linear(m) / m)
+		}
 
 		for i := range 4096 {
 			v := float64(i) / 4095.0
@@ -142,66 +151,166 @@ func toSRGB8(c float32) uint8 {
 	return srgbOETFLUT[int(c*4095.0+0.5)]
 }
 
+func hlgScale(m float32) float32 {
+	if m <= bt2390KneeL {
+		return sdrWhiteScale
+	}
+	if m >= hlgPeakNorm {
+		return hlgScaleLUT[4096]
+	}
+	t := (m - bt2390KneeL) * hlgScaleInvSpan
+	idx := int(t)
+	if idx >= 4096 {
+		return hlgScaleLUT[4096]
+	}
+	frac := t - float32(idx)
+	s0 := hlgScaleLUT[idx]
+	return s0 + frac*(hlgScaleLUT[idx+1]-s0)
+}
+
 // toneMapRGBA64 tone-maps w×h RGBA64LE HDR pixels (from swscale) into
 // 8-bit sRGB RGBA in dst (with row stride bytes).
 func toneMapRGBA64(dst []byte, stride int, src []byte, w, h int, trc, primaries int32) {
+	if w <= 0 || h <= 0 {
+		return
+	}
 	initToneMap()
 	bt2020 := primaries == ColorPrimariesBT2020 || primaries == ColorPrimariesUnspecified
 	hlg := trc == ColorTrcARIBSTDB67
 
-	for y := range h {
-		drow := dst[y*stride : y*stride+w*4]
-		srow := src[y*w*8 : (y+1)*w*8]
-		for x := range w {
-			so := x * 8
-			ri := binary.LittleEndian.Uint16(srow[so:]) >> 4
-			gi := binary.LittleEndian.Uint16(srow[so+2:]) >> 4
-			bi := binary.LittleEndian.Uint16(srow[so+4:]) >> 4
+	workers := 1
+	if w*h >= 65536 && h >= 64 {
+		workers = min(runtime.GOMAXPROCS(0), 8, h/16)
+	}
+	if workers <= 1 {
+		toneMapRows(dst, stride, src, w, 0, h, hlg, bt2020)
+		return
+	}
+	var wg sync.WaitGroup
+	rowsPer := (h + workers - 1) / workers
+	for i := 0; i < workers-1; i++ {
+		y0 := i * rowsPer
+		y1 := min(y0+rowsPer, h)
+		if y0 >= y1 {
+			break
+		}
+		wg.Add(1)
+		go func(y0, y1 int) {
+			defer wg.Done()
+			toneMapRows(dst, stride, src, w, y0, y1, hlg, bt2020)
+		}(y0, y1)
+	}
+	if y0 := (workers - 1) * rowsPer; y0 < h {
+		toneMapRows(dst, stride, src, w, y0, h, hlg, bt2020)
+	}
+	wg.Wait()
+}
 
-			var r, g, b float32
-			if hlg {
-				r, g, b = hlgInvLUT[ri], hlgInvLUT[gi], hlgInvLUT[bi]
-				ys := 0.2627*r + 0.6780*g + 0.0593*b
-				if ys > 0 {
-					yi := min(int(ys*4095.0+0.5), 4095)
-					ootf := hlgOOTFLUT[yi]
-					r *= ootf
-					g *= ootf
-					b *= ootf
-					m := max(r, max(g, b))
-					var scale float32
-					if m <= bt2390KneeL {
-						scale = sdrWhiteScale
-					} else {
-						scale = float32(bt2390Linear(float64(m))) / m
-					}
-					r *= scale
-					g *= scale
-					b *= scale
-				} else {
-					r, g, b = 0, 0, 0
-				}
-			} else {
-				r, g, b = pqEOTFLUT[ri], pqEOTFLUT[gi], pqEOTFLUT[bi]
+func toneMapRows(dst []byte, stride int, src []byte, w, y0, y1 int, hlg, bt2020 bool) {
+	rowSrcBytes := w * 8
+	rowDstBytes := w * 4
+	switch {
+	case !hlg && bt2020:
+		for y := y0; y < y1; y++ {
+			drow := dst[y*stride : y*stride+rowDstBytes]
+			srow := src[y*rowSrcBytes : (y+1)*rowSrcBytes]
+			_ = drow[rowDstBytes-1]
+			_ = srow[rowSrcBytes-1]
+			for so, do := 0, 0; so < rowSrcBytes; so, do = so+8, do+4 {
+				ri := binary.LittleEndian.Uint16(srow[so:]) >> 4
+				gi := binary.LittleEndian.Uint16(srow[so+2:]) >> 4
+				bi := binary.LittleEndian.Uint16(srow[so+4:]) >> 4
 				mi := max(ri, max(gi, bi))
 				scale := pqScaleLUT[mi]
-				r *= scale
-				g *= scale
-				b *= scale
-			}
-
-			if bt2020 {
+				r := pqEOTFLUT[ri] * scale
+				g := pqEOTFLUT[gi] * scale
+				b := pqEOTFLUT[bi] * scale
 				r7 := 1.6604910*r - 0.5876411*g - 0.0728499*b
 				g7 := -0.1245505*r + 1.1328999*g - 0.0083494*b
 				b7 := -0.0181508*r - 0.1005789*g + 1.1187297*b
-				r, g, b = r7, g7, b7
+				px := uint32(toSRGB8(r7)) | uint32(toSRGB8(g7))<<8 | uint32(toSRGB8(b7))<<16 | 0xff000000
+				binary.LittleEndian.PutUint32(drow[do:], px)
 			}
-
-			do := x * 4
-			drow[do] = toSRGB8(r)
-			drow[do+1] = toSRGB8(g)
-			drow[do+2] = toSRGB8(b)
-			drow[do+3] = 255
+		}
+	case !hlg:
+		for y := y0; y < y1; y++ {
+			drow := dst[y*stride : y*stride+rowDstBytes]
+			srow := src[y*rowSrcBytes : (y+1)*rowSrcBytes]
+			_ = drow[rowDstBytes-1]
+			_ = srow[rowSrcBytes-1]
+			for so, do := 0, 0; so < rowSrcBytes; so, do = so+8, do+4 {
+				ri := binary.LittleEndian.Uint16(srow[so:]) >> 4
+				gi := binary.LittleEndian.Uint16(srow[so+2:]) >> 4
+				bi := binary.LittleEndian.Uint16(srow[so+4:]) >> 4
+				mi := max(ri, max(gi, bi))
+				scale := pqScaleLUT[mi]
+				r := pqEOTFLUT[ri] * scale
+				g := pqEOTFLUT[gi] * scale
+				b := pqEOTFLUT[bi] * scale
+				px := uint32(toSRGB8(r)) | uint32(toSRGB8(g))<<8 | uint32(toSRGB8(b))<<16 | 0xff000000
+				binary.LittleEndian.PutUint32(drow[do:], px)
+			}
+		}
+	case bt2020:
+		for y := y0; y < y1; y++ {
+			drow := dst[y*stride : y*stride+rowDstBytes]
+			srow := src[y*rowSrcBytes : (y+1)*rowSrcBytes]
+			_ = drow[rowDstBytes-1]
+			_ = srow[rowSrcBytes-1]
+			for so, do := 0, 0; so < rowSrcBytes; so, do = so+8, do+4 {
+				ri := binary.LittleEndian.Uint16(srow[so:]) >> 4
+				gi := binary.LittleEndian.Uint16(srow[so+2:]) >> 4
+				bi := binary.LittleEndian.Uint16(srow[so+4:]) >> 4
+				r, g, b := hlgInvLUT[ri], hlgInvLUT[gi], hlgInvLUT[bi]
+				ys := 0.2627*r + 0.6780*g + 0.0593*b
+				if ys <= 0 {
+					binary.LittleEndian.PutUint32(drow[do:], 0xff000000)
+					continue
+				}
+				yi := min(int(ys*4095.0+0.5), 4095)
+				ootf := hlgOOTFLUT[yi]
+				r *= ootf
+				g *= ootf
+				b *= ootf
+				scale := hlgScale(max(r, max(g, b)))
+				r *= scale
+				g *= scale
+				b *= scale
+				r7 := 1.6604910*r - 0.5876411*g - 0.0728499*b
+				g7 := -0.1245505*r + 1.1328999*g - 0.0083494*b
+				b7 := -0.0181508*r - 0.1005789*g + 1.1187297*b
+				px := uint32(toSRGB8(r7)) | uint32(toSRGB8(g7))<<8 | uint32(toSRGB8(b7))<<16 | 0xff000000
+				binary.LittleEndian.PutUint32(drow[do:], px)
+			}
+		}
+	default:
+		for y := y0; y < y1; y++ {
+			drow := dst[y*stride : y*stride+rowDstBytes]
+			srow := src[y*rowSrcBytes : (y+1)*rowSrcBytes]
+			_ = drow[rowDstBytes-1]
+			_ = srow[rowSrcBytes-1]
+			for so, do := 0, 0; so < rowSrcBytes; so, do = so+8, do+4 {
+				ri := binary.LittleEndian.Uint16(srow[so:]) >> 4
+				gi := binary.LittleEndian.Uint16(srow[so+2:]) >> 4
+				bi := binary.LittleEndian.Uint16(srow[so+4:]) >> 4
+				r, g, b := hlgInvLUT[ri], hlgInvLUT[gi], hlgInvLUT[bi]
+				ys := 0.2627*r + 0.6780*g + 0.0593*b
+				if ys <= 0 {
+					binary.LittleEndian.PutUint32(drow[do:], 0xff000000)
+					continue
+				}
+				yi := min(int(ys*4095.0+0.5), 4095)
+				ootf := hlgOOTFLUT[yi]
+				r *= ootf
+				g *= ootf
+				b *= ootf
+				scale := hlgScale(max(r, max(g, b)))
+				r *= scale
+				g *= scale
+				b *= scale
+				px := uint32(toSRGB8(r)) | uint32(toSRGB8(g))<<8 | uint32(toSRGB8(b))<<16 | 0xff000000
+				binary.LittleEndian.PutUint32(drow[do:], px)
+			}
 		}
 	}
 }

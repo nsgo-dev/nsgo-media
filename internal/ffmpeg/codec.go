@@ -1,6 +1,7 @@
 package ffmpeg
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -227,17 +228,22 @@ func bitmap(r unsafe.Pointer) *image.RGBA {
 	}
 	colors = min(colors, 256)
 	// Each entry is AV_PIX_FMT_RGB32: 0xAARRGGBB in a native uint32.
-	var lut [256][4]byte
+	var lut [256]uint32
 	for i, c := range unsafe.Slice((*uint32)(pal), colors) {
 		a := c >> 24
-		lut[i] = [4]byte{byte((c >> 16 & 0xff) * a / 255), byte((c >> 8 & 0xff) * a / 255), byte((c & 0xff) * a / 255), byte(a)}
+		r := (c >> 16 & 0xff) * a / 255
+		g := (c >> 8 & 0xff) * a / 255
+		b := (c & 0xff) * a / 255
+		lut[i] = r | g<<8 | b<<16 | a<<24
 	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	src := unsafe.Slice((*byte)(pix), stride*(h-1)+w)
 	for y := range h {
-		row := img.Pix[y*img.Stride:]
-		for x, v := range src[y*stride : y*stride+w] {
-			copy(row[x*4:x*4+4], lut[v][:])
+		row := img.Pix[y*img.Stride : y*img.Stride+w*4]
+		srow := src[y*stride : y*stride+w]
+		_ = row[w*4-1]
+		for x, v := range srow {
+			binary.LittleEndian.PutUint32(row[x*4:], lut[v])
 		}
 	}
 	return img

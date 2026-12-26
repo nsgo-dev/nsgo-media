@@ -179,15 +179,29 @@ func (d *Decoder) Flush() {
 // Decode feeds one access unit and returns the decoded picture as an
 // *image.RGBA, or (nil, nil) if no picture is ready yet.
 func (d *Decoder) Decode(unit []byte) (*image.RGBA, error) {
-	var img *image.RGBA
-	_, err := d.decodeWith(unit, func(src *ffmpeg.Frame) (err error) {
-		img, err = d.toRGBA(src)
-		return err
-	})
-	if err != nil {
+	if d.closed {
+		return nil, errors.New("codec: decoder is closed")
+	}
+	if len(unit) == 0 {
+		return nil, nil
+	}
+	img, err := d.decodeOnceRGBA(unit)
+	if err != nil && d.dec.HWDevice != "" {
+		if fbErr := d.fallbackToSoftware(); fbErr == nil {
+			return d.decodeOnceRGBA(unit)
+		}
+	}
+	return img, err
+}
+
+func (d *Decoder) decodeOnceRGBA(unit []byte) (*image.RGBA, error) {
+	defer d.pkt.Unref()
+	defer d.frame.Unref()
+	src, ok, err := d.decodePrepared(unit)
+	if !ok {
 		return nil, err
 	}
-	return img, nil
+	return d.toRGBA(src)
 }
 
 // DecodeNV12 feeds one access unit and returns the decoded picture as NV12
@@ -231,49 +245,51 @@ func (d *Decoder) DecodeNV12(unit []byte) (*Frame, error) {
 //
 // The rest of dst is overwritten. The decoder keeps no reference to dst.
 func (d *Decoder) DecodeNV12Into(unit []byte, dst *Frame) (bool, error) {
-	return d.decodeWith(unit, func(src *ffmpeg.Frame) error { return d.toNV12(dst, src) })
-}
-
-// decodeWith decodes unit and converts its picture with convert, retrying
-// the unit in software when hardware decoding fails. It reports whether
-// there was a picture.
-func (d *Decoder) decodeWith(unit []byte, convert func(*ffmpeg.Frame) error) (bool, error) {
 	if d.closed {
 		return false, errors.New("codec: decoder is closed")
 	}
 	if len(unit) == 0 {
 		return false, nil
 	}
-	ok, err := d.decodeOnce(unit, convert)
+	ok, err := d.decodeOnceNV12(unit, dst)
 	if err != nil && d.dec.HWDevice != "" {
 		// Hardware decode failed: fall back to software and retry this unit.
 		if fbErr := d.fallbackToSoftware(); fbErr == nil {
-			return d.decodeOnce(unit, convert)
+			return d.decodeOnceNV12(unit, dst)
 		}
 	}
 	return ok, err
 }
 
-func (d *Decoder) decodeOnce(unit []byte, convert func(*ffmpeg.Frame) error) (bool, error) {
+func (d *Decoder) decodeOnceNV12(unit []byte, dst *Frame) (bool, error) {
 	defer d.pkt.Unref()
 	defer d.frame.Unref()
-	if d.isPending(unit) {
-		d.pending = nil
-	} else if ok, err := d.receive(unit); !ok {
+	src, ok, err := d.decodePrepared(unit)
+	if !ok {
 		return false, err
 	}
-
-	src := d.frame
-	if d.frame.Hardware() {
-		if err := d.transfer(); err != nil {
-			return false, err
-		}
-		src = d.swFrame
-	}
-	if err := convert(src); err != nil {
+	if err := d.toNV12(dst, src); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// decodePrepared decodes unit (or reuses the pending picture) and transfers a
+// hardware picture to memory when needed.
+func (d *Decoder) decodePrepared(unit []byte) (*ffmpeg.Frame, bool, error) {
+	if d.isPending(unit) {
+		d.pending = nil
+	} else if ok, err := d.receive(unit); !ok {
+		return nil, false, err
+	}
+	src := d.frame
+	if d.frame.Hardware() {
+		if err := d.transfer(); err != nil {
+			return nil, false, err
+		}
+		src = d.swFrame
+	}
+	return src, true, nil
 }
 
 // isPending reports whether unit's picture waits in d.frame, as
@@ -452,7 +468,14 @@ func copyOut(dst []byte, dstStride int, src *ffmpeg.Frame, plane, rowBytes, rows
 	if data == nil || stride < rowBytes {
 		return fmt.Errorf("codec: decoded picture has no NV12 plane %d", plane)
 	}
+	if rows == 0 || rowBytes == 0 {
+		return nil
+	}
 	srcBytes := unsafe.Slice((*byte)(data), stride*(rows-1)+rowBytes)
+	if dstStride == rowBytes && stride == rowBytes {
+		copy(dst[:rows*rowBytes], srcBytes)
+		return nil
+	}
 	for r := range rows {
 		copy(dst[r*dstStride:r*dstStride+rowBytes], srcBytes[r*stride:r*stride+rowBytes])
 	}

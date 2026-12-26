@@ -218,11 +218,20 @@ func (q *frameQueue) setEOF(gen uint64) {
 	q.mu.Unlock()
 }
 
+func (q *frameQueue) popLocked() *Frame {
+	f := q.frames[0]
+	n := copy(q.frames, q.frames[1:])
+	q.frames[n] = nil
+	q.frames = q.frames[:n]
+	return f
+}
+
 // drain removes every frame for the pool.
 func (q *frameQueue) drain(pool *framePool) {
 	q.mu.Lock()
-	frames := q.frames
-	q.frames = nil
+	frames := append([]*Frame(nil), q.frames...)
+	clear(q.frames)
+	q.frames = q.frames[:0]
 	q.eof = 0
 	q.mu.Unlock()
 	for _, f := range frames {

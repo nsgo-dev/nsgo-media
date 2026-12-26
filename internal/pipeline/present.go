@@ -44,22 +44,24 @@ func (p *Pipeline) Tick() Status {
 
 	queued, firstAudio, haveAudio, audioEOF, starved := p.ring.status()
 	p.frames.mu.Lock()
-	fq := p.frames.frames
 	// Frames of an older generation are dropped wherever they are met.
-	for len(fq) > 0 && fq[0].gen != gen {
-		p.pool.put(fq[0])
-		fq = fq[1:]
+	for len(p.frames.frames) > 0 && p.frames.frames[0].gen != gen {
+		p.pool.put(p.frames.popLocked())
+	}
+	hasQueued := len(p.frames.frames) > 0
+	var firstVideoPTS time.Duration
+	if hasQueued {
+		firstVideoPTS = p.frames.frames[0].PTS
 	}
 	videoEOF := p.frames.eof == gen
-	p.frames.frames = fq
 	p.frames.mu.Unlock()
 
 	// Past its sound a picture plays on; with none left, the clock stays at
 	// the sound's end.
 	soundOver := hasAudio && (audioEOF || p.audioAbsent(gen))
-	p.ring.setSilent(soundOver && (!audioEOF || hasVideo && !(videoEOF && len(fq) == 0)), p.Rate())
+	p.ring.setSilent(soundOver && (!audioEOF || hasVideo && !(videoEOF && !hasQueued)), p.Rate())
 
-	videoReady := !hasVideo || len(fq) > 0 || videoEOF
+	videoReady := !hasVideo || hasQueued || videoEOF
 	audioReady := !hasAudio || queued >= 100*time.Millisecond || soundOver
 
 	if p.waitFirst {
@@ -70,13 +72,13 @@ func (p *Pipeline) Tick() Status {
 		start := p.target
 		if !p.exact {
 			switch {
-			case len(fq) > 0:
-				start = fq[0].PTS
+			case hasQueued:
+				start = firstVideoPTS
 			case haveAudio:
 				start = firstAudio
 			}
 		}
-		if len(fq) > 0 {
+		if hasQueued {
 			st.Frame = p.take()
 		}
 		p.waitFirst = false
@@ -90,10 +92,10 @@ func (p *Pipeline) Tick() Status {
 		// Timestamps that jump in every track are no gap to wait out.
 		if p.running && haveAudio && firstAudio-pos > breakTime {
 			next := firstAudio
-			if hasVideo && len(fq) > 0 {
-				next = min(next, fq[0].PTS)
+			if hasVideo && hasQueued {
+				next = min(next, firstVideoPTS)
 			}
-			if next-pos > breakTime && (!hasVideo || len(fq) > 0 || videoEOF) {
+			if next-pos > breakTime && (!hasVideo || hasQueued || videoEOF) {
 				p.begin(next, false)
 				pos = next
 			}
@@ -246,8 +248,7 @@ const maxClockDrift = 40 * time.Millisecond
 // take removes the first queued frame and shows it.
 func (p *Pipeline) take() *Frame {
 	p.frames.mu.Lock()
-	f := p.frames.frames[0]
-	p.frames.frames = p.frames.frames[1:]
+	f := p.frames.popLocked()
 	p.frames.mu.Unlock()
 	p.show(f)
 	return f
@@ -271,8 +272,7 @@ func (p *Pipeline) due(pos time.Duration) *Frame {
 				p.lead = (p.lead + 3*time.Millisecond) % (2 * p.halfFrame)
 			}
 		}
-		f = p.frames.frames[0]
-		p.frames.frames = p.frames.frames[1:]
+		f = p.frames.popLocked()
 	}
 	if f == nil && len(p.frames.frames) == 0 && p.shown != nil && pos > p.shown.PTS+2*p.halfFrame+early {
 		p.empty++

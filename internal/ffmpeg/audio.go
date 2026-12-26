@@ -12,23 +12,65 @@ type Resampler struct {
 	ctx                   unsafe.Pointer
 	inFmt, inRate, inChan int32
 	outRate, outChan      int32
-	flt                   int32
+	flt, fltp             int32
 	buf                   unsafe.Pointer
+	outPtr                unsafe.Pointer // passed as &r.outPtr to swrConvert to avoid stack escapes
 	bufSamples            int
 }
 
 // NewResampler converts to rate and channels.
 func NewResampler(rate, channels int) *Resampler {
-	return &Resampler{outRate: int32(rate), outChan: int32(channels)}
+	return &Resampler{outRate: int32(rate), outChan: int32(channels), flt: -1, fltp: -1}
 }
 
 // Convert converts f and returns the samples, interleaved, valid until the
 // next call.
 func (r *Resampler) Convert(f *Frame) ([]float32, error) {
-	if r.flt == 0 {
+	if r.flt < 0 {
 		r.flt = avGetSampleFmt("flt")
+		r.fltp = avGetSampleFmt("fltp")
 	}
 	inFmt, inRate, inChan := f.Format(), int32(f.SampleRate()), int32(f.Channels())
+	n := f.NbSamples()
+	// Fast path: mono/stereo float32 already at the target rate and channel
+	// count, when no swresample context holds buffered delay samples.
+	if r.ctx == nil && inRate == r.outRate && inChan == r.outChan && (inChan == 1 || inChan == 2) && (inFmt == r.flt || inFmt == r.fltp) {
+		if n <= 0 {
+			return nil, nil
+		}
+		if n > r.bufSamples {
+			if r.buf != nil {
+				avFree(r.buf)
+			}
+			r.buf = avMalloc(uintptr(n * int(r.outChan) * 4))
+			if r.buf == nil {
+				r.bufSamples = 0
+				return nil, errors.New("ffmpeg: out of memory")
+			}
+			r.bufSamples = n
+		}
+		dst := unsafe.Slice((*float32)(r.buf), n*int(r.outChan))
+		if inFmt == r.flt || inChan == 1 {
+			p0, _ := f.Plane(0)
+			if p0 != nil {
+				copy(dst, unsafe.Slice((*float32)(p0), len(dst)))
+				return dst, nil
+			}
+		} else {
+			p0, _ := f.Plane(0)
+			p1, _ := f.Plane(1)
+			if p0 != nil && p1 != nil {
+				l := unsafe.Slice((*float32)(p0), n)
+				ri := unsafe.Slice((*float32)(p1), n)
+				_ = dst[2*n-1]
+				for i, v := range l {
+					dst[2*i] = v
+					dst[2*i+1] = ri[i]
+				}
+				return dst, nil
+			}
+		}
+	}
 	if r.ctx == nil || inFmt != r.inFmt || inRate != r.inRate || inChan != r.inChan {
 		if r.ctx != nil {
 			swrFree(&r.ctx)
@@ -44,7 +86,6 @@ func (r *Resampler) Convert(f *Frame) ([]float32, error) {
 		}
 		r.inFmt, r.inRate, r.inChan = inFmt, inRate, inChan
 	}
-	n := f.NbSamples()
 	maxOut := int(int64(n)*int64(r.outRate)/int64(max(inRate, 1))) + 256
 	if maxOut > r.bufSamples {
 		if r.buf != nil {
@@ -53,8 +94,8 @@ func (r *Resampler) Convert(f *Frame) ([]float32, error) {
 		r.buf = avMalloc(uintptr(maxOut * int(r.outChan) * 4))
 		r.bufSamples = maxOut
 	}
-	out := r.buf
-	got := swrConvert(r.ctx, &out, int32(maxOut), f.extendedData(), int32(n))
+	r.outPtr = r.buf
+	got := swrConvert(r.ctx, &r.outPtr, int32(maxOut), f.extendedData(), int32(n))
 	if got < 0 {
 		return nil, Error(got)
 	}
@@ -75,8 +116,8 @@ func (r *Resampler) Flush() ([]float32, error) {
 		r.buf = avMalloc(uintptr(maxOut * int(r.outChan) * 4))
 		r.bufSamples = maxOut
 	}
-	out := r.buf
-	got := swrConvert(r.ctx, &out, int32(maxOut), nil, 0)
+	r.outPtr = r.buf
+	got := swrConvert(r.ctx, &r.outPtr, int32(maxOut), nil, 0)
 	if got < 0 {
 		return nil, Error(got)
 	}
@@ -105,6 +146,8 @@ type RateConverter struct {
 	channels   int
 	ratio      float64
 	buf        unsafe.Pointer
+	outPtr     unsafe.Pointer
+	inPtr      unsafe.Pointer
 	bufSamples int
 }
 
@@ -144,14 +187,14 @@ func (r *RateConverter) Convert(in []float32) ([]float32, error) {
 		}
 		r.bufSamples = maxOut
 	}
-	out := r.buf
+	r.outPtr = r.buf
 	var src *unsafe.Pointer
-	var plane unsafe.Pointer
 	if n > 0 {
-		plane = unsafe.Pointer(&in[0])
-		src = &plane
+		r.inPtr = unsafe.Pointer(&in[0])
+		src = &r.inPtr
 	}
-	got := swrConvert(r.ctx, &out, int32(maxOut), src, int32(n))
+	got := swrConvert(r.ctx, &r.outPtr, int32(maxOut), src, int32(n))
+	r.inPtr = nil
 	keep(in)
 	if got < 0 {
 		return nil, Error(got)

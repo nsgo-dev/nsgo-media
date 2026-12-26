@@ -294,6 +294,44 @@ func TestWriteFrameRefuses(t *testing.T) {
 	}
 }
 
+func TestAlphaConversionsBitExact(t *testing.T) {
+	src := make([]byte, 256*4)
+	dst := make([]byte, 256*4)
+	for a := range 256 {
+		for c := range 256 {
+			src[c*4] = byte(c)
+			src[c*4+1] = byte(c)
+			src[c*4+2] = byte(c)
+			src[c*4+3] = byte(a)
+		}
+		premultiply(dst, src)
+		for c := range 256 {
+			want := byte(c)
+			if a != 255 {
+				want = byte((uint32(c)*uint32(a) + 127) / 255)
+			}
+			if dst[c*4] != want || dst[c*4+1] != want || dst[c*4+2] != want || dst[c*4+3] != byte(a) {
+				t.Fatalf("premultiply(c=%d, a=%d) = %v, want %d", c, a, dst[c*4:c*4+4], want)
+			}
+		}
+		unpremultiply(dst, src)
+		for c := range 256 {
+			var want byte
+			switch a {
+			case 255:
+				want = byte(c)
+			case 0:
+				want = 0
+			default:
+				want = byte(min(255, (uint32(c)*255+uint32(a)/2)/uint32(a)))
+			}
+			if dst[c*4] != want || dst[c*4+1] != want || dst[c*4+2] != want || dst[c*4+3] != byte(a) {
+				t.Fatalf("unpremultiply(c=%d, a=%d) = %v, want %d", c, a, dst[c*4:c*4+4], want)
+			}
+		}
+	}
+}
+
 // BenchmarkWrite1080p compares the CPU a 1080p frame captured as BGRA with padded rows costs written with WriteFrame against swizzling it into an *image.RGBA for WriteVideo, each on the platform's first H.264 encoder. cpu-ns/op is the process's CPU time, the encoder's threads included.
 func BenchmarkWrite1080p(b *testing.B) {
 	if err := ffmpeg.Load(); err != nil {

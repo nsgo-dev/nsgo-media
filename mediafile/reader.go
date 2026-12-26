@@ -653,12 +653,26 @@ func (r *VideoReader) download(hw *ffmpeg.Frame) (*ffmpeg.Frame, error) {
 	pu, pus := plane(p, 1, ch)
 	pv, pvs := plane(p, 2, ch)
 	if shift == 0 {
-		for row := range h {
-			copy(py[row*pys:row*pys+w], y[row*ys:])
+		if pys == w && ys == w {
+			copy(py[:h*w], y[:h*w])
+		} else {
+			for row := range h {
+				copy(py[row*pys:row*pys+w], y[row*ys:])
+			}
 		}
 		for row := range ch {
-			src, u, v := uv[row*uvs:], pu[row*pus:], pv[row*pvs:]
-			for x := range cw {
+			src := uv[row*uvs : row*uvs+2*cw]
+			u := pu[row*pus : row*pus+cw]
+			v := pv[row*pvs : row*pvs+cw]
+			x := 0
+			for ; x+3 < cw; x += 4 {
+				s := src[2*x : 2*x+8]
+				u[x], v[x] = s[0], s[1]
+				u[x+1], v[x+1] = s[2], s[3]
+				u[x+2], v[x+2] = s[4], s[5]
+				u[x+3], v[x+3] = s[6], s[7]
+			}
+			for ; x < cw; x++ {
 				u[x], v[x] = src[2*x], src[2*x+1]
 			}
 		}
@@ -666,13 +680,29 @@ func (r *VideoReader) download(hw *ffmpeg.Frame) (*ffmpeg.Frame, error) {
 		u16 := func(b []byte) []uint16 { return unsafe.Slice((*uint16)(unsafe.Pointer(unsafe.SliceData(b))), len(b)/2) }
 		for row := range h {
 			src, dst := u16(y[row*ys:row*ys+2*w]), u16(py[row*pys:row*pys+2*w])
-			for x, s := range src {
-				dst[x] = s >> shift
+			x := 0
+			for ; x+3 < w; x += 4 {
+				dst[x] = src[x] >> shift
+				dst[x+1] = src[x+1] >> shift
+				dst[x+2] = src[x+2] >> shift
+				dst[x+3] = src[x+3] >> shift
+			}
+			for ; x < w; x++ {
+				dst[x] = src[x] >> shift
 			}
 		}
 		for row := range ch {
-			src, u, v := u16(uv[row*uvs:row*uvs+4*cw]), u16(pu[row*pus:row*pus+2*cw]), u16(pv[row*pvs:row*pvs+2*cw])
-			for x := range cw {
+			src := u16(uv[row*uvs : row*uvs+4*cw])
+			u := u16(pu[row*pus : row*pus+2*cw])
+			v := u16(pv[row*pvs : row*pvs+2*cw])
+			x := 0
+			for ; x+3 < cw; x += 4 {
+				u[x], v[x] = src[2*x]>>shift, src[2*x+1]>>shift
+				u[x+1], v[x+1] = src[2*x+2]>>shift, src[2*x+3]>>shift
+				u[x+2], v[x+2] = src[2*x+4]>>shift, src[2*x+5]>>shift
+				u[x+3], v[x+3] = src[2*x+6]>>shift, src[2*x+7]>>shift
+			}
+			for ; x < cw; x++ {
 				u[x], v[x] = src[2*x]>>shift, src[2*x+1]>>shift
 			}
 		}
@@ -684,6 +714,9 @@ func (r *VideoReader) download(hw *ffmpeg.Frame) (*ffmpeg.Frame, error) {
 // pixels converts cur to RGBA, upright and no wider than maxWidth, once.
 func (r *VideoReader) pixels() ([]byte, error) {
 	if r.pixOf == r.cur {
+		if r.info.Rotation == 0 {
+			return unsafe.Slice((*byte)(r.buf), r.pixW*r.pixH*4), nil
+		}
 		return r.pix, nil
 	}
 	f := r.cur.f
@@ -726,15 +759,15 @@ func (r *VideoReader) pixels() ([]byte, error) {
 		return nil, err
 	}
 	raw := unsafe.Slice((*byte)(r.buf), n)
+	if r.info.Rotation == 0 {
+		r.pixW, r.pixH, r.pixOf = uw, uh, r.cur
+		return raw, nil
+	}
 	if cap(r.pix) < n {
 		r.pix = make([]byte, n)
 	}
 	r.pix = r.pix[:n]
-	if r.info.Rotation == 0 {
-		copy(r.pix, raw)
-	} else {
-		rotate(r.pix, raw, sw, sh, r.info.Rotation)
-	}
+	rotate(r.pix, raw, sw, sh, r.info.Rotation)
 	r.pixW, r.pixH, r.pixOf = uw, uh, r.cur
 	return r.pix, nil
 }
@@ -758,19 +791,38 @@ func withAlpha(f, a *ffmpeg.Frame) int32 {
 
 // rotate turns src, w×h RGBA, clockwise by deg into dst.
 func rotate(dst, src []byte, w, h, deg int) {
-	d := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(dst))), w*h)
-	s := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(src))), w*h)
+	if w <= 0 || h <= 0 {
+		return
+	}
+	n := w * h
+	d := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(dst))), n)
+	s := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(src))), n)
+	const tile = 32
 	switch deg {
 	case 90: // dst is h×w; src (x, y) goes to (h-1-y, x)
-		for y := range h {
-			for x, v := range s[y*w : (y+1)*w] {
-				d[x*h+h-1-y] = v
+		for y0 := 0; y0 < h; y0 += tile {
+			y1 := min(y0+tile, h)
+			for x0 := 0; x0 < w; x0 += tile {
+				x1 := min(x0+tile, w)
+				for x := x0; x < x1; x++ {
+					drow := d[x*h : (x+1)*h]
+					for y := y0; y < y1; y++ {
+						drow[h-1-y] = s[y*w+x]
+					}
+				}
 			}
 		}
 	case 180:
-		n := w * h
-		for i, v := range s {
-			d[n-1-i] = v
+		i := 0
+		for ; i+3 < n; i += 4 {
+			j := n - 1 - i
+			d[j] = s[i]
+			d[j-1] = s[i+1]
+			d[j-2] = s[i+2]
+			d[j-3] = s[i+3]
+		}
+		for ; i < n; i++ {
+			d[n-1-i] = s[i]
 		}
 	case 270: // src (x, y) goes to (y, w-1-x)
 		for y := range h {

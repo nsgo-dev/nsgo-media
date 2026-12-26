@@ -3,7 +3,6 @@ package codec
 import (
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strconv"
 	"time"
@@ -218,14 +217,16 @@ func (e *AudioEncoder) Encode(pcm []float32) ([]AudioPacket, error) {
 		return nil, fmt.Errorf("codec: %d samples are no whole number of %d-channel samples", len(pcm), e.cfg.Channels)
 	}
 	frame := e.frameSize * e.cfg.Channels
-	var out []AudioPacket
+	totalFrames := (len(e.pending) + len(pcm)) / frame
+	if totalFrames == 0 {
+		e.pending = append(e.pending, pcm...)
+		return nil, nil
+	}
+	out := make([]AudioPacket, 0, totalFrames)
 	if len(e.pending) > 0 {
 		need := min(frame-len(e.pending), len(pcm))
 		e.pending = append(e.pending, pcm[:need]...)
 		pcm = pcm[need:]
-		if len(e.pending) < frame {
-			return nil, nil
-		}
 		var err error
 		if out, err = e.encodeFrame(out, e.pending); err != nil {
 			return out, err
@@ -249,8 +250,13 @@ func (e *AudioEncoder) EncodeInt16(pcm []int16) ([]AudioPacket, error) {
 		return nil, errors.New("codec: audio encoder is closed")
 	}
 	e.scratch = slices.Grow(e.scratch[:0], len(pcm))[:len(pcm)]
-	for i, s := range pcm {
-		e.scratch[i] = float32(s) / 32768
+	if len(pcm) > 0 {
+		const inv32768 = float32(1.0 / 32768.0)
+		dst := e.scratch
+		_ = dst[len(pcm)-1]
+		for i, s := range pcm {
+			dst[i] = float32(s) * inv32768
+		}
 	}
 	return e.Encode(e.scratch)
 }
@@ -292,18 +298,40 @@ func (e *AudioEncoder) encodeFrame(out []AudioPacket, samples []float32) ([]Audi
 	}
 	switch {
 	case e.planar:
-		for c := range ch {
-			p, _ := e.frame.Plane(c)
-			plane := unsafe.Slice((*float32)(p), n)
-			for i := range n {
-				plane[i] = samples[i*ch+c]
+		switch ch {
+		case 1:
+			p, _ := e.frame.Plane(0)
+			copy(unsafe.Slice((*float32)(p), n), samples)
+		case 2:
+			p0, _ := e.frame.Plane(0)
+			p1, _ := e.frame.Plane(1)
+			l := unsafe.Slice((*float32)(p0), n)
+			r := unsafe.Slice((*float32)(p1), n)
+			if n > 0 {
+				_ = samples[2*n-1]
+				_ = r[n-1]
+				for i := range l {
+					l[i] = samples[2*i]
+					r[i] = samples[2*i+1]
+				}
+			}
+		default:
+			for c := range ch {
+				p, _ := e.frame.Plane(c)
+				plane := unsafe.Slice((*float32)(p), n)
+				for i := range n {
+					plane[i] = samples[i*ch+c]
+				}
 			}
 		}
 	case e.s16:
 		p, _ := e.frame.Plane(0)
 		dst := unsafe.Slice((*int16)(p), len(samples))
-		for i, s := range samples {
-			dst[i] = toInt16(s)
+		if len(samples) > 0 {
+			_ = dst[len(samples)-1]
+			for i, s := range samples {
+				dst[i] = toInt16(s)
+			}
 		}
 	default:
 		p, _ := e.frame.Plane(0)
@@ -466,15 +494,44 @@ func (d *AudioDecoder) Decode(packet []byte) ([]float32, error) {
 
 // DecodeInt16 is Decode giving signed 16-bit samples.
 func (d *AudioDecoder) DecodeInt16(packet []byte) ([]int16, error) {
-	samples, err := d.Decode(packet)
-	if len(samples) == 0 {
+	if d.closed {
+		return nil, errors.New("codec: audio decoder is closed")
+	}
+	if len(packet) == 0 {
+		return nil, nil
+	}
+	if err := d.pkt.SetData(packet); err != nil {
 		return nil, err
 	}
-	out := make([]int16, len(samples))
-	for i, s := range samples {
-		out[i] = toInt16(s)
+	err := d.dec.Send(d.pkt)
+	d.pkt.Unref()
+	if err != nil && !errors.Is(err, ffmpeg.ErrAgain) {
+		return nil, err
 	}
-	return out, err
+	var out []int16
+	for {
+		err := d.dec.Receive(d.frame)
+		if errors.Is(err, ffmpeg.ErrAgain) {
+			return out, nil
+		}
+		if err != nil {
+			return out, err
+		}
+		samples, err := d.res.Convert(d.frame)
+		d.frame.Unref()
+		if err != nil {
+			return out, err
+		}
+		if len(samples) > 0 {
+			base := len(out)
+			out = slices.Grow(out, len(samples))[:base+len(samples)]
+			dst := out[base:]
+			_ = dst[len(samples)-1]
+			for i, s := range samples {
+				dst[i] = toInt16(s)
+			}
+		}
+	}
 }
 
 // Reset drops the decoder's state, as before a stream that starts again.
@@ -512,8 +569,18 @@ func (d *AudioDecoder) Close() error {
 
 // toInt16 converts a float32 sample from -1 to 1 to 16 bits, clamping it.
 func toInt16(s float32) int16 {
-	if s != s {
-		return 0
+	if s >= 1 {
+		return 32767
 	}
-	return int16(math.Round(float64(max(-1, min(1, s))) * 32767))
+	if s <= -1 {
+		return -32767
+	}
+	v := float64(s) * 32767
+	if v >= 0 {
+		return int16(v + 0.5)
+	}
+	if v < 0 {
+		return int16(v - 0.5)
+	}
+	return 0
 }
