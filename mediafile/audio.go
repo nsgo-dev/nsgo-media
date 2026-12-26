@@ -49,6 +49,16 @@ func DecodeAudio(path string, rate, channels int) ([]float32, error) {
 	defer pkt.Free()
 	defer frame.Free()
 	var out []float32
+	dur := st.Duration()
+	if dur <= 0 {
+		dur = in.Format.Duration()
+	}
+	if dur > 0 {
+		est := int(dur.Seconds()*float64(rate))*channels + rate*channels/10
+		if est > 0 && est <= 64<<20 {
+			out = make([]float32, 0, est)
+		}
+	}
 	receive := func() error {
 		for {
 			err := dec.Receive(frame)

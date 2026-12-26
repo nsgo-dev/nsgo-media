@@ -159,13 +159,13 @@ func (p *Pipeline) decodeVideo(dec *ffmpeg.Decoder, stream int) {
 		// A packet of a track the decoder is not for came in as the
 		// variant changed.
 		if it.gen != gen || backDone || it.pkt != nil && it.pkt.StreamIndex() != stream {
-			freeItem(it)
+			p.pkts.put(it.pkt)
 			continue
 		}
 		// Nothing shows the picture: its packets go undecoded until a seek
 		// starts it again.
 		if it.pkt != nil && back == nil && p.audioOnly.Load() {
-			freeItem(it)
+			p.pkts.put(it.pkt)
 			continue
 		}
 		var err error
@@ -183,7 +183,7 @@ func (p *Pipeline) decodeVideo(dec *ffmpeg.Decoder, stream int) {
 			if err == nil || errors.Is(err, ffmpeg.ErrInvalidData) {
 				err = receive()
 			}
-			freeItem(it)
+			p.pkts.put(it.pkt)
 		}
 		failed := err != nil && !errors.Is(err, ffmpeg.ErrInvalidData)
 		// A hardware decoder that fails gives way to software decoding,
@@ -346,20 +346,38 @@ func newLooseFrame(mem unsafe.Pointer, w, h int) *Frame {
 
 // rotate turns src, w×h RGBA, clockwise by deg into dst.
 func rotate(dst, src []byte, w, h, deg int) {
-	d := u32(dst)
-	s := u32(src)
+	if w <= 0 || h <= 0 {
+		return
+	}
+	n := w * h
+	d := u32(dst)[:n]
+	s := u32(src)[:n]
+	const tile = 32
 	switch deg {
 	case 90: // dst is h×w; src (x, y) goes to (h-1-y, x)
-		for y := 0; y < h; y++ {
-			row := s[y*w : (y+1)*w]
-			for x, v := range row {
-				d[x*h+h-1-y] = v
+		for y0 := 0; y0 < h; y0 += tile {
+			y1 := min(y0+tile, h)
+			for x0 := 0; x0 < w; x0 += tile {
+				x1 := min(x0+tile, w)
+				for x := x0; x < x1; x++ {
+					drow := d[x*h : (x+1)*h]
+					for y := y0; y < y1; y++ {
+						drow[h-1-y] = s[y*w+x]
+					}
+				}
 			}
 		}
 	case 180:
-		n := w * h
-		for i, v := range s[:n] {
-			d[n-1-i] = v
+		i := 0
+		for ; i+3 < n; i += 4 {
+			j := n - 1 - i
+			d[j] = s[i]
+			d[j-1] = s[i+1]
+			d[j-2] = s[i+2]
+			d[j-3] = s[i+3]
+		}
+		for ; i < n; i++ {
+			d[n-1-i] = s[i]
 		}
 	case 270: // src (x, y) goes to (y, w-1-x)
 		for y := 0; y < h; y++ {
@@ -548,17 +566,17 @@ func (p *Pipeline) decodeAudio(dec *ffmpeg.Decoder, track int) {
 				}
 				fed = pts + time.Duration(float64(len(samples)/ch)*perFrame)
 				stretched, _ = tempo.Process(samples, stretched[:0])
-				buf = append([]float32(nil), stretched...)
+				if len(stretched) == 0 {
+					continue
+				}
+				buf = p.ring.copySamples(stretched)
 				perFrame *= rate
 				pts = next
 				next += time.Duration(float64(len(buf)/ch) * perFrame)
 			} else {
-				buf = append([]float32(nil), samples...)
+				buf = p.ring.copySamples(samples)
 			}
-			if len(buf) == 0 {
-				continue
-			}
-			if !p.ring.push(gen, chunk{samples: buf, pts: pts, perFrame: perFrame}) {
+			if !p.ring.push(gen, chunk{samples: buf, pts: pts, perFrame: perFrame, pooled: true}) {
 				return !p.stopped()
 			}
 		}
@@ -620,7 +638,7 @@ func (p *Pipeline) decodeAudio(dec *ffmpeg.Decoder, track int) {
 			continue
 		}
 		if dec == nil || it.gen != gen || idle || it.pkt != nil && it.pkt.StreamIndex() != streamIdx {
-			freeItem(it)
+			p.pkts.put(it.pkt)
 			continue
 		}
 		if it.eof {
@@ -639,6 +657,6 @@ func (p *Pipeline) decodeAudio(dec *ffmpeg.Decoder, track int) {
 		} else if err := dec.Send(it.pkt); err == nil || ffmpeg.IsAgain(err) {
 			process()
 		}
-		freeItem(it)
+		p.pkts.put(it.pkt)
 	}
 }

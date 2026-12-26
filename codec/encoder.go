@@ -345,8 +345,15 @@ func (e *Encoder) fillInput(f Frame) error {
 }
 
 func copyPlane(dst *ffmpeg.Frame, plane int, src []byte, srcStride, rowBytes, rows int) {
+	if rows == 0 || rowBytes == 0 {
+		return
+	}
 	dp, dstStride := dst.Plane(plane)
 	dstBytes := unsafe.Slice((*byte)(dp), dstStride*rows)
+	if dstStride == rowBytes && srcStride == rowBytes {
+		copy(dstBytes[:rows*rowBytes], src[:rows*rowBytes])
+		return
+	}
 	for y := range rows {
 		copy(dstBytes[y*dstStride:y*dstStride+rowBytes], src[y*srcStride:y*srcStride+rowBytes])
 	}

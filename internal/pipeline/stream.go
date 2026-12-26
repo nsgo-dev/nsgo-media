@@ -480,13 +480,16 @@ func (s *segmentSource) Close() error {
 // decryptSource decrypts an AES-128 segment: CBC over the whole resource
 // with PKCS#7 padding, as HLS encrypts it.
 type decryptSource struct {
-	src    *segmentSource
-	mode   cipher.BlockMode
-	in     []byte // ciphertext not yet decrypted, less than a block
-	out    []byte // plaintext not yet read
-	held   []byte // the last block decrypted, kept until the padding shows
-	pos    int64
-	srcEOF bool
+	src     *segmentSource
+	mode    cipher.BlockMode
+	readBuf []byte              // reusable read scratch
+	in      []byte              // ciphertext not yet decrypted, less than a block
+	out     []byte              // plaintext not yet read
+	outOff  int                 // read cursor into out
+	held    [aes.BlockSize]byte // the last block decrypted, kept until the padding shows
+	hasHeld bool
+	pos     int64
+	srcEOF  bool
 }
 
 func newDecryptSource(src *segmentSource, key, iv []byte) (*decryptSource, error) {
@@ -499,42 +502,52 @@ func newDecryptSource(src *segmentSource, key, iv []byte) (*decryptSource, error
 }
 
 func (d *decryptSource) Read(p []byte) (int, error) {
-	for len(d.out) == 0 {
+	for d.outOff >= len(d.out) {
+		d.out = d.out[:0]
+		d.outOff = 0
 		if d.srcEOF {
 			return 0, io.EOF
 		}
-		buf := make([]byte, 64<<10)
-		n, err := d.src.Read(buf)
-		d.in = append(d.in, buf[:n]...)
+		if d.readBuf == nil {
+			d.readBuf = make([]byte, 64<<10)
+		}
+		n, err := d.src.Read(d.readBuf)
+		if n > 0 {
+			d.in = append(d.in, d.readBuf[:n]...)
+		}
 		if err != nil && !errors.Is(err, io.EOF) {
 			return 0, err
 		}
-		whole := len(d.in) / aes.BlockSize * aes.BlockSize
+		whole := len(d.in) &^ (aes.BlockSize - 1)
 		if whole > 0 {
-			plain := make([]byte, whole)
-			d.mode.CryptBlocks(plain, d.in[:whole])
-			d.in = d.in[whole:]
-			d.out = append(d.out, d.held...)
-			d.out = append(d.out, plain[:whole-aes.BlockSize]...)
-			d.held = plain[whole-aes.BlockSize:]
+			// CBC decryption supports decrypting in place (dst == src).
+			d.mode.CryptBlocks(d.in[:whole], d.in[:whole])
+			if d.hasHeld {
+				d.out = append(d.out, d.held[:]...)
+			}
+			d.out = append(d.out, d.in[:whole-aes.BlockSize]...)
+			copy(d.held[:], d.in[whole-aes.BlockSize:whole])
+			d.hasHeld = true
+			rem := copy(d.in, d.in[whole:])
+			d.in = d.in[:rem]
 		}
 		if errors.Is(err, io.EOF) {
 			d.srcEOF = true
 			if len(d.in) != 0 {
 				return 0, errors.New("hls: an AES-128 segment is not whole blocks")
 			}
-			if len(d.held) > 0 {
-				pad := int(d.held[len(d.held)-1])
+			if d.hasHeld {
+				pad := int(d.held[aes.BlockSize-1])
 				if pad == 0 || pad > aes.BlockSize {
 					return 0, errors.New("hls: bad AES-128 padding")
 				}
 				d.out = append(d.out, d.held[:aes.BlockSize-pad]...)
-				d.held = nil
+				d.hasHeld = false
 			}
 		}
 	}
-	n := copy(p, d.out)
-	d.out = d.out[n:]
+	n := copy(p, d.out[d.outOff:])
+	d.outOff += n
 	d.pos += int64(n)
 	return n, nil
 }

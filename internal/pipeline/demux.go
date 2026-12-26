@@ -42,14 +42,14 @@ func (p *Pipeline) demux(d *input) {
 			continue
 		}
 
-		pkt := ffmpeg.NewPacket()
+		pkt := p.pkts.get()
 		err := f.ReadPacket(pkt)
 		d.broken = d.broken || err != nil
 		if err == nil {
 			d.video, d.audio = video, audio
 		}
 		if err != nil {
-			pkt.Free()
+			p.pkts.put(pkt)
 			if p.stopped() {
 				return
 			}
@@ -102,9 +102,9 @@ func (p *Pipeline) demux(d *input) {
 			p.aq.put(item{pkt: pkt, gen: gen})
 		case p.subs[id] != nil:
 			p.decodeSubtitle(id, gen, streams[idx].TimeBase(), pkt)
-			pkt.Free()
+			p.pkts.put(pkt)
 		default:
-			pkt.Free()
+			p.pkts.put(pkt)
 		}
 	}
 }

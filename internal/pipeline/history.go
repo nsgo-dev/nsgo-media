@@ -308,8 +308,7 @@ func (p *Pipeline) stepQueued(videoEOF bool) *Frame {
 	p.frames.mu.Lock()
 	for p.steps > 0 && len(p.frames.frames) > 0 {
 		p.release(f)
-		f = p.frames.frames[0]
-		p.frames.frames = p.frames.frames[1:]
+		f = p.frames.popLocked()
 		p.steps--
 	}
 	empty := len(p.frames.frames) == 0

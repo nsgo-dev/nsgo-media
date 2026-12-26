@@ -64,6 +64,7 @@ type chunk struct {
 	perFrame float64 // nanoseconds
 	media    bool    // a burst of the media, not a pause, which holds the time at perFrame 0
 	silent   bool    // a burst sent as pauses, muted
+	pooled   bool    // samples came from audioRing.freeBufs and may be recycled
 }
 
 func (c *chunk) frames(ch int) int {
@@ -88,22 +89,25 @@ func (s span) end() time.Duration { return s.pts + time.Duration(float64(s.n)*s.
 // audioRing is the decoded audio between the audio decoder and the
 // device, and the timeline of what the device played, which is the clock.
 type audioRing struct {
-	mu       sync.Mutex
-	cond     *sync.Cond
-	rate, ch int
-	chunks   []chunk
-	frames   int // frames queued
-	capacity int
-	gen      uint64
-	written  int64 // device frames filled
-	spans    []span
-	last     int64         // the device frame after the last with the generation's sound
-	hold     time.Duration // the media time silence holds, or goes on from
-	skipTo   time.Duration // media before this is dropped, -1 for none
-	running  bool          // whether filling plays the queue
-	paused   bool
-	eof      bool // the decoder queued the generation's last samples
-	starved  bool // filling ran out while running
+	mu         sync.Mutex
+	cond       *sync.Cond
+	rate, ch   int
+	chunks     []chunk
+	chunkHead  int
+	chunkCount int
+	freeBufs   [][]float32 // recycled pooled sample slices
+	frames     int         // frames queued
+	capacity   int
+	gen        uint64
+	written    int64 // device frames filled
+	spans      []span
+	last       int64         // the device frame after the last with the generation's sound
+	hold       time.Duration // the media time silence holds, or goes on from
+	skipTo     time.Duration // media before this is dropped, -1 for none
+	running    bool          // whether filling plays the queue
+	paused     bool
+	eof        bool // the decoder queued the generation's last samples
+	starved    bool // filling ran out while running
 	// silent is the media having no sound after the queue's: silence there
 	// passes media time at speed instead of holding it.
 	silent  bool
@@ -120,9 +124,78 @@ type audioRing struct {
 }
 
 func newAudioRing(gen uint64) *audioRing {
-	r := &audioRing{volume: 1, skipTo: -1, rate: 48000, ch: 2, gen: gen, speed: 1}
+	r := &audioRing{
+		chunks: make([]chunk, 32),
+		spans:  make([]span, 0, 8),
+		volume: 1,
+		skipTo: -1,
+		rate:   48000,
+		ch:     2,
+		gen:    gen,
+		speed:  1,
+	}
 	r.cond = sync.NewCond(&r.mu)
 	return r
+}
+
+func (r *audioRing) growChunksLocked() {
+	old := r.chunks
+	n := len(old)
+	next := make([]chunk, max(n*2, 32))
+	if r.chunkCount > 0 {
+		first := min(r.chunkCount, n-r.chunkHead)
+		copy(next, old[r.chunkHead:r.chunkHead+first])
+		if first < r.chunkCount {
+			copy(next[first:], old[:r.chunkCount-first])
+		}
+	}
+	r.chunks = next
+	r.chunkHead = 0
+}
+
+func (r *audioRing) recycleLocked(c *chunk) {
+	if c.pooled && cap(c.samples) > 0 && cap(c.samples) <= 65536 && len(r.freeBufs) < 32 {
+		r.freeBufs = append(r.freeBufs, c.samples[:0])
+	}
+}
+
+func (r *audioRing) popChunkLocked() {
+	c := &r.chunks[r.chunkHead]
+	r.recycleLocked(c)
+	*c = chunk{}
+	r.chunkHead = (r.chunkHead + 1) & (len(r.chunks) - 1)
+	r.chunkCount--
+}
+
+func (r *audioRing) clearChunksLocked() {
+	if len(r.chunks) > 0 {
+		mask := len(r.chunks) - 1
+		for i := range r.chunkCount {
+			idx := (r.chunkHead + i) & mask
+			r.recycleLocked(&r.chunks[idx])
+			r.chunks[idx] = chunk{}
+		}
+	}
+	r.chunkHead, r.chunkCount, r.frames = 0, 0, 0
+}
+
+// copySamples copies src into a recycled sample buffer owned by the ring.
+func (r *audioRing) copySamples(src []float32) []float32 {
+	var buf []float32
+	r.mu.Lock()
+	if n := len(r.freeBufs); n > 0 {
+		buf = r.freeBufs[n-1]
+		r.freeBufs[n-1] = nil
+		r.freeBufs = r.freeBufs[:n-1]
+	}
+	r.mu.Unlock()
+	if cap(buf) < len(src) {
+		buf = make([]float32, len(src))
+	} else {
+		buf = buf[:len(src)]
+	}
+	copy(buf, src)
+	return buf
 }
 
 func (r *audioRing) setFormat(rate, ch int) {
@@ -143,9 +216,9 @@ func (r *audioRing) reset(rate, ch int, f *audioout.IEC) {
 	if f != nil {
 		r.pause = pauseUnit(f)
 	}
-	r.chunks, r.frames = nil, 0
+	r.clearChunksLocked()
 	r.written, r.last = 0, 0
-	r.spans = []span{{pts: r.hold}}
+	r.spans = append(r.spans[:0], span{pts: r.hold})
 	r.cond.Broadcast()
 	r.mu.Unlock()
 }
@@ -159,9 +232,15 @@ func (r *audioRing) push(gen uint64, c chunk) bool {
 		r.cond.Wait()
 	}
 	if r.gen != gen || r.closed {
+		r.recycleLocked(&c)
 		return false
 	}
-	r.chunks = append(r.chunks, c)
+	if r.chunkCount == len(r.chunks) {
+		r.growChunksLocked()
+	}
+	mask := len(r.chunks) - 1
+	r.chunks[(r.chunkHead+r.chunkCount)&mask] = c
+	r.chunkCount++
 	r.frames += c.frames(r.ch)
 	return true
 }
@@ -179,11 +258,11 @@ func (r *audioRing) setEOF(gen uint64) {
 func (r *audioRing) flush(gen uint64, t time.Duration) {
 	r.mu.Lock()
 	r.gen = gen
-	r.chunks, r.frames = nil, 0
+	r.clearChunksLocked()
 	r.eof, r.starved, r.running, r.silent = false, false, false, false
 	r.last, r.passing = 0, false
 	r.hold, r.skipTo = t, -1
-	r.spans = []span{{dev: r.written, pts: t}}
+	r.spans = append(r.spans[:0], span{dev: r.written, pts: t})
 	// The burst being sent goes on to its end, holding the clock.
 	r.burst.media, r.burst.perFrame = false, 0
 	r.cond.Broadcast()
@@ -196,7 +275,7 @@ func (r *audioRing) start(t time.Duration) {
 	r.mu.Lock()
 	r.running, r.starved = true, false
 	r.hold, r.skipTo = t, t
-	r.spans = []span{{dev: r.written, pts: t}}
+	r.spans = append(r.spans[:0], span{dev: r.written, pts: t})
 	r.mu.Unlock()
 }
 
@@ -248,6 +327,8 @@ func (r *audioRing) setMuted(m bool) {
 func (r *audioRing) close() {
 	r.mu.Lock()
 	r.closed = true
+	r.clearChunksLocked()
+	r.freeBufs = nil
 	r.cond.Broadcast()
 	r.mu.Unlock()
 }
@@ -259,8 +340,8 @@ func (r *audioRing) status() (queued time.Duration, first time.Duration, haveFir
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	starved, r.starved = r.starved, false
-	if len(r.chunks) > 0 {
-		first, haveFirst = r.chunks[0].pts, true
+	if r.chunkCount > 0 {
+		first, haveFirst = r.chunks[r.chunkHead].pts, true
 	}
 	return time.Duration(r.frames) * time.Second / time.Duration(max(r.rate, 1)), first, haveFirst, r.eof, starved
 }
@@ -270,7 +351,7 @@ func (r *audioRing) status() (queued time.Duration, first time.Duration, haveFir
 func (r *audioRing) drained(played int64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.eof && len(r.chunks) == 0 && played >= r.last
+	return r.eof && r.chunkCount == 0 && played >= r.last
 }
 
 // fill is the device's Fill: it plays the queue while running and not
@@ -290,15 +371,15 @@ func (r *audioRing) fill(dst []float32) {
 		if r.muted {
 			gain = 0
 		}
-		for i < total && len(r.chunks) > 0 {
-			c := &r.chunks[0]
+		for i < total && r.chunkCount > 0 {
+			c := &r.chunks[r.chunkHead]
 			if r.skipTo >= 0 {
 				// Drop what precedes skipTo, as after a step or a seek.
 				if c.perFrame > 0 && c.pts < r.skipTo {
 					skip := int(float64(r.skipTo-c.pts) / c.perFrame)
 					if skip >= c.frames(ch) {
 						r.frames -= c.frames(ch)
-						r.chunks = r.chunks[1:]
+						r.popChunkLocked()
 						continue
 					}
 					c.off += skip
@@ -316,8 +397,18 @@ func (r *audioRing) fill(dst []float32) {
 			n := min(total-i, c.frames(ch))
 			src := c.samples[c.off*ch : (c.off+n)*ch]
 			out := dst[i*ch : (i+n)*ch]
-			for k, v := range src {
-				out[k] = v * gain
+			switch gain {
+			case 1:
+				copy(out, src)
+			case 0:
+				clear(out)
+			default:
+				if len(src) > 0 {
+					_ = out[len(src)-1]
+					for k, v := range src {
+						out[k] = v * gain
+					}
+				}
 			}
 			r.addSpan(span{dev: r.written + int64(i), n: int64(n), pts: c.pts, perFrame: c.perFrame})
 			c.off += n
@@ -327,7 +418,7 @@ func (r *audioRing) fill(dst []float32) {
 			i += n
 			r.last, r.passing = r.written+int64(i), false
 			if c.frames(ch) == 0 {
-				r.chunks = r.chunks[1:]
+				r.popChunkLocked()
 			}
 		}
 		if i < total && r.silent {
@@ -394,8 +485,10 @@ func (r *audioRing) fillIEC(dst []byte) {
 		n := min(total-i, b.frames(r.ch))
 		out := dst[i*fb : (i+n)*fb]
 		if b.silent {
-			for k := range out {
-				out[k] = r.pause[(b.off*fb+k)%len(r.pause)]
+			off := (b.off * fb) % len(r.pause)
+			for pos := 0; pos < len(out); {
+				pos += copy(out[pos:], r.pause[off:])
+				off = 0
 			}
 		} else {
 			copy(out, b.data[b.off*fb:])
@@ -419,13 +512,13 @@ func (r *audioRing) fillIEC(dst []byte) {
 // or makes a pause burst when there is none yet or play is false.
 func (r *audioRing) nextBurst(play bool) chunk {
 	if play {
-		for len(r.chunks) > 0 {
-			c := r.chunks[0]
+		for r.chunkCount > 0 {
+			c := r.chunks[r.chunkHead]
 			late := r.skipTo >= 0 && c.pts+burstDuration(&c, r.ch) <= r.skipTo
 			if !late && r.gap(&c) > 0 {
 				return chunk{data: r.pause, perFrame: r.silence()}
 			}
-			r.chunks = r.chunks[1:]
+			r.popChunkLocked()
 			r.frames -= c.frames(r.ch)
 			if late {
 				continue
@@ -456,7 +549,10 @@ func (r *audioRing) position(played int64) time.Duration {
 	for k+1 < len(r.spans) && r.spans[k+1].dev <= played {
 		k++
 	}
-	r.spans = r.spans[k:]
+	if k > 0 {
+		n := copy(r.spans, r.spans[k:])
+		r.spans = r.spans[:n]
+	}
 	s := r.spans[0]
 	if played <= s.dev {
 		return s.pts

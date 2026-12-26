@@ -105,6 +105,7 @@ type Pipeline struct {
 	start    time.Duration // the first timestamp, which positions count from
 
 	vq, aq      *packetQueue
+	pkts        packetPool
 	pool        *framePool
 	frames      frameQueue
 	cues        cueStore
@@ -301,7 +302,9 @@ func (p *Pipeline) OpenSources(src Source, audio *Source) (*Info, error) {
 		p.mu.Unlock()
 	}
 	p.vq = newPacketQueue(ffmpeg.Rational{Num: 1, Den: 1}, wake)
+	p.vq.pool = &p.pkts
 	p.aq = newPacketQueue(ffmpeg.Rational{Num: 1, Den: 1}, wake)
+	p.aq.pool = &p.pkts
 	// The queue, the shown and the retiring frame, the one being decoded
 	// and a rotation's scratch frame.
 	p.pool = newFramePool(poolFrames)
@@ -505,6 +508,7 @@ func (p *Pipeline) Close() {
 		d.out.Close()
 	}
 	p.wg.Wait()
+	p.pkts.close()
 	// The audio decoder may have opened another device as it stopped.
 	if d := p.dev.Load(); d != nil {
 		d.out.Close()

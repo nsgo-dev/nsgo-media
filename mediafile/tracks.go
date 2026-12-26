@@ -278,6 +278,17 @@ func (t *videoTrack) writeFrame(m *ffmpeg.Muxer, f Frame, pts int64) error {
 		if !fits(len(f.Data), stride, t.h, t.w) || !fits(len(uv), uvStride, t.h/2, t.w) {
 			return fmt.Errorf("mediafile: an NV12 frame of %d and %d bytes with rows of %d and %d is too small for %dx%d", len(f.Data), len(uv), stride, uvStride, t.w, t.h)
 		}
+		if t.spec.pixFmt == "nv12" {
+			if err := t.frame.MakeWritable(); err != nil {
+				return err
+			}
+			copyPlane(t.frame, 0, f.Data, stride, t.w, t.h)
+			copyPlane(t.frame, 1, uv, uvStride, t.w, t.h/2)
+			t.frame.SetPTS(pts)
+			t.frame.SetDuration(t.step)
+			t.last = pts
+			return send(m, t.enc, t.stream, t.pkt, t.frame, t.step)
+		}
 		t.yuv.SetGeometry(t.w, t.h, t.formats[NV12])
 		t.yuv.SetPlane(0, unsafe.Pointer(&f.Data[0]), stride)
 		t.yuv.SetPlane(1, unsafe.Pointer(&uv[0]), uvStride)
@@ -355,35 +366,96 @@ func (t *videoTrack) convert(pix []byte, stride int, fn func(dst, src []byte)) [
 	return buf
 }
 
+func copyPlane(dst *ffmpeg.Frame, plane int, src []byte, srcStride, rowBytes, rows int) {
+	if rows == 0 || rowBytes == 0 {
+		return
+	}
+	dp, dstStride := dst.Plane(plane)
+	dstBytes := unsafe.Slice((*byte)(dp), dstStride*rows)
+	if dstStride == rowBytes && srcStride == rowBytes {
+		copy(dstBytes[:rows*rowBytes], src[:rows*rowBytes])
+		return
+	}
+	for y := range rows {
+		copy(dstBytes[y*dstStride:y*dstStride+rowBytes], src[y*srcStride:y*srcStride+rowBytes])
+	}
+}
+
+// unpremulInv and unpremulBias precompute exact 24-bit fixed-point reciprocals
+// so (c*unpremulInv[a] + unpremulBias[a]) >> 24 == (c*255 + a/2) / a for every
+// c in [0, 255] and a in [1, 254].
+var (
+	unpremulInv  [256]uint64
+	unpremulBias [256]uint64
+)
+
+func init() {
+	for a := uint64(1); a < 255; a++ {
+		unpremulInv[a] = ((255 << 24) + a - 1) / a
+		unpremulBias[a] = (((a >> 1) << 24) + a - 1) / a
+	}
+}
+
 func premultiply(dst, src []byte) {
-	for i := 0; i+3 < len(src); i += 4 {
+	n := len(src) &^ 3
+	if n == 0 {
+		return
+	}
+	src = src[:n]
+	dst = dst[:n]
+	for i := 0; i < n; i += 4 {
 		a := uint32(src[i+3])
-		if a == 255 {
-			copy(dst[i:i+4], src[i:i+4])
-			continue
+		switch a {
+		case 255:
+			dst[i] = src[i]
+			dst[i+1] = src[i+1]
+			dst[i+2] = src[i+2]
+			dst[i+3] = 255
+		case 0:
+			dst[i] = 0
+			dst[i+1] = 0
+			dst[i+2] = 0
+			dst[i+3] = 0
+		default:
+			r := uint32(src[i])*a + 128
+			g := uint32(src[i+1])*a + 128
+			b := uint32(src[i+2])*a + 128
+			dst[i] = byte((r + (r >> 8)) >> 8)
+			dst[i+1] = byte((g + (g >> 8)) >> 8)
+			dst[i+2] = byte((b + (b >> 8)) >> 8)
+			dst[i+3] = byte(a)
 		}
-		dst[i] = byte((uint32(src[i])*a + 127) / 255)
-		dst[i+1] = byte((uint32(src[i+1])*a + 127) / 255)
-		dst[i+2] = byte((uint32(src[i+2])*a + 127) / 255)
-		dst[i+3] = byte(a)
 	}
 }
 
 func unpremultiply(dst, src []byte) {
-	for i := 0; i+3 < len(src); i += 4 {
-		a := uint32(src[i+3])
+	n := len(src) &^ 3
+	if n == 0 {
+		return
+	}
+	src = src[:n]
+	dst = dst[:n]
+	for i := 0; i < n; i += 4 {
+		a := src[i+3]
 		switch a {
 		case 255:
-			copy(dst[i:i+4], src[i:i+4])
-			continue
+			dst[i] = src[i]
+			dst[i+1] = src[i+1]
+			dst[i+2] = src[i+2]
+			dst[i+3] = 255
 		case 0:
-			dst[i], dst[i+1], dst[i+2], dst[i+3] = 0, 0, 0, 0
-			continue
+			dst[i] = 0
+			dst[i+1] = 0
+			dst[i+2] = 0
+			dst[i+3] = 0
+		default:
+			inv := unpremulInv[a]
+			bias := unpremulBias[a]
+			dst[i] = byte(min(255, (uint64(src[i])*inv+bias)>>24))
+			dst[i+1] = byte(min(255, (uint64(src[i+1])*inv+bias)>>24))
+			dst[i+2] = byte(min(255, (uint64(src[i+2])*inv+bias)>>24))
+			dst[i+3] = a
 		}
-		dst[i] = byte(min(255, (uint32(src[i])*255+a/2)/a))
-		dst[i+1] = byte(min(255, (uint32(src[i+1])*255+a/2)/a))
-		dst[i+2] = byte(min(255, (uint32(src[i+2])*255+a/2)/a))
-		dst[i+3] = byte(a)
 	}
 }
 
@@ -514,18 +586,40 @@ func (t *audioTrack) encode(m *ffmpeg.Muxer, samples []float32) error {
 	}
 	switch {
 	case t.planar:
-		for c := range t.channels {
-			p, _ := t.frame.Plane(c)
-			plane := unsafe.Slice((*float32)(p), n)
-			for i := range n {
-				plane[i] = samples[i*t.channels+c]
+		switch t.channels {
+		case 1:
+			p, _ := t.frame.Plane(0)
+			copy(unsafe.Slice((*float32)(p), n), samples)
+		case 2:
+			p0, _ := t.frame.Plane(0)
+			p1, _ := t.frame.Plane(1)
+			l := unsafe.Slice((*float32)(p0), n)
+			r := unsafe.Slice((*float32)(p1), n)
+			if n > 0 {
+				_ = samples[2*n-1]
+				_ = r[n-1]
+				for i := range l {
+					l[i] = samples[2*i]
+					r[i] = samples[2*i+1]
+				}
+			}
+		default:
+			for c := range t.channels {
+				p, _ := t.frame.Plane(c)
+				plane := unsafe.Slice((*float32)(p), n)
+				for i := range n {
+					plane[i] = samples[i*t.channels+c]
+				}
 			}
 		}
 	case t.s16:
 		p, _ := t.frame.Plane(0)
 		out := unsafe.Slice((*int16)(p), len(samples))
-		for i, s := range samples {
-			out[i] = int16(math.Round(float64(max(-1, min(1, s))) * 32767))
+		if len(samples) > 0 {
+			_ = out[len(samples)-1]
+			for i, s := range samples {
+				out[i] = sampleToInt16(s)
+			}
 		}
 	default:
 		p, _ := t.frame.Plane(0)
@@ -536,6 +630,23 @@ func (t *audioTrack) encode(m *ffmpeg.Muxer, samples []float32) error {
 	err := send(m, t.enc, t.stream, t.pkt, t.frame, 0)
 	t.frame.Unref()
 	return err
+}
+
+func sampleToInt16(s float32) int16 {
+	if s >= 1 {
+		return 32767
+	}
+	if s <= -1 {
+		return -32767
+	}
+	v := float64(s) * 32767
+	if v >= 0 {
+		return int16(v + 0.5)
+	}
+	if v < 0 {
+		return int16(v - 0.5)
+	}
+	return 0
 }
 
 func (t *audioTrack) close() {

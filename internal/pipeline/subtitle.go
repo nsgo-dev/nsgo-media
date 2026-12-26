@@ -59,6 +59,7 @@ const (
 type cueStore struct {
 	mu      sync.Mutex
 	tracks  map[int][]Cue
+	maxDur  map[int]time.Duration // longest cue duration per track, openEnd if any cue has openEnd
 	bitmap  map[int]bool
 	files   map[int]*bitmapFile
 	bytes   map[int]int // bitmap tracks' pictures
@@ -70,7 +71,21 @@ type cueStore struct {
 
 func (s *cueStore) init() {
 	if s.tracks == nil {
-		s.tracks, s.bitmap, s.files, s.bytes = map[int][]Cue{}, map[int]bool{}, map[int]*bitmapFile{}, map[int]int{}
+		s.tracks = map[int][]Cue{}
+		s.maxDur = map[int]time.Duration{}
+		s.bitmap = map[int]bool{}
+		s.files = map[int]*bitmapFile{}
+		s.bytes = map[int]int{}
+	}
+}
+
+func (s *cueStore) recordDurLocked(track int, c Cue) {
+	dur := openEnd
+	if c.End != openEnd {
+		dur = c.End - c.Start
+	}
+	if dur > s.maxDur[track] {
+		s.maxDur[track] = dur
 	}
 }
 
@@ -124,6 +139,7 @@ func (s *cueStore) add(track int, c Cue) {
 		}
 	}
 	s.tracks[track] = slices.Insert(cues, i, c)
+	s.recordDurLocked(track, c)
 }
 
 // addBitmap adds a bitmap track's cue, just read, which ends the cues
@@ -150,6 +166,7 @@ func (s *cueStore) addBitmap(track int, c Cue) {
 		c.End, c.sure = cues[i].Start, true
 	}
 	s.tracks[track] = slices.Insert(cues, i, c)
+	s.recordDurLocked(track, c)
 	s.bytes[track] += c.size()
 }
 
@@ -167,6 +184,7 @@ func (s *cueStore) choose(old int) {
 	s.mu.Lock()
 	if s.bitmap[old] {
 		delete(s.tracks, old)
+		delete(s.maxDur, old)
 		delete(s.bytes, old)
 	}
 	s.spanOK = false
@@ -175,12 +193,21 @@ func (s *cueStore) choose(old int) {
 
 func (s *cueStore) set(track int, cues []Cue) {
 	slices.SortStableFunc(cues, func(a, b Cue) int { return compareDur(a.Start, b.Start) })
+	var md time.Duration
 	for i := range cues {
 		cues[i].sure = true
+		dur := openEnd
+		if cues[i].End != openEnd {
+			dur = cues[i].End - cues[i].Start
+		}
+		if dur > md {
+			md = dur
+		}
 	}
 	s.mu.Lock()
 	s.init()
 	s.tracks[track] = cues
+	s.maxDur[track] = md
 	s.mu.Unlock()
 }
 
@@ -205,8 +232,13 @@ func (s *cueStore) at(track int, t time.Duration, rot int) []Cue {
 	if s.bitmap[track] {
 		s.prune(track, t)
 	}
+	cues := s.tracks[track]
+	start := 0
+	if md := s.maxDur[track]; md > 0 && md < openEnd && t > md {
+		start, _ = slices.BinarySearchFunc(cues, t-md, func(a Cue, target time.Duration) int { return compareDur(a.Start, target) })
+	}
 	var out []Cue
-	for _, c := range s.tracks[track] {
+	for _, c := range cues[start:] {
 		if c.Start > t {
 			break
 		}
@@ -279,20 +311,95 @@ func assText(line string, fields int) string {
 	return plainASS(parts[fields-1])
 }
 
-var assTags = regexp.MustCompile(`\{[^}]*\}`)
+var (
+	assReplacer    = strings.NewReplacer(`\N`, "\n", `\n`, "\n", `\h`, " ")
+	markupReplacer = strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&nbsp;", " ", "&lrm;", "", "&rlm;", "")
+)
+
+// stripASSTags removes `{...}` override blocks, matching `\{[^}]*\}`.
+func stripASSTags(s string) string {
+	i := strings.IndexByte(s, '{')
+	if i < 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	pos := 0
+	for {
+		end := strings.IndexByte(s[i+1:], '}')
+		if end < 0 {
+			break
+		}
+		b.WriteString(s[pos:i])
+		pos = i + 1 + end + 1
+		next := strings.IndexByte(s[pos:], '{')
+		if next < 0 {
+			break
+		}
+		i = pos + next
+	}
+	if pos == 0 {
+		return s
+	}
+	b.WriteString(s[pos:])
+	return b.String()
+}
+
+// stripHTMLTags removes `</?[a-zA-Z][^>]*>` tags.
+func stripHTMLTags(s string) string {
+	i := strings.IndexByte(s, '<')
+	if i < 0 {
+		return s
+	}
+	var b strings.Builder
+	pos := 0
+	for i >= 0 {
+		j := i + 1
+		if j < len(s) && s[j] == '/' {
+			j++
+		}
+		if j < len(s) && ((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z')) {
+			if end := strings.IndexByte(s[j+1:], '>'); end >= 0 {
+				if pos == 0 {
+					b.Grow(len(s))
+				}
+				b.WriteString(s[pos:i])
+				pos = j + 1 + end + 1
+				if next := strings.IndexByte(s[pos:], '<'); next >= 0 {
+					i = pos + next
+				} else {
+					i = -1
+				}
+				continue
+			}
+		}
+		if next := strings.IndexByte(s[i+1:], '<'); next >= 0 {
+			i = i + 1 + next
+		} else {
+			i = -1
+		}
+	}
+	if pos == 0 {
+		return s
+	}
+	b.WriteString(s[pos:])
+	return b.String()
+}
 
 func plainASS(s string) string {
-	s = assTags.ReplaceAllString(s, "")
-	s = strings.NewReplacer(`\N`, "\n", `\n`, "\n", `\h`, " ").Replace(s)
+	s = stripASSTags(s)
+	if strings.IndexByte(s, '\\') >= 0 {
+		s = assReplacer.Replace(s)
+	}
 	return strings.TrimSpace(s)
 }
 
-var htmlTags = regexp.MustCompile(`</?[a-zA-Z][^>]*>`)
-
 // plainMarkup drops SRT's and WebVTT's markup, such as <i> and <c.red>.
 func plainMarkup(s string) string {
-	s = htmlTags.ReplaceAllString(s, "")
-	s = strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&nbsp;", " ", "&lrm;", "", "&rlm;", "").Replace(s)
+	s = stripHTMLTags(s)
+	if strings.IndexByte(s, '&') >= 0 {
+		s = markupReplacer.Replace(s)
+	}
 	return strings.TrimSpace(s)
 }
 
