@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo-media/internal/ffmpeg"
+	"github.com/tdewolff/parse/v2"
+	txml "github.com/tdewolff/parse/v2/xml"
 )
 
 // FFmpeg is built without network protocols, and its HLS and DASH
@@ -813,10 +815,6 @@ func (d *decryptSource) Close() error {
 	return d.src.Close()
 }
 
-func isXMLSpace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
-}
-
 func xmlLocalName(name []byte) []byte {
 	if i := bytes.IndexByte(name, ':'); i >= 0 {
 		return name[i+1:]
@@ -872,209 +870,100 @@ func xmlEscapeToString(s string) string {
 // mapped BaseURLs. live reports a dynamic manifest, and files are the
 // representations that are single files.
 func rewriteDASH(data []byte, from string) (out []byte, live bool, files []dashFile, err error) {
-	type edit struct {
-		start, end int64
-		text       string
-	}
-	var edits []edit
+	in := parse.NewInputBytes(data)
+	defer in.Restore()
+	l := txml.NewLexer(in)
+
 	// bases[i] is the base URL of the i-th open element's children.
-	bases := make([]string, 1, 8)
+	var basesArr [8]string
+	bases := basesArr[:1]
 	bases[0] = from
 	// open is what the open elements say of their representations.
-	open := make([]dashElement, 1, 8)
-	text := "" // the element whose text is being read: BaseURL or Location
-	var textStart int64 = -1
+	var openArr [8]dashElement
+	open := openArr[:1]
+	// openTags tracks the qualified names of open elements for balance checks.
+	var tagsArr [8][]byte
+	openTags := tagsArr[:0]
 
-	n := len(data)
-	for pos := 0; pos < n; {
-		lt := bytes.IndexByte(data[pos:], '<')
-		if lt < 0 {
-			break
-		}
-		tagStart := pos + lt
-		i := tagStart + 1
-		if i >= n {
-			return nil, false, nil, errors.New("dash: unexpected EOF in XML")
-		}
-		switch data[i] {
-		case '?':
-			end := bytes.Index(data[i+1:], []byte("?>"))
-			if end < 0 {
-				return nil, false, nil, errors.New("dash: unclosed processing instruction")
-			}
-			pos = i + 1 + end + 2
-			continue
-		case '!':
-			rest := data[i+1:]
-			switch {
-			case bytes.HasPrefix(rest, []byte("--")):
-				end := bytes.Index(rest[2:], []byte("-->"))
-				if end < 0 {
-					return nil, false, nil, errors.New("dash: unclosed comment")
-				}
-				pos = i + 1 + 2 + end + 3
-			case bytes.HasPrefix(rest, []byte("[CDATA[")):
-				end := bytes.Index(rest[7:], []byte("]]>"))
-				if end < 0 {
-					return nil, false, nil, errors.New("dash: unclosed CDATA")
-				}
-				pos = i + 1 + 7 + end + 3
-			default:
-				// DOCTYPE or other declaration.
-				depth := 0
-				j := i + 1
-				for j < n {
-					c := data[j]
-					if c == '"' || c == '\'' {
-						q := c
-						j++
-						for j < n && data[j] != q {
-							j++
-						}
-						if j >= n {
-							return nil, false, nil, errors.New("dash: unclosed quote in declaration")
-						}
-					} else if c == '[' {
-						depth++
-					} else if c == ']' && depth > 0 {
-						depth--
-					} else if c == '>' && depth == 0 {
-						break
-					}
-					j++
-				}
-				if j >= n {
-					return nil, false, nil, errors.New("dash: unclosed declaration")
-				}
-				pos = j + 1
-			}
-			continue
-		case '/':
-			// End element.
-			nameStart := i + 1
-			j := nameStart
-			for j < n && !isXMLSpace(data[j]) && data[j] != '>' {
-				j++
-			}
-			nameEnd := j
-			for j < n && data[j] != '>' {
-				j++
-			}
-			if j >= n {
-				return nil, false, nil, errors.New("dash: unclosed end tag")
-			}
-			pos = j + 1
-			if len(bases) <= 1 {
-				return nil, false, nil, errors.New("dash: unexpected end element")
-			}
-			local := xmlLocalName(data[nameStart:nameEnd])
-			if textStart >= 0 && string(local) == text {
-				raw := strings.TrimSpace(string(data[textStart:tagStart]))
-				ref := html.UnescapeString(raw)
-				var abs string
-				if text == "BaseURL" {
-					// A BaseURL sets the base of its parent's other children.
-					abs = resolveURL(bases[len(bases)-2], ref)
-					bases[len(bases)-2] = abs
-					if parent := &open[len(open)-2]; parent.url == "" {
-						parent.url = abs
-					}
-				} else {
-					abs = resolveURL(from, ref)
-				}
-				edits = append(edits, edit{textStart, int64(tagStart), xmlEscapeToString(mapURL(abs))})
-				text, textStart = "", -1
-			}
-			if e := open[len(open)-1]; string(local) == "Representation" && !e.segmented && e.kind != "" && e.url != "" {
-				files = append(files, dashFile{at: int64(tagStart), url: e.url, kind: e.kind, indexEnd: e.index})
-			}
-			bases = bases[:len(bases)-1]
-			open = open[:len(open)-1]
-			continue
-		}
+	var b bytes.Buffer
+	b.Grow(len(data) + 256)
+	at := 0
 
-		// Start element or self-closing element.
-		nameStart := i
-		for i < n && !isXMLSpace(data[i]) && data[i] != '>' && data[i] != '/' {
-			i++
-		}
-		nameEnd := i
-		local := xmlLocalName(data[nameStart:nameEnd])
+	var (
+		inTag     bool
+		inPI      bool
+		curTag    []byte
+		curLocal  []byte
+		isMPD     bool
+		child     dashElement
+		text      string // the element whose text is being read: BaseURL or Location
+		textStart = -1
+	)
 
-		// Fast path for SegmentTimeline's <S t="..." d="..."/> entries.
-		if len(local) == 1 && local[0] == 'S' {
-			j := nameEnd
-			for j < n && data[j] != '>' {
-				if data[j] == '"' || data[j] == '\'' {
-					q := data[j]
-					j++
-					for j < n && data[j] != q {
-						j++
-					}
-					if j >= n {
-						return nil, false, nil, errors.New("dash: unclosed attribute quote")
-					}
-				}
-				j++
+	for {
+		tt, raw := l.Next()
+		switch tt {
+		case txml.ErrorToken:
+			if err := l.Err(); err != nil && !errors.Is(err, io.EOF) {
+				return nil, false, nil, err
 			}
-			if j >= n {
-				return nil, false, nil, errors.New("dash: unclosed start tag")
+			if inTag || inPI {
+				return nil, false, nil, errors.New("dash: unclosed tag")
 			}
-			if data[j-1] == '/' {
-				pos = j + 1
+			if len(bases) != 1 {
+				return nil, false, nil, errors.New("dash: unexpected EOF")
+			}
+			b.Write(data[at:])
+			return b.Bytes(), live, files, nil
+
+		case txml.CommentToken:
+			if len(raw) < 7 || !bytes.HasSuffix(raw, []byte("-->")) {
+				return nil, false, nil, errors.New("dash: unclosed comment")
+			}
+
+		case txml.CDATAToken:
+			if len(raw) < 12 || !bytes.HasSuffix(raw, []byte("]]>")) {
+				return nil, false, nil, errors.New("dash: unclosed CDATA")
+			}
+
+		case txml.DOCTYPEToken:
+			if len(raw) < 10 || raw[len(raw)-1] != '>' {
+				return nil, false, nil, errors.New("dash: unclosed declaration")
+			}
+
+		case txml.StartTagPIToken:
+			inPI = true
+
+		case txml.StartTagClosePIToken:
+			if !inPI {
+				return nil, false, nil, errors.New("dash: malformed tag")
+			}
+			inPI = false
+
+		case txml.StartTagToken:
+			curTag = l.Text()
+			if len(curTag) == 0 {
+				return nil, false, nil, errors.New("dash: unexpected EOF in XML")
+			}
+			curLocal = xmlLocalName(curTag)
+			isMPD = len(curLocal) == 3 && curLocal[0] == 'M' && curLocal[1] == 'P' && curLocal[2] == 'D'
+			child = open[len(open)-1]
+			child.url = ""
+			inTag = true
+
+		case txml.AttributeToken:
+			if inPI {
 				continue
 			}
-		}
-
-		// Scan the tag's attributes and find its closing '>'.
-		base := bases[len(bases)-1]
-		child := open[len(open)-1]
-		child.url = ""
-		isMPD := string(local) == "MPD"
-		var tagBuf []byte
-		tagCopied := tagStart
-		j := nameEnd
-		for j < n {
-			for j < n && isXMLSpace(data[j]) {
-				j++
-			}
-			if j >= n {
-				return nil, false, nil, errors.New("dash: unclosed start tag")
-			}
-			if data[j] == '>' || data[j] == '/' {
-				break
-			}
-			attrStart := j
-			for j < n && !isXMLSpace(data[j]) && data[j] != '=' && data[j] != '>' && data[j] != '/' {
-				j++
-			}
-			attrLocal := xmlLocalName(data[attrStart:j])
-			for j < n && isXMLSpace(data[j]) {
-				j++
-			}
-			if j >= n || data[j] != '=' {
-				continue
-			}
-			j++ // skip '='
-			for j < n && isXMLSpace(data[j]) {
-				j++
-			}
-			if j >= n || (data[j] != '"' && data[j] != '\'') {
+			attrVal := l.AttrVal()
+			if len(attrVal) < 2 || (attrVal[0] != '"' && attrVal[0] != '\'') || attrVal[len(attrVal)-1] != attrVal[0] {
 				return nil, false, nil, errors.New("dash: malformed attribute value")
 			}
-			q := data[j]
-			valStart := j + 1
-			j = valStart
-			for j < n && data[j] != q {
-				j++
+			attrLocal := xmlLocalName(l.Text())
+			if len(attrLocal) < 4 {
+				continue
 			}
-			if j >= n {
-				return nil, false, nil, errors.New("dash: unclosed attribute quote")
-			}
-			valEnd := j
-			val := data[valStart:valEnd]
-			j++ // skip closing quote
-
+			val := attrVal[1 : len(attrVal)-1]
 			switch string(attrLocal) {
 			case "type":
 				if isMPD && string(val) == "dynamic" {
@@ -1098,79 +987,98 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, files []dashF
 			case "media", "initialization", "index", "sourceURL":
 				if len(val) > 0 && (val[0] == '/' || val[0] == 'h' || val[0] == 'H') {
 					rawVal := string(val)
-					if mapped := mapRawRef(base, rawVal); mapped != rawVal {
-						tagBuf = append(tagBuf, data[tagCopied:valStart]...)
-						tagBuf = append(tagBuf, mapped...)
-						tagCopied = valEnd
+					if mapped := mapRawRef(bases[len(bases)-1], rawVal); mapped != rawVal {
+						tokEnd := in.Offset()
+						valStart := tokEnd - len(attrVal) + 1
+						valEnd := tokEnd - 1
+						b.Write(data[at:valStart])
+						b.WriteString(mapped)
+						at = valEnd
 					}
 				}
 			}
-		}
-		selfClosing := false
-		if j < n && data[j] == '/' {
-			selfClosing = true
-			j++
-		}
-		if j >= n || data[j] != '>' {
-			return nil, false, nil, errors.New("dash: unclosed start tag")
-		}
-		tagEnd := j + 1
-		pos = tagEnd
 
-		if tagBuf != nil {
-			tagBuf = append(tagBuf, data[tagCopied:tagEnd]...)
-			edits = append(edits, edit{int64(tagStart), int64(tagEnd), string(tagBuf)})
-		}
-
-		if selfClosing {
-			switch string(local) {
-			case "SegmentTemplate", "SegmentList":
-				open[len(open)-1].segmented = true
-			case "SegmentBase":
-				open[len(open)-1].index = child.index
-			case "BaseURL":
-				abs := resolveURL(bases[len(bases)-1], "")
-				bases[len(bases)-1] = abs
-				if parent := &open[len(open)-1]; parent.url == "" {
-					parent.url = abs
+		case txml.StartTagCloseVoidToken:
+			if inPI || !inTag {
+				return nil, false, nil, errors.New("dash: malformed tag")
+			}
+			inTag = false
+			if len(curLocal) >= 7 {
+				switch string(curLocal) {
+				case "SegmentTemplate", "SegmentList":
+					open[len(open)-1].segmented = true
+				case "SegmentBase":
+					open[len(open)-1].index = child.index
+				case "BaseURL":
+					abs := resolveURL(bases[len(bases)-1], "")
+					bases[len(bases)-1] = abs
+					if parent := &open[len(open)-1]; parent.url == "" {
+						parent.url = abs
+					}
 				}
 			}
-			continue
-		}
 
-		switch string(local) {
-		case "BaseURL", "Location":
-			text, textStart = string(local), int64(tagEnd)
-		case "SegmentTemplate", "SegmentList":
-			open[len(open)-1].segmented = true
-		case "SegmentBase":
-			open[len(open)-1].index = child.index
-		}
-		bases = append(bases, base)
-		open = append(open, child)
-	}
-	if len(bases) != 1 {
-		return nil, false, nil, errors.New("dash: unexpected EOF")
-	}
+		case txml.StartTagCloseToken:
+			if inPI || !inTag {
+				return nil, false, nil, errors.New("dash: malformed tag")
+			}
+			inTag = false
+			if len(curLocal) >= 7 {
+				switch string(curLocal) {
+				case "BaseURL":
+					text, textStart = "BaseURL", in.Offset()
+				case "Location":
+					text, textStart = "Location", in.Offset()
+				case "SegmentTemplate", "SegmentList":
+					open[len(open)-1].segmented = true
+				case "SegmentBase":
+					open[len(open)-1].index = child.index
+				}
+			}
+			bases = append(bases, bases[len(bases)-1])
+			open = append(open, child)
+			openTags = append(openTags, curTag)
 
-	var b bytes.Buffer
-	b.Grow(len(data) + 256)
-	var at int64
-	moved := files // whose offsets are still data's
-	for _, e := range edits {
-		for len(moved) > 0 && moved[0].at < e.end {
-			moved[0].at += int64(b.Len()) - at
-			moved = moved[1:]
+		case txml.EndTagToken:
+			if len(raw) == 0 || raw[len(raw)-1] != '>' {
+				return nil, false, nil, errors.New("dash: unclosed end tag")
+			}
+			if len(bases) <= 1 {
+				return nil, false, nil, errors.New("dash: unexpected end element")
+			}
+			tagName := l.Text()
+			if !bytes.Equal(openTags[len(openTags)-1], tagName) {
+				return nil, false, nil, errors.New("dash: mismatched end element")
+			}
+			tokStart := in.Offset() - len(raw)
+			local := xmlLocalName(tagName)
+			if textStart >= 0 && string(local) == text {
+				rawText := strings.TrimSpace(string(data[textStart:tokStart]))
+				ref := html.UnescapeString(rawText)
+				var abs string
+				if text == "BaseURL" {
+					// A BaseURL sets the base of its parent's other children.
+					abs = resolveURL(bases[len(bases)-2], ref)
+					bases[len(bases)-2] = abs
+					if parent := &open[len(open)-2]; parent.url == "" {
+						parent.url = abs
+					}
+				} else {
+					abs = resolveURL(from, ref)
+				}
+				b.Write(data[at:textStart])
+				b.WriteString(xmlEscapeToString(mapURL(abs)))
+				at = tokStart
+				text, textStart = "", -1
+			}
+			if e := open[len(open)-1]; string(local) == "Representation" && !e.segmented && e.kind != "" && e.url != "" {
+				files = append(files, dashFile{at: int64(b.Len() + (tokStart - at)), url: e.url, kind: e.kind, indexEnd: e.index})
+			}
+			bases = bases[:len(bases)-1]
+			open = open[:len(open)-1]
+			openTags = openTags[:len(openTags)-1]
 		}
-		b.Write(data[at:e.start])
-		b.WriteString(e.text)
-		at = e.end
 	}
-	for i := range moved {
-		moved[i].at += int64(b.Len()) - at
-	}
-	b.Write(data[at:])
-	return b.Bytes(), live, files, nil
 }
 
 // dashElement is what an element of a DASH manifest and those around it

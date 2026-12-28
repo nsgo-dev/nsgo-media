@@ -260,6 +260,9 @@ func TestRewriteDASHParity(t *testing.T) {
 		"<MPD><BaseURL>x",
 		"<MPD><!-- unclosed",
 		`<MPD type="unclosed>`,
+		"<MPD><Period></MPD>",
+		"<MPD><![CDATA[unclosed",
+		`<?xml version="1.0"`,
 	} {
 		if _, _, _, err := rewriteDASH([]byte(bad), "https://example.com/m.mpd"); err == nil {
 			t.Errorf("expected error for malformed XML %q", bad)
