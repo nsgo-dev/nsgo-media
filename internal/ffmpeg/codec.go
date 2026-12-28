@@ -1,7 +1,6 @@
 package ffmpeg
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -239,11 +238,18 @@ func bitmap(r unsafe.Pointer) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	src := unsafe.Slice((*byte)(pix), stride*(h-1)+w)
 	for y := range h {
-		row := img.Pix[y*img.Stride : y*img.Stride+w*4]
+		drow := unsafe.Slice((*uint32)(unsafe.Pointer(&img.Pix[y*img.Stride])), w)
 		srow := src[y*stride : y*stride+w]
-		_ = row[w*4-1]
-		for x, v := range srow {
-			binary.LittleEndian.PutUint32(row[x*4:], lut[v])
+		_ = drow[w-1]
+		x := 0
+		for ; x+3 < w; x += 4 {
+			drow[x] = lut[srow[x]]
+			drow[x+1] = lut[srow[x+1]]
+			drow[x+2] = lut[srow[x+2]]
+			drow[x+3] = lut[srow[x+3]]
+		}
+		for ; x < w; x++ {
+			drow[x] = lut[srow[x]]
 		}
 	}
 	return img

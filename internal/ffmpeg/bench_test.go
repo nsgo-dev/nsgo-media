@@ -47,3 +47,26 @@ func BenchmarkToneMapRGBA64(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkCheckErrAgain(b *testing.B) {
+	codeAgain := int32(ErrAgain)
+	codeEOF := int32(ErrEOF)
+	b.Run("EAGAIN", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			err := check(codeAgain)
+			if !IsAgain(err) {
+				b.Fatal("expected EAGAIN")
+			}
+		}
+	})
+	b.Run("EOF", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			err := check(codeEOF)
+			if !IsEOF(err) {
+				b.Fatal("expected EOF")
+			}
+		}
+	})
+}

@@ -405,8 +405,15 @@ func (r *audioRing) fill(dst []float32) {
 			default:
 				if len(src) > 0 {
 					_ = out[len(src)-1]
-					for k, v := range src {
-						out[k] = v * gain
+					k := 0
+					for ; k+3 < len(src); k += 4 {
+						out[k] = src[k] * gain
+						out[k+1] = src[k+1] * gain
+						out[k+2] = src[k+2] * gain
+						out[k+3] = src[k+3] * gain
+					}
+					for ; k < len(src); k++ {
+						out[k] = src[k] * gain
 					}
 				}
 			}

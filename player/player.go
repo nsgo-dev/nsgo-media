@@ -63,6 +63,7 @@ type Player struct {
 	passV           Passthrough
 	pendSubs        []string
 	subtitleID      int
+	cueBuf          []pipeline.Cue
 
 	state      *core.Signal[State]
 	err        *core.Signal[error]
@@ -649,8 +650,12 @@ func (p *Player) SelectSubtitle(id int) error {
 // updateCues sets the chosen track's cues at the position.
 func (p *Player) updateCues() {
 	if id := p.subtitleID; id >= 0 && p.ready() {
-		p.cues.Set(cuesOf(p.pl.Cues(id)))
-	} else {
+		p.cueBuf = p.pl.CuesInto(id, p.cueBuf[:0])
+		if samePipelineCues(p.cues.GetUntracked(), p.cueBuf) {
+			return
+		}
+		p.cues.Set(cuesOf(p.cueBuf))
+	} else if len(p.cues.GetUntracked()) > 0 {
 		p.cues.Set(nil)
 	}
 }
@@ -704,6 +709,8 @@ func (p *Player) closePipeline() {
 	}
 	// Views stop pointing at frames before their memory goes.
 	p.frame.Set(frameRef{})
+	clear(p.cueBuf)
+	p.cueBuf = p.cueBuf[:0]
 	p.drawGPU(nil)
 	for s := range p.views {
 		if s.gpu != nil {

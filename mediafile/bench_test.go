@@ -154,3 +154,26 @@ func BenchmarkDecodeAudio(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkWriteAudioChunk(b *testing.B) {
+	if err := ffmpeg.Load(); err != nil {
+		b.Fatal(err)
+	}
+	// 1 second of 48 kHz stereo audio per WriteAudio call.
+	samples := make([]float32, 48000*2)
+	for i := range samples {
+		samples[i] = float32(i%100) * 0.005
+	}
+	aw, err := CreateAudio(filepath.Join(b.TempDir(), "out.m4a"), AudioConfig{SampleRate: 48000, Channels: 2})
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer aw.Abort()
+	b.SetBytes(int64(len(samples) * 4))
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := aw.WriteAudio(samples); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

@@ -8,11 +8,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -57,16 +57,17 @@ const (
 // has read without a break since it, where no other cue came; a seek
 // beyond the span leaves it unshown until it is read again.
 type cueStore struct {
-	mu      sync.Mutex
-	tracks  map[int][]Cue
-	maxDur  map[int]time.Duration // longest cue duration per track, openEnd if any cue has openEnd
-	bitmap  map[int]bool
-	files   map[int]*bitmapFile
-	bytes   map[int]int // bitmap tracks' pictures
-	spanGen uint64      // the generation the span was last read in
-	spanOK  bool
-	from    time.Duration
-	to      time.Duration // openEnd once the input ended
+	hasBitmap atomic.Bool // true once any embedded bitmap subtitle track is registered
+	mu        sync.Mutex
+	tracks    map[int][]Cue
+	maxDur    map[int]time.Duration // longest cue duration per track, openEnd if any cue has openEnd
+	bitmap    map[int]bool
+	files     map[int]*bitmapFile
+	bytes     map[int]int // bitmap tracks' pictures
+	spanGen   uint64      // the generation the span was last read in
+	spanOK    bool
+	from      time.Duration
+	to        time.Duration // openEnd once the input ended
 }
 
 func (s *cueStore) init() {
@@ -93,12 +94,16 @@ func (s *cueStore) setBitmap(track int) {
 	s.mu.Lock()
 	s.init()
 	s.bitmap[track] = true
+	s.hasBitmap.Store(true)
 	s.mu.Unlock()
 }
 
 // read records the main input reading a packet at t in generation gen.
 // A read starting within the span goes on with it.
 func (s *cueStore) read(gen uint64, t time.Duration) {
+	if !s.hasBitmap.Load() {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if gen != s.spanGen || !s.spanOK {
@@ -112,6 +117,9 @@ func (s *cueStore) read(gen uint64, t time.Duration) {
 
 // ended records the main input reaching its end in generation gen.
 func (s *cueStore) ended(gen uint64) {
+	if !s.hasBitmap.Load() {
+		return
+	}
 	s.mu.Lock()
 	if gen == s.spanGen && s.spanOK {
 		s.to = openEnd
@@ -221,13 +229,19 @@ func (s *cueStore) setFile(track int, f *bitmapFile) {
 // at returns the track's cues showing at t, a bitmap file's turned by
 // rot. It forgets a bitmap track's cues far from t.
 func (s *cueStore) at(track int, t time.Duration, rot int) []Cue {
+	return s.atInto(track, t, rot, nil)
+}
+
+// atInto is at appending into dst[:0].
+func (s *cueStore) atInto(track int, t time.Duration, rot int, dst []Cue) []Cue {
+	out := dst[:0]
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if f := s.files[track]; f != nil {
 		if c, ok := f.at(t, rot); ok {
-			return []Cue{c}
+			return append(out, c)
 		}
-		return nil
+		return out
 	}
 	if s.bitmap[track] {
 		s.prune(track, t)
@@ -237,7 +251,6 @@ func (s *cueStore) at(track int, t time.Duration, rot int) []Cue {
 	if md := s.maxDur[track]; md > 0 && md < openEnd && t > md {
 		start, _ = slices.BinarySearchFunc(cues, t-md, func(a Cue, target time.Duration) int { return compareDur(a.Start, target) })
 	}
-	var out []Cue
 	for _, c := range cues[start:] {
 		if c.Start > t {
 			break
@@ -304,11 +317,18 @@ func compareDur(a, b time.Duration) int {
 // "ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text", or a
 // Dialogue line of a file, with override tags removed.
 func assText(line string, fields int) string {
-	parts := strings.SplitN(line, ",", fields)
-	if len(parts) < fields {
+	if fields <= 0 {
 		return ""
 	}
-	return plainASS(parts[fields-1])
+	s := line
+	for range fields - 1 {
+		i := strings.IndexByte(s, ',')
+		if i < 0 {
+			return ""
+		}
+		s = s[i+1:]
+	}
+	return plainASS(s)
 }
 
 var (
@@ -448,13 +468,182 @@ func decodeText(data []byte) string {
 }
 
 func normalizeNewlines(s string) string {
+	if strings.IndexByte(s, '\r') < 0 {
+		return s
+	}
 	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
 }
 
-var timingLine = regexp.MustCompile(`^\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})`)
+func isASCIISpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r'
+}
+
+// scanClockToken matches `(?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3}` at the start of s
+// and returns the matched token and its end offset, or ("", 0, false).
+func scanClockToken(s string) (string, int, bool) {
+	n := len(s)
+	i := 0
+	// First digit group: hours (\d+) or minutes (\d{1,2}).
+	d1Start := i
+	for i < n && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	d1 := i - d1Start
+	if d1 == 0 || i >= n || s[i] != ':' {
+		return "", 0, false
+	}
+	i++ // skip ':'
+
+	// Second digit group: minutes (\d{1,2}) if followed by ':', else seconds (\d{2}).
+	d2Start := i
+	for i < n && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	d2 := i - d2Start
+	if i < n && s[i] == ':' {
+		if d2 < 1 || d2 > 2 {
+			return "", 0, false
+		}
+		i++ // skip second ':'
+		// Seconds: exactly 2 digits.
+		if i+2 > n || s[i] < '0' || s[i] > '9' || s[i+1] < '0' || s[i+1] > '9' {
+			return "", 0, false
+		}
+		i += 2
+	} else {
+		if d1 > 2 || d2 != 2 {
+			return "", 0, false
+		}
+	}
+	if i >= n || (s[i] != '.' && s[i] != ',') {
+		return "", 0, false
+	}
+	i++ // skip '.' or ','
+	fracStart := i
+	for i < n && i-fracStart < 3 && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == fracStart {
+		return "", 0, false
+	}
+	return s[:i], i, true
+}
+
+// parseTimingLine matches
+// `^\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})`.
+func parseTimingLine(l string) (startStr, endStr string, ok bool) {
+	if strings.Index(l, "-->") < 0 {
+		return "", "", false
+	}
+	i := 0
+	for i < len(l) && isASCIISpace(l[i]) {
+		i++
+	}
+	t1, adv, ok := scanClockToken(l[i:])
+	if !ok {
+		return "", "", false
+	}
+	i += adv
+	for i < len(l) && isASCIISpace(l[i]) {
+		i++
+	}
+	if !strings.HasPrefix(l[i:], "-->") {
+		return "", "", false
+	}
+	i += 3
+	for i < len(l) && isASCIISpace(l[i]) {
+		i++
+	}
+	t2, _, ok := scanClockToken(l[i:])
+	if !ok {
+		return "", "", false
+	}
+	return t1, t2, true
+}
+
+func parseUintASCII(s string) (int64, bool) {
+	if len(s) == 0 || len(s) > 9 {
+		return 0, false
+	}
+	var v int64
+	for i := range len(s) {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		v = v*10 + int64(c-'0')
+	}
+	return v, true
+}
 
 // parseClock reads [h:]mm:ss.fff or ,fff.
 func parseClock(s string) (time.Duration, error) {
+	c1 := strings.IndexByte(s, ':')
+	if c1 < 0 {
+		return 0, errors.New("subtitles: bad time " + strings.ReplaceAll(s, ",", "."))
+	}
+	rest := s[c1+1:]
+	c2 := strings.IndexByte(rest, ':')
+	var h, m int64
+	var secStr string
+	var ok bool
+	if c2 >= 0 {
+		if strings.IndexByte(rest[c2+1:], ':') >= 0 {
+			return 0, errors.New("subtitles: bad time " + strings.ReplaceAll(s, ",", "."))
+		}
+		if h, ok = parseUintASCII(s[:c1]); !ok {
+			return parseClockSlow(s)
+		}
+		if m, ok = parseUintASCII(rest[:c2]); !ok {
+			return parseClockSlow(s)
+		}
+		secStr = rest[c2+1:]
+	} else {
+		if m, ok = parseUintASCII(s[:c1]); !ok {
+			return parseClockSlow(s)
+		}
+		secStr = rest
+	}
+	dot := -1
+	for i := range len(secStr) {
+		c := secStr[i]
+		if c == '.' || c == ',' {
+			if dot >= 0 {
+				return parseClockSlow(s)
+			}
+			dot = i
+		} else if c < '0' || c > '9' {
+			return parseClockSlow(s)
+		}
+	}
+	wholeStr, fracStr := secStr, ""
+	if dot >= 0 {
+		wholeStr, fracStr = secStr[:dot], secStr[dot+1:]
+	}
+	if (len(wholeStr) == 0 && len(fracStr) == 0) || len(wholeStr) > 6 || len(fracStr) > 6 {
+		return parseClockSlow(s)
+	}
+	var whole, nanos int64
+	if len(wholeStr) > 0 {
+		if whole, ok = parseUintASCII(wholeStr); !ok {
+			return parseClockSlow(s)
+		}
+	}
+	if len(fracStr) > 0 {
+		f, ok := parseUintASCII(fracStr)
+		if !ok {
+			return parseClockSlow(s)
+		}
+		mul := int64(1_000_000_000)
+		for range len(fracStr) {
+			mul /= 10
+		}
+		nanos = f * mul
+	}
+	return time.Duration(h)*time.Hour + time.Duration(m)*time.Minute + time.Duration(whole)*time.Second + time.Duration(nanos), nil
+}
+
+func parseClockSlow(s string) (time.Duration, error) {
 	s = strings.ReplaceAll(s, ",", ".")
 	parts := strings.Split(s, ":")
 	var h, m int
@@ -484,23 +673,44 @@ func parseClock(s string) (time.Duration, error) {
 // with a timing line followed by its text.
 func parseBlocks(text string) ([]Cue, error) {
 	var cues []Cue
-	for _, block := range strings.Split(text, "\n\n") {
-		lines := strings.Split(strings.Trim(block, "\n"), "\n")
-		for i, l := range lines {
-			m := timingLine.FindStringSubmatch(l)
-			if m == nil {
+	sorted := true
+	var prevStart time.Duration
+	for rest, more := text, true; more; {
+		var block string
+		if sep := strings.Index(rest, "\n\n"); sep >= 0 {
+			block, rest = rest[:sep], rest[sep+2:]
+		} else {
+			block, more = rest, false
+		}
+		b := strings.Trim(block, "\n")
+		for cur := b; len(cur) > 0; {
+			var l, after string
+			if nl := strings.IndexByte(cur, '\n'); nl >= 0 {
+				l, after = cur[:nl], cur[nl+1:]
+			} else {
+				l, after = cur, ""
+			}
+			t1, t2, ok := parseTimingLine(l)
+			if !ok {
+				cur = after
 				continue
 			}
-			start, err1 := parseClock(m[1])
-			end, err2 := parseClock(m[2])
+			start, err1 := parseClock(t1)
+			end, err2 := parseClock(t2)
 			if err1 != nil || err2 != nil {
 				break
 			}
-			cues = append(cues, Cue{Start: start, End: end, Text: plainMarkup(strings.Join(lines[i+1:], "\n"))})
+			if len(cues) > 0 && start < prevStart {
+				sorted = false
+			}
+			prevStart = start
+			cues = append(cues, Cue{Start: start, End: end, Text: plainMarkup(after)})
 			break
 		}
 	}
-	slices.SortStableFunc(cues, func(a, b Cue) int { return compareDur(a.Start, b.Start) })
+	if !sorted {
+		slices.SortStableFunc(cues, func(a, b Cue) int { return compareDur(a.Start, b.Start) })
+	}
 	return cues, nil
 }
 
@@ -518,10 +728,22 @@ func parseVTT(text string) ([]Cue, error) {
 func parseASS(text string) ([]Cue, error) {
 	var cues []Cue
 	inEvents := false
-	fields := []string{"layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"}
-	for _, l := range strings.Split(text, "\n") {
+	// Default format: layer, start, end, style, name, marginl, marginr, marginv, effect, text
+	numFields, startCol, endCol, textCol := 10, 1, 2, 9
+	sorted := true
+	var prevStart time.Duration
+	for rest, more := text, true; more; {
+		var l string
+		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+			l, rest = rest[:nl], rest[nl+1:]
+		} else {
+			l, more = rest, false
+		}
 		l = strings.TrimSpace(l)
-		if strings.HasPrefix(l, "[") {
+		if len(l) == 0 {
+			continue
+		}
+		if l[0] == '[' {
 			inEvents = strings.EqualFold(l, "[Events]")
 			continue
 		}
@@ -532,33 +754,75 @@ func parseASS(text string) ([]Cue, error) {
 		if !ok {
 			continue
 		}
-		switch strings.ToLower(strings.TrimSpace(key)) {
-		case "format":
-			fields = fields[:0]
-			for _, f := range strings.Split(val, ",") {
-				fields = append(fields, strings.ToLower(strings.TrimSpace(f)))
+		key = strings.TrimSpace(key)
+		switch {
+		case strings.EqualFold(key, "format"):
+			numFields, startCol, endCol, textCol = 0, -1, -1, -1
+			for fv, fmore := val, true; fmore; {
+				var f string
+				if ci := strings.IndexByte(fv, ','); ci >= 0 {
+					f, fv = fv[:ci], fv[ci+1:]
+				} else {
+					f, fmore = fv, false
+				}
+				f = strings.TrimSpace(f)
+				switch {
+				case strings.EqualFold(f, "start"):
+					startCol = numFields
+				case strings.EqualFold(f, "end"):
+					endCol = numFields
+				case strings.EqualFold(f, "text"):
+					textCol = numFields
+				}
+				numFields++
 			}
-		case "dialogue":
-			parts := strings.SplitN(strings.TrimSpace(val), ",", len(fields))
-			if len(parts) < len(fields) {
+		case strings.EqualFold(key, "dialogue"):
+			if numFields <= 0 {
+				continue
+			}
+			s := strings.TrimSpace(val)
+			var startStr, endStr, textStr string
+			valid := true
+			for i := range numFields {
+				var part string
+				if i < numFields-1 {
+					ci := strings.IndexByte(s, ',')
+					if ci < 0 {
+						valid = false
+						break
+					}
+					part, s = s[:ci], s[ci+1:]
+				} else {
+					part = s
+				}
+				switch i {
+				case startCol:
+					startStr = part
+				case endCol:
+					endStr = part
+				case textCol:
+					textStr = part
+				}
+			}
+			if !valid {
 				continue
 			}
 			var c Cue
 			var err error
-			for i, f := range fields {
-				switch f {
-				case "start":
-					c.Start, err = parseClock(strings.TrimSpace(parts[i]))
-				case "end":
-					c.End, err = parseClock(strings.TrimSpace(parts[i]))
-				case "text":
-					c.Text = plainASS(parts[i])
-				}
-				if err != nil {
-					break
-				}
+			if startCol >= 0 {
+				c.Start, err = parseClock(strings.TrimSpace(startStr))
+			}
+			if err == nil && endCol >= 0 {
+				c.End, err = parseClock(strings.TrimSpace(endStr))
+			}
+			if err == nil && textCol >= 0 {
+				c.Text = plainASS(textStr)
 			}
 			if err == nil && c.Text != "" {
+				if len(cues) > 0 && c.Start < prevStart {
+					sorted = false
+				}
+				prevStart = c.Start
 				cues = append(cues, c)
 			}
 		}
@@ -566,7 +830,9 @@ func parseASS(text string) ([]Cue, error) {
 	if cues == nil && !strings.Contains(text, "[Events]") {
 		return nil, errors.New("subtitles: no [Events] section")
 	}
-	slices.SortStableFunc(cues, func(a, b Cue) int { return compareDur(a.Start, b.Start) })
+	if !sorted {
+		slices.SortStableFunc(cues, func(a, b Cue) int { return compareDur(a.Start, b.Start) })
+	}
 	return cues, nil
 }
 

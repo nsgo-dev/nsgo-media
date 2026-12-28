@@ -1,10 +1,10 @@
 package ffmpeg
 
 import (
-	"encoding/binary"
 	"math"
 	"runtime"
 	"sync"
+	"unsafe"
 )
 
 // Tone mapping parameters shared with the GPU shader in player/gpuview.go:
@@ -148,7 +148,7 @@ func toSRGB8(c float32) uint8 {
 	if c >= 1 {
 		return 255
 	}
-	return srgbOETFLUT[int(c*4095.0+0.5)]
+	return srgbOETFLUT[uint32(c*4095.0+0.5)&0xfff]
 }
 
 func hlgScale(m float32) float32 {
@@ -159,7 +159,7 @@ func hlgScale(m float32) float32 {
 		return hlgScaleLUT[4096]
 	}
 	t := (m - bt2390KneeL) * hlgScaleInvSpan
-	idx := int(t)
+	idx := uint32(t)
 	if idx >= 4096 {
 		return hlgScaleLUT[4096]
 	}
@@ -180,7 +180,7 @@ func toneMapRGBA64(dst []byte, stride int, src []byte, w, h int, trc, primaries 
 
 	workers := 1
 	if w*h >= 65536 && h >= 64 {
-		workers = min(runtime.GOMAXPROCS(0), 8, h/16)
+		workers = min(runtime.GOMAXPROCS(0), 12, h/16)
 	}
 	if workers <= 1 {
 		toneMapRows(dst, stride, src, w, 0, h, hlg, bt2020)
@@ -209,107 +209,206 @@ func toneMapRGBA64(dst []byte, stride int, src []byte, w, h int, trc, primaries 
 func toneMapRows(dst []byte, stride int, src []byte, w, y0, y1 int, hlg, bt2020 bool) {
 	rowSrcBytes := w * 8
 	rowDstBytes := w * 4
+	srgb := &srgbOETFLUT
 	switch {
 	case !hlg && bt2020:
+		pqEOTF := &pqEOTFLUT
+		pqScale := &pqScaleLUT
 		for y := y0; y < y1; y++ {
 			drow := dst[y*stride : y*stride+rowDstBytes]
 			srow := src[y*rowSrcBytes : (y+1)*rowSrcBytes]
-			_ = drow[rowDstBytes-1]
-			_ = srow[rowSrcBytes-1]
-			for so, do := 0, 0; so < rowSrcBytes; so, do = so+8, do+4 {
-				ri := binary.LittleEndian.Uint16(srow[so:]) >> 4
-				gi := binary.LittleEndian.Uint16(srow[so+2:]) >> 4
-				bi := binary.LittleEndian.Uint16(srow[so+4:]) >> 4
-				mi := max(ri, max(gi, bi))
-				scale := pqScaleLUT[mi]
-				r := pqEOTFLUT[ri] * scale
-				g := pqEOTFLUT[gi] * scale
-				b := pqEOTFLUT[bi] * scale
+			s64 := unsafe.Slice((*uint64)(unsafe.Pointer(unsafe.SliceData(srow))), w)
+			d32 := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(drow))), w)
+			_ = d32[w-1]
+			for x, p := range s64 {
+				ri := (p >> 4) & 0xfff
+				gi := (p >> 20) & 0xfff
+				bi := (p >> 36) & 0xfff
+				mi := max(ri, max(gi, bi)) & 0xfff
+				scale := pqScale[mi]
+				r := pqEOTF[ri] * scale
+				g := pqEOTF[gi] * scale
+				b := pqEOTF[bi] * scale
 				r7 := 1.6604910*r - 0.5876411*g - 0.0728499*b
 				g7 := -0.1245505*r + 1.1328999*g - 0.0083494*b
 				b7 := -0.0181508*r - 0.1005789*g + 1.1187297*b
-				px := uint32(toSRGB8(r7)) | uint32(toSRGB8(g7))<<8 | uint32(toSRGB8(b7))<<16 | 0xff000000
-				binary.LittleEndian.PutUint32(drow[do:], px)
+				var r8, g8, b8 uint32
+				if r7 > 0 {
+					if r7 >= 1 {
+						r8 = 255
+					} else {
+						r8 = uint32(srgb[uint32(r7*4095.0+0.5)&0xfff])
+					}
+				}
+				if g7 > 0 {
+					if g7 >= 1 {
+						g8 = 255
+					} else {
+						g8 = uint32(srgb[uint32(g7*4095.0+0.5)&0xfff])
+					}
+				}
+				if b7 > 0 {
+					if b7 >= 1 {
+						b8 = 255
+					} else {
+						b8 = uint32(srgb[uint32(b7*4095.0+0.5)&0xfff])
+					}
+				}
+				d32[x] = r8 | g8<<8 | b8<<16 | 0xff000000
 			}
 		}
 	case !hlg:
+		pqEOTF := &pqEOTFLUT
+		pqScale := &pqScaleLUT
 		for y := y0; y < y1; y++ {
 			drow := dst[y*stride : y*stride+rowDstBytes]
 			srow := src[y*rowSrcBytes : (y+1)*rowSrcBytes]
-			_ = drow[rowDstBytes-1]
-			_ = srow[rowSrcBytes-1]
-			for so, do := 0, 0; so < rowSrcBytes; so, do = so+8, do+4 {
-				ri := binary.LittleEndian.Uint16(srow[so:]) >> 4
-				gi := binary.LittleEndian.Uint16(srow[so+2:]) >> 4
-				bi := binary.LittleEndian.Uint16(srow[so+4:]) >> 4
-				mi := max(ri, max(gi, bi))
-				scale := pqScaleLUT[mi]
-				r := pqEOTFLUT[ri] * scale
-				g := pqEOTFLUT[gi] * scale
-				b := pqEOTFLUT[bi] * scale
-				px := uint32(toSRGB8(r)) | uint32(toSRGB8(g))<<8 | uint32(toSRGB8(b))<<16 | 0xff000000
-				binary.LittleEndian.PutUint32(drow[do:], px)
+			s64 := unsafe.Slice((*uint64)(unsafe.Pointer(unsafe.SliceData(srow))), w)
+			d32 := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(drow))), w)
+			_ = d32[w-1]
+			for x, p := range s64 {
+				ri := (p >> 4) & 0xfff
+				gi := (p >> 20) & 0xfff
+				bi := (p >> 36) & 0xfff
+				mi := max(ri, max(gi, bi)) & 0xfff
+				scale := pqScale[mi]
+				r := pqEOTF[ri] * scale
+				g := pqEOTF[gi] * scale
+				b := pqEOTF[bi] * scale
+				var r8, g8, b8 uint32
+				if r > 0 {
+					if r >= 1 {
+						r8 = 255
+					} else {
+						r8 = uint32(srgb[uint32(r*4095.0+0.5)&0xfff])
+					}
+				}
+				if g > 0 {
+					if g >= 1 {
+						g8 = 255
+					} else {
+						g8 = uint32(srgb[uint32(g*4095.0+0.5)&0xfff])
+					}
+				}
+				if b > 0 {
+					if b >= 1 {
+						b8 = 255
+					} else {
+						b8 = uint32(srgb[uint32(b*4095.0+0.5)&0xfff])
+					}
+				}
+				d32[x] = r8 | g8<<8 | b8<<16 | 0xff000000
 			}
 		}
 	case bt2020:
+		hlgInv := &hlgInvLUT
+		hlgOOTF := &hlgOOTFLUT
 		for y := y0; y < y1; y++ {
 			drow := dst[y*stride : y*stride+rowDstBytes]
 			srow := src[y*rowSrcBytes : (y+1)*rowSrcBytes]
-			_ = drow[rowDstBytes-1]
-			_ = srow[rowSrcBytes-1]
-			for so, do := 0, 0; so < rowSrcBytes; so, do = so+8, do+4 {
-				ri := binary.LittleEndian.Uint16(srow[so:]) >> 4
-				gi := binary.LittleEndian.Uint16(srow[so+2:]) >> 4
-				bi := binary.LittleEndian.Uint16(srow[so+4:]) >> 4
-				r, g, b := hlgInvLUT[ri], hlgInvLUT[gi], hlgInvLUT[bi]
+			s64 := unsafe.Slice((*uint64)(unsafe.Pointer(unsafe.SliceData(srow))), w)
+			d32 := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(drow))), w)
+			_ = d32[w-1]
+			for x, p := range s64 {
+				ri := (p >> 4) & 0xfff
+				gi := (p >> 20) & 0xfff
+				bi := (p >> 36) & 0xfff
+				r, g, b := hlgInv[ri], hlgInv[gi], hlgInv[bi]
 				ys := 0.2627*r + 0.6780*g + 0.0593*b
 				if ys <= 0 {
-					binary.LittleEndian.PutUint32(drow[do:], 0xff000000)
+					d32[x] = 0xff000000
 					continue
 				}
-				yi := min(int(ys*4095.0+0.5), 4095)
-				ootf := hlgOOTFLUT[yi]
-				r *= ootf
-				g *= ootf
-				b *= ootf
-				scale := hlgScale(max(r, max(g, b)))
-				r *= scale
-				g *= scale
-				b *= scale
+				yi := uint32(ys*4095.0 + 0.5)
+				if yi > 4095 {
+					yi = 4095
+				}
+				ootf := hlgOOTF[yi]
+				m := max(r, max(g, b)) * ootf
+				k := ootf * hlgScale(m)
+				r *= k
+				g *= k
+				b *= k
 				r7 := 1.6604910*r - 0.5876411*g - 0.0728499*b
 				g7 := -0.1245505*r + 1.1328999*g - 0.0083494*b
 				b7 := -0.0181508*r - 0.1005789*g + 1.1187297*b
-				px := uint32(toSRGB8(r7)) | uint32(toSRGB8(g7))<<8 | uint32(toSRGB8(b7))<<16 | 0xff000000
-				binary.LittleEndian.PutUint32(drow[do:], px)
+				var r8, g8, b8 uint32
+				if r7 > 0 {
+					if r7 >= 1 {
+						r8 = 255
+					} else {
+						r8 = uint32(srgb[uint32(r7*4095.0+0.5)&0xfff])
+					}
+				}
+				if g7 > 0 {
+					if g7 >= 1 {
+						g8 = 255
+					} else {
+						g8 = uint32(srgb[uint32(g7*4095.0+0.5)&0xfff])
+					}
+				}
+				if b7 > 0 {
+					if b7 >= 1 {
+						b8 = 255
+					} else {
+						b8 = uint32(srgb[uint32(b7*4095.0+0.5)&0xfff])
+					}
+				}
+				d32[x] = r8 | g8<<8 | b8<<16 | 0xff000000
 			}
 		}
 	default:
+		hlgInv := &hlgInvLUT
+		hlgOOTF := &hlgOOTFLUT
 		for y := y0; y < y1; y++ {
 			drow := dst[y*stride : y*stride+rowDstBytes]
 			srow := src[y*rowSrcBytes : (y+1)*rowSrcBytes]
-			_ = drow[rowDstBytes-1]
-			_ = srow[rowSrcBytes-1]
-			for so, do := 0, 0; so < rowSrcBytes; so, do = so+8, do+4 {
-				ri := binary.LittleEndian.Uint16(srow[so:]) >> 4
-				gi := binary.LittleEndian.Uint16(srow[so+2:]) >> 4
-				bi := binary.LittleEndian.Uint16(srow[so+4:]) >> 4
-				r, g, b := hlgInvLUT[ri], hlgInvLUT[gi], hlgInvLUT[bi]
+			s64 := unsafe.Slice((*uint64)(unsafe.Pointer(unsafe.SliceData(srow))), w)
+			d32 := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(drow))), w)
+			_ = d32[w-1]
+			for x, p := range s64 {
+				ri := (p >> 4) & 0xfff
+				gi := (p >> 20) & 0xfff
+				bi := (p >> 36) & 0xfff
+				r, g, b := hlgInv[ri], hlgInv[gi], hlgInv[bi]
 				ys := 0.2627*r + 0.6780*g + 0.0593*b
 				if ys <= 0 {
-					binary.LittleEndian.PutUint32(drow[do:], 0xff000000)
+					d32[x] = 0xff000000
 					continue
 				}
-				yi := min(int(ys*4095.0+0.5), 4095)
-				ootf := hlgOOTFLUT[yi]
-				r *= ootf
-				g *= ootf
-				b *= ootf
-				scale := hlgScale(max(r, max(g, b)))
-				r *= scale
-				g *= scale
-				b *= scale
-				px := uint32(toSRGB8(r)) | uint32(toSRGB8(g))<<8 | uint32(toSRGB8(b))<<16 | 0xff000000
-				binary.LittleEndian.PutUint32(drow[do:], px)
+				yi := uint32(ys*4095.0 + 0.5)
+				if yi > 4095 {
+					yi = 4095
+				}
+				ootf := hlgOOTF[yi]
+				m := max(r, max(g, b)) * ootf
+				k := ootf * hlgScale(m)
+				r *= k
+				g *= k
+				b *= k
+				var r8, g8, b8 uint32
+				if r > 0 {
+					if r >= 1 {
+						r8 = 255
+					} else {
+						r8 = uint32(srgb[uint32(r*4095.0+0.5)&0xfff])
+					}
+				}
+				if g > 0 {
+					if g >= 1 {
+						g8 = 255
+					} else {
+						g8 = uint32(srgb[uint32(g*4095.0+0.5)&0xfff])
+					}
+				}
+				if b > 0 {
+					if b >= 1 {
+						b8 = 255
+					} else {
+						b8 = uint32(srgb[uint32(b*4095.0+0.5)&0xfff])
+					}
+				}
+				d32[x] = r8 | g8<<8 | b8<<16 | 0xff000000
 			}
 		}
 	}

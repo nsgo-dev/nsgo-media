@@ -63,8 +63,20 @@ func (r *Resampler) Convert(f *Frame) ([]float32, error) {
 				l := unsafe.Slice((*float32)(p0), n)
 				ri := unsafe.Slice((*float32)(p1), n)
 				_ = dst[2*n-1]
-				for i, v := range l {
-					dst[2*i] = v
+				_ = ri[n-1]
+				i := 0
+				for ; i+3 < n; i += 4 {
+					dst[2*i] = l[i]
+					dst[2*i+1] = ri[i]
+					dst[2*i+2] = l[i+1]
+					dst[2*i+3] = ri[i+1]
+					dst[2*i+4] = l[i+2]
+					dst[2*i+5] = ri[i+2]
+					dst[2*i+6] = l[i+3]
+					dst[2*i+7] = ri[i+3]
+				}
+				for ; i < n; i++ {
+					dst[2*i] = l[i]
 					dst[2*i+1] = ri[i]
 				}
 				return dst, nil

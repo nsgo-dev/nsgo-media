@@ -216,14 +216,33 @@ func (d *danmaku) advance(pos time.Duration) {
 	}
 	dur := d.duration()
 	active := d.active.GetUntracked()
-	kept := active[:0:0]
+	hasExpired := false
 	for _, a := range active {
 		end := a.c.At + fixedFor
 		if a.c.Mode == Scroll {
 			end = a.c.At + dur
 		}
-		if end > pos {
-			kept = append(kept, a)
+		if end <= pos {
+			hasExpired = true
+			break
+		}
+	}
+	hasIncoming := d.next < len(d.comments) && d.comments[d.next].At <= pos
+	if !hasExpired && !hasIncoming {
+		d.at, d.last = pos, pos
+		return
+	}
+	var kept []shown
+	if len(active) > 0 {
+		kept = make([]shown, 0, len(active))
+		for _, a := range active {
+			end := a.c.At + fixedFor
+			if a.c.Mode == Scroll {
+				end = a.c.At + dur
+			}
+			if end > pos {
+				kept = append(kept, a)
+			}
 		}
 	}
 	changed := len(kept) != len(active)
@@ -265,17 +284,30 @@ func speed(w, width core.Points, dur time.Duration) core.Points {
 // scrollLane is the first lane, from the top, where c neither overlaps
 // the last comment nor catches up with it before it leaves; -1 for none.
 func scrollLane(active []shown, c Comment, w, width core.Points, dur time.Duration, lanes int) int {
-	last := map[int]shown{}
+	if lanes <= 0 {
+		return -1
+	}
+	var lastStack [32]shown
+	var hasStack [32]bool
+	last := lastStack[:]
+	has := hasStack[:]
+	if lanes > len(lastStack) {
+		last = make([]shown, lanes)
+		has = make([]bool, lanes)
+	}
 	for _, a := range active {
-		if a.c.Mode == Scroll && (last[a.lane].c.At <= a.c.At) {
-			last[a.lane] = a
+		if a.c.Mode == Scroll && a.lane >= 0 && a.lane < lanes {
+			if !has[a.lane] || last[a.lane].c.At <= a.c.At {
+				last[a.lane] = a
+				has[a.lane] = true
+			}
 		}
 	}
 	for lane := range lanes {
-		prev, ok := last[lane]
-		if !ok {
+		if !has[lane] {
 			return lane
 		}
+		prev := last[lane]
 		// The last one's tail has come in, and c reaches the left edge
 		// after the last one left.
 		in := core.Points((c.At - prev.c.At).Seconds()) * speed(prev.width, width, dur)
@@ -293,9 +325,16 @@ func scrollLane(active []shown, c Comment, w, width core.Points, dur time.Durati
 // fixedLane is the first lane of mode free, from the top for Top and
 // from the bottom for Bottom; -1 for none.
 func fixedLane(active []shown, mode Mode, lanes int) int {
-	taken := map[int]bool{}
+	if lanes <= 0 {
+		return -1
+	}
+	var takenStack [32]bool
+	taken := takenStack[:]
+	if lanes > len(takenStack) {
+		taken = make([]bool, lanes)
+	}
 	for _, a := range active {
-		if a.c.Mode == mode {
+		if a.c.Mode == mode && a.lane >= 0 && a.lane < lanes {
 			taken[a.lane] = true
 		}
 	}

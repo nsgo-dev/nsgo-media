@@ -196,7 +196,7 @@ const (
 // same times, those every one of xs has. Where they drift, the latest is
 // what all are given, so a seek finds a segment that starts by its target.
 func alignSegments(xs []*indexedFile) {
-	var starts []time.Duration
+	starts := make([]time.Duration, 0, len(xs[0].segments))
 	for _, s := range xs[0].segments {
 		starts = append(starts, s.start)
 	}
@@ -217,7 +217,7 @@ func alignSegments(xs []*indexedFile) {
 		starts = shared
 	}
 	for _, x := range xs {
-		var joined []fileSegment
+		joined := make([]fileSegment, 0, len(starts))
 		for j, at := range starts {
 			s := x.segments[0]
 			if j > 0 {
@@ -307,6 +307,7 @@ func parseSidx(b []byte, end int64) *indexedFile {
 	if scale == 0 || at > 1<<62 || first > 1<<62 || n == 0 || len(b) < 12*n {
 		return nil
 	}
+	x.segments = make([]fileSegment, 0, n)
 	off, keyed := end+int64(first), false
 	for i := range n {
 		size, duration, sap := binary.BigEndian.Uint32(b[12*i:]), binary.BigEndian.Uint32(b[12*i+4:]), binary.BigEndian.Uint32(b[12*i+8:])
@@ -357,36 +358,61 @@ func parseWebMIndex(head []byte, size int64) (x *indexedFile, need int64) {
 		}
 		switch id {
 		case 0x1549a966: // Info
-			for _, e := range ebmlChildren(head[body:end]) {
-				switch {
-				case e.id == 0x2ad7b1: // TimestampScale, in nanoseconds
-					scale = e.uint()
-				case e.id == 0x4489 && len(e.data) == 4: // Duration
-					total = float64(math.Float32frombits(uint32(e.uint())))
-				case e.id == 0x4489 && len(e.data) == 8:
-					total = math.Float64frombits(e.uint())
+			infoData := head[body:end]
+			for ia := int64(0); ; {
+				cid, _, cbody, cend := ebmlElement(infoData, ia)
+				if cbody < 0 || cend < 0 || cend > int64(len(infoData)) {
+					break
 				}
+				cdata := infoData[cbody:cend]
+				switch {
+				case cid == 0x2ad7b1: // TimestampScale, in nanoseconds
+					scale = ebmlUint(cdata)
+				case cid == 0x4489 && len(cdata) == 4: // Duration
+					total = float64(math.Float32frombits(uint32(ebmlUint(cdata))))
+				case cid == 0x4489 && len(cdata) == 8:
+					total = math.Float64frombits(ebmlUint(cdata))
+				}
+				ia = cend
 			}
 		case 0x1c53bb6b: // Cues
-			x = &indexedFile{init: head[:start]}
-			for _, cue := range ebmlChildren(head[body:end]) {
+			cuesData := head[body:end]
+			x = &indexedFile{init: head[:start], segments: make([]fileSegment, 0, max(len(cuesData)/16, 8))}
+			for ca := int64(0); ; {
+				_, _, cueBody, cueEnd := ebmlElement(cuesData, ca)
+				if cueBody < 0 || cueEnd < 0 || cueEnd > int64(len(cuesData)) {
+					break
+				}
+				cueData := cuesData[cueBody:cueEnd]
 				var t, cluster uint64
-				for _, e := range ebmlChildren(cue.data) {
-					switch e.id {
+				for ea := int64(0); ; {
+					eid, _, ebody, eend := ebmlElement(cueData, ea)
+					if ebody < 0 || eend < 0 || eend > int64(len(cueData)) {
+						break
+					}
+					switch eid {
 					case 0xb3: // CueTime
-						t = e.uint()
+						t = ebmlUint(cueData[ebody:eend])
 					case 0xb7: // CueTrackPositions
-						for _, e := range ebmlChildren(e.data) {
-							if e.id == 0xf1 { // CueClusterPosition
-								cluster = e.uint()
+						posData := cueData[ebody:eend]
+						for pa := int64(0); ; {
+							pid, _, pbody, pend := ebmlElement(posData, pa)
+							if pbody < 0 || pend < 0 || pend > int64(len(posData)) {
+								break
 							}
+							if pid == 0xf1 { // CueClusterPosition
+								cluster = ebmlUint(posData[pbody:pend])
+							}
+							pa = pend
 						}
 					}
+					ea = eend
 				}
 				off, at := base+int64(cluster), time.Duration(t*scale)
 				if n := len(x.segments); n > 0 {
 					last := &x.segments[n-1]
 					if off == last.off {
+						ca = cueEnd
 						continue // another keyframe of the cluster
 					}
 					if off < last.off || at < last.start {
@@ -398,6 +424,7 @@ func parseWebMIndex(head []byte, size int64) (x *indexedFile, need int64) {
 					return nil, 0
 				}
 				x.segments = append(x.segments, fileSegment{off, size, at})
+				ca = cueEnd
 			}
 			if len(x.segments) == 0 {
 				return nil, 0
@@ -409,62 +436,46 @@ func parseWebMIndex(head []byte, size int64) (x *indexedFile, need int64) {
 	}
 }
 
-// ebml is a WebM element.
-type ebml struct {
-	id   uint32
-	data []byte
-}
-
-// uint is an unsigned element's value.
-func (e ebml) uint() (v uint64) {
-	for _, b := range e.data {
+// ebmlUint decodes a big-endian unsigned integer from an EBML element's data.
+func ebmlUint(data []byte) (v uint64) {
+	for _, b := range data {
 		v = v<<8 | uint64(b)
 	}
 	return v
-}
-
-// ebmlChildren are the elements within one's data.
-func ebmlChildren(b []byte) (l []ebml) {
-	for at := int64(0); ; {
-		id, _, body, end := ebmlElement(b, at)
-		if body < 0 || end < 0 || end > int64(len(b)) {
-			return l
-		}
-		l = append(l, ebml{id, b[body:end]})
-		at = end
-	}
 }
 
 // ebmlElement reads the header of the element at start: where its data
 // starts, -1 when b ends before, and ends, -1 when the size is unknown.
 func ebmlElement(b []byte, at int64) (id uint32, start, body, end int64) {
 	start = at
-	number := func(most int, keep bool) (v uint64, unknown, ok bool) {
-		if at >= int64(len(b)) || b[at] == 0 {
-			return 0, false, false
-		}
-		n := bits.LeadingZeros8(b[at]) + 1
-		if n > most || at+int64(n) > int64(len(b)) {
-			return 0, false, false
-		}
-		v = ebml{data: b[at : at+int64(n)]}.uint()
-		at += int64(n)
-		if !keep {
-			mask := uint64(1)<<(7*n) - 1
-			v &= mask
-			unknown = v == mask
-		}
-		return v, unknown, true
-	}
-	v, _, ok := number(4, true)
-	if !ok {
+	if at >= int64(len(b)) || b[at] == 0 {
 		return 0, start, -1, -1
 	}
-	size, unknown, ok := number(8, false)
-	if !ok {
+	n := bits.LeadingZeros8(b[at]) + 1
+	if n > 4 || at+int64(n) > int64(len(b)) {
 		return 0, start, -1, -1
 	}
-	if unknown {
+	var v uint64
+	for i := range n {
+		v = v<<8 | uint64(b[at+int64(i)])
+	}
+	at += int64(n)
+
+	if at >= int64(len(b)) || b[at] == 0 {
+		return 0, start, -1, -1
+	}
+	sn := bits.LeadingZeros8(b[at]) + 1
+	if sn > 8 || at+int64(sn) > int64(len(b)) {
+		return 0, start, -1, -1
+	}
+	var size uint64
+	for i := range sn {
+		size = size<<8 | uint64(b[at+int64(i)])
+	}
+	at += int64(sn)
+	mask := uint64(1)<<(7*sn) - 1
+	size &= mask
+	if size == mask {
 		return uint32(v), start, at, -1
 	}
 	return uint32(v), start, at, at + int64(size)
@@ -472,14 +483,26 @@ func ebmlElement(b []byte, at int64) (id uint32, start, body, end int64) {
 
 // writeTemplate writes the SegmentTemplate that lists x, the i-th file.
 func (x *indexedFile) writeTemplate(b *bytes.Buffer, i int) {
-	fmt.Fprintf(b, `<SegmentTemplate timescale="1000000" startNumber="1" initialization="%s%d/init" media="%[1]s%[2]d/$Number$"><SegmentTimeline>`,
-		segmentPrefix, i)
+	b.Grow(160 + len(x.segments)*32)
+	var numBuf [32]byte
+	idxStr := strconv.AppendInt(numBuf[:0], int64(i), 10)
+	b.WriteString(`<SegmentTemplate timescale="1000000" startNumber="1" initialization="`)
+	b.WriteString(segmentPrefix)
+	b.Write(idxStr)
+	b.WriteString(`/init" media="`)
+	b.WriteString(segmentPrefix)
+	b.Write(idxStr)
+	b.WriteString(`/$Number$"><SegmentTimeline>`)
 	for j, s := range x.segments {
 		end := x.end
 		if j+1 < len(x.segments) {
 			end = x.segments[j+1].start
 		}
-		fmt.Fprintf(b, `<S t="%d" d="%d"/>`, s.start.Microseconds(), end.Microseconds()-s.start.Microseconds())
+		b.WriteString(`<S t="`)
+		b.Write(strconv.AppendInt(numBuf[:0], s.start.Microseconds(), 10))
+		b.WriteString(`" d="`)
+		b.Write(strconv.AppendInt(numBuf[:0], end.Microseconds()-s.start.Microseconds(), 10))
+		b.WriteString(`"/>`)
 	}
 	b.WriteString("</SegmentTimeline></SegmentTemplate>")
 }

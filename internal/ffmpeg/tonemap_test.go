@@ -1,6 +1,9 @@
 package ffmpeg
 
 import (
+	"encoding/binary"
+	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"unsafe"
@@ -133,6 +136,109 @@ func TestToneMapHLGLUTAccuracy(t *testing.T) {
 		want8 := toSRGB8(m * want)
 		if got8 != want8 {
 			t.Fatalf("i=%d m=%g: LUT sRGB8=%d, exact sRGB8=%d (gotScale=%g wantScale=%g)", i, m, got8, want8, got, want)
+		}
+	}
+}
+
+func TestToneMapRGBA64Parity(t *testing.T) {
+	initToneMap()
+	for _, tc := range []struct {
+		name      string
+		trc       int32
+		primaries int32
+		w, h      int
+	}{
+		{"PQ_BT2020", ColorTrcSMPTE2084, ColorPrimariesBT2020, 67, 53},
+		{"PQ_BT709", ColorTrcSMPTE2084, ColorPrimariesBT709, 67, 53},
+		{"HLG_BT2020", ColorTrcARIBSTDB67, ColorPrimariesBT2020, 67, 53},
+		{"HLG_BT709", ColorTrcARIBSTDB67, ColorPrimariesBT709, 67, 53},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := makeHDR1080p(tc.w, tc.h)
+			// Include pure black and peak white pixels explicitly.
+			for k := range 8 {
+				src[k] = 0
+			}
+			for k := range 8 {
+				src[8+k] = 0xff
+			}
+			dst := make([]byte, tc.w*tc.h*4)
+			toneMapRGBA64(dst, tc.w*4, src, tc.w, tc.h, tc.trc, tc.primaries)
+
+			bt2020 := tc.primaries == ColorPrimariesBT2020
+			hlg := tc.trc == ColorTrcARIBSTDB67
+			for y := range tc.h {
+				for x := range tc.w {
+					so := (y*tc.w + x) * 8
+					do := (y*tc.w + x) * 4
+					ri := binary.LittleEndian.Uint16(src[so:]) >> 4
+					gi := binary.LittleEndian.Uint16(src[so+2:]) >> 4
+					bi := binary.LittleEndian.Uint16(src[so+4:]) >> 4
+					var r, g, b float32
+					if !hlg {
+						mi := max(ri, max(gi, bi))
+						scale := pqScaleLUT[mi]
+						r = pqEOTFLUT[ri] * scale
+						g = pqEOTFLUT[gi] * scale
+						b = pqEOTFLUT[bi] * scale
+					} else {
+						r, g, b = hlgInvLUT[ri], hlgInvLUT[gi], hlgInvLUT[bi]
+						ys := 0.2627*r + 0.6780*g + 0.0593*b
+						if ys <= 0 {
+							if dst[do] != 0 || dst[do+1] != 0 || dst[do+2] != 0 || dst[do+3] != 255 {
+								t.Fatalf("(%d,%d) black got %v", x, y, dst[do:do+4])
+							}
+							continue
+						}
+						yi := min(int(ys*4095.0+0.5), 4095)
+						ootf := hlgOOTFLUT[yi]
+						r *= ootf
+						g *= ootf
+						b *= ootf
+						scale := hlgScale(max(r, max(g, b)))
+						r *= scale
+						g *= scale
+						b *= scale
+					}
+					if bt2020 {
+						r7 := 1.6604910*r - 0.5876411*g - 0.0728499*b
+						g7 := -0.1245505*r + 1.1328999*g - 0.0083494*b
+						b7 := -0.0181508*r - 0.1005789*g + 1.1187297*b
+						r, g, b = r7, g7, b7
+					}
+					wr, wg, wb := toSRGB8(r), toSRGB8(g), toSRGB8(b)
+					if dst[do] != wr || dst[do+1] != wg || dst[do+2] != wb || dst[do+3] != 255 {
+						t.Fatalf("(%d,%d) got (%d,%d,%d,%d) want (%d,%d,%d,255)",
+							x, y, dst[do], dst[do+1], dst[do+2], dst[do+3], wr, wg, wb)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestCheckErrSentinels(t *testing.T) {
+	if check(0) != nil || check(42) != nil {
+		t.Fatal("non-negative code returned error")
+	}
+	for _, want := range []Error{ErrAgain, ErrEOF, ErrExit, ErrInvalidData} {
+		got := check(int32(want))
+		if !errors.Is(got, want) {
+			t.Errorf("check(%d) does not match errors.Is", want)
+		}
+		if got != want {
+			t.Errorf("check(%d) != %d", want, want)
+		}
+		var e Error
+		if !errors.As(got, &e) || e != want {
+			t.Errorf("errors.As failed for %d", want)
+		}
+		wrapped := fmt.Errorf("wrap: %w", got)
+		if want == ErrAgain && (!IsAgain(got) || !IsAgain(wrapped) || IsEOF(got)) {
+			t.Error("IsAgain mismatch")
+		}
+		if want == ErrEOF && (!IsEOF(got) || !IsEOF(wrapped) || IsAgain(got)) {
+			t.Error("IsEOF mismatch")
 		}
 	}
 }

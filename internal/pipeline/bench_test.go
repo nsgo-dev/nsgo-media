@@ -1,9 +1,13 @@
 package pipeline
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"encoding/binary"
+	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -188,6 +192,233 @@ func BenchmarkDecryptSourceRead(b *testing.B) {
 		}
 		if total != plainLen {
 			b.Fatalf("read %d bytes, want %d", total, plainLen)
+		}
+	}
+}
+
+func makeSampleSRT(n int) string {
+	var b strings.Builder
+	b.Grow(n * 80)
+	for i := range n {
+		sec := i * 3
+		h, m, s := sec/3600, (sec%3600)/60, sec%60
+		sec2 := sec + 2
+		h2, m2, s2 := sec2/3600, (sec2%3600)/60, sec2%60
+		fmt.Fprintf(&b, "%d\n%02d:%02d:%02d,120 --> %02d:%02d:%02d,850\n<i>Line %d</i> &amp; second part\nSecond row %d\n\n",
+			i+1, h, m, s, h2, m2, s2, i, i)
+	}
+	return b.String()
+}
+
+func makeSampleASS(n int) string {
+	var b strings.Builder
+	b.Grow(n * 110)
+	b.WriteString("[Script Info]\nTitle: Bench\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+	for i := range n {
+		sec := i * 3
+		h, m, s := sec/3600, (sec%3600)/60, sec%60
+		sec2 := sec + 2
+		h2, m2, s2 := sec2/3600, (sec2%3600)/60, sec2%60
+		fmt.Fprintf(&b, "Dialogue: 0,%d:%02d:%02d.12,%d:%02d:%02d.85,Default,,0,0,0,,{\\an8}Line %d\\Nwith, comma %d\n",
+			h, m, s, h2, m2, s2, i, i)
+	}
+	return b.String()
+}
+
+func BenchmarkSubtitleParsing(b *testing.B) {
+	srt := makeSampleSRT(1500)
+	vtt := "WEBVTT\n\n" + strings.ReplaceAll(srt, ",", ".")
+	ass := makeSampleASS(1500)
+
+	b.Run("parseSRT_1500", func(b *testing.B) {
+		b.SetBytes(int64(len(srt)))
+		b.ReportAllocs()
+		for b.Loop() {
+			cues, err := parseSRT(srt)
+			if err != nil || len(cues) != 1500 {
+				b.Fatalf("got %d, %v", len(cues), err)
+			}
+		}
+	})
+	b.Run("parseVTT_1500", func(b *testing.B) {
+		b.SetBytes(int64(len(vtt)))
+		b.ReportAllocs()
+		for b.Loop() {
+			cues, err := parseVTT(vtt)
+			if err != nil || len(cues) != 1500 {
+				b.Fatalf("got %d, %v", len(cues), err)
+			}
+		}
+	})
+	b.Run("parseASS_1500", func(b *testing.B) {
+		b.SetBytes(int64(len(ass)))
+		b.ReportAllocs()
+		for b.Loop() {
+			cues, err := parseASS(ass)
+			if err != nil || len(cues) != 1500 {
+				b.Fatalf("got %d, %v", len(cues), err)
+			}
+		}
+	})
+	b.Run("assText", func(b *testing.B) {
+		line := `12,0,Default,Speaker,0,0,0,,{\an8\pos(640,50)}Hello\NWorld, friend`
+		b.ReportAllocs()
+		for b.Loop() {
+			if got := assText(line, 9); got == "" {
+				b.Fatal("empty")
+			}
+		}
+	})
+}
+
+func BenchmarkRewriteHLS(b *testing.B) {
+	var sb strings.Builder
+	sb.WriteString("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-KEY:METHOD=AES-128,URI=\"../keys/k.bin\",IV=0x01\n")
+	for i := range 1000 {
+		fmt.Fprintf(&sb, "#EXTINF:4.000,\nseg_%05d.ts\n", i)
+	}
+	sb.WriteString("#EXT-X-ENDLIST\n")
+	data := []byte(sb.String())
+	from := "https://cdn.example.com/hls/live/stream/index.m3u8"
+	b.SetBytes(int64(len(data)))
+	b.ReportAllocs()
+	for b.Loop() {
+		out, live := rewriteHLS(data, from)
+		if live || len(out) == 0 {
+			b.Fatalf("unexpected live=%v len=%d", live, len(out))
+		}
+	}
+}
+
+func BenchmarkRewriteDASH(b *testing.B) {
+	var sb strings.Builder
+	sb.WriteString(`<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static"><BaseURL>https://cdn.example.com/v/</BaseURL><Period><AdaptationSet mimeType="video/mp4"><SegmentTemplate timescale="1000" media="chunk-$Number%05d$.m4s" initialization="/init/$RepresentationID$.mp4"><SegmentTimeline>`)
+	for i := range 1000 {
+		fmt.Fprintf(&sb, `<S t="%d" d="2000"/>`, i*2000)
+	}
+	sb.WriteString(`</SegmentTimeline></SegmentTemplate><Representation id="1" bandwidth="4000000"/><Representation id="2" bandwidth="8000000"/></AdaptationSet></Period></MPD>`)
+	data := []byte(sb.String())
+	from := "https://example.com/m/manifest.mpd"
+	b.SetBytes(int64(len(data)))
+	b.ReportAllocs()
+	for b.Loop() {
+		out, _, _, err := rewriteDASH(data, from)
+		if err != nil || len(out) == 0 {
+			b.Fatalf("err=%v len=%d", err, len(out))
+		}
+	}
+}
+
+func BenchmarkDASHIndex(b *testing.B) {
+	b.Run("parseWebMIndex_1000", func(b *testing.B) {
+		el := func(id string, data ...string) string {
+			d := strings.Join(data, "")
+			if len(d) < 127 {
+				return id + string([]byte{0x80 | byte(len(d))}) + d
+			}
+			return id + string([]byte{0x40 | byte(len(d)>>8), byte(len(d))}) + d
+		}
+		var cues strings.Builder
+		for i := range 1000 {
+			t := uint32(i * 2000)
+			pos := uint32(0x10000 + i*4096)
+			var tb, pb [4]byte
+			binary.BigEndian.PutUint32(tb[:], t)
+			binary.BigEndian.PutUint32(pb[:], pos)
+			cues.WriteString(el("\xbb", el("\xb3", string(tb[:])), el("\xb7", el("\xf7", "\x01"), el("\xf1", string(pb[:])))))
+		}
+		cuesBytes := cues.String()
+		cuesHdr := "\x1c\x53\xbb\x6b" + string([]byte{0x20 | byte(len(cuesBytes)>>16), byte(len(cuesBytes) >> 8), byte(len(cuesBytes))})
+		start := el("\x1a\x45\xdf\xa3", "") + "\x18\x53\x80\x67\x01\xff\xff\xff\xff\xff\xff\xff"
+		info := el("\x15\x49\xa9\x66", el("\x2a\xd7\xb1", "\x0f\x42\x40"), el("\x44\x89", "\x45\xbb\x80\x00"))
+		head := []byte(start + info + cuesHdr + cuesBytes)
+		totalSize := int64(len(head)) + 1000*4096 + 0x20000
+		b.SetBytes(int64(len(head)))
+		b.ReportAllocs()
+		for b.Loop() {
+			x, _ := parseWebMIndex(head, totalSize)
+			if x == nil || len(x.segments) != 1000 {
+				b.Fatalf("got %v", x)
+			}
+		}
+	})
+
+	b.Run("parseMP4Index_writeTemplate_1000", func(b *testing.B) {
+		const n = 1000
+		const keyed = 1 << 31
+		sidx := binary.BigEndian.AppendUint32(nil, uint32(32+12*n))
+		sidx = append(sidx, "sidx\x00\x00\x00\x00\x00\x00\x00\x01"...)
+		for _, v := range []uint32{1000, 0, 0, n} {
+			sidx = binary.BigEndian.AppendUint32(sidx, v)
+		}
+		for range n {
+			sidx = binary.BigEndian.AppendUint32(sidx, 4096)
+			sidx = binary.BigEndian.AppendUint32(sidx, 2000)
+			sidx = binary.BigEndian.AppendUint32(sidx, keyed)
+		}
+		head := append([]byte("\x00\x00\x00\x08ftyp\x00\x00\x00\x08moov"), sidx...)
+		b.SetBytes(int64(len(head)))
+		b.ReportAllocs()
+		var buf bytes.Buffer
+		for b.Loop() {
+			x, _ := parseMP4Index(head, 0)
+			if x == nil || len(x.segments) != n {
+				b.Fatalf("got %v", x)
+			}
+			buf.Reset()
+			x.writeTemplate(&buf, 0)
+		}
+	})
+}
+
+type chunkedBody struct {
+	data []byte
+	pos  int
+	step int
+}
+
+func (c *chunkedBody) Read(p []byte) (int, error) {
+	if c.pos >= len(c.data) {
+		return 0, io.EOF
+	}
+	n := min(len(p), c.step, len(c.data)-c.pos)
+	copy(p[:n], c.data[c.pos:c.pos+n])
+	c.pos += n
+	return n, nil
+}
+
+func (c *chunkedBody) Close() error { return nil }
+
+func BenchmarkSegmentSourceStream(b *testing.B) {
+	payload := make([]byte, 4<<20)
+	for i := range payload {
+		payload[i] = byte(i)
+	}
+	readBuf := make([]byte, 32<<10)
+	b.SetBytes(int64(len(payload)))
+	b.ReportAllocs()
+	for b.Loop() {
+		s := &segmentSource{
+			size: int64(len(payload)),
+			bw:   new(bandwidth),
+			done: make(chan struct{}),
+		}
+		s.cond = sync.NewCond(&s.mu)
+		go s.download(&chunkedBody{data: payload, step: 64 << 10}, -1, time.Now())
+		total := 0
+		for {
+			n, err := s.Read(readBuf)
+			total += n
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				b.Fatal(err)
+			}
+		}
+		<-s.done
+		if total != len(payload) {
+			b.Fatalf("read %d, want %d", total, len(payload))
 		}
 	}
 }

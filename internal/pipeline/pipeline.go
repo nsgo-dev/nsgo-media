@@ -756,7 +756,13 @@ func (p *Pipeline) SelectSubtitle(id int) {
 // with times from the start; a bitmap cue's End stays openEnd while it is
 // not known.
 func (p *Pipeline) Cues(track int) []Cue {
-	cues := p.cues.at(track, p.lastPos, p.vp.Load().rot)
+	return p.CuesInto(track, nil)
+}
+
+// CuesInto is Cues appending into dst[:0] so callers polling on every display
+// frame avoid per-frame slice allocations.
+func (p *Pipeline) CuesInto(track int, dst []Cue) []Cue {
+	cues := p.cues.atInto(track, p.lastPos, p.vp.Load().rot, dst)
 	for i := range cues {
 		cues[i].Start -= p.start
 		if cues[i].End != openEnd {

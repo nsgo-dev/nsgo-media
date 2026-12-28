@@ -34,6 +34,13 @@ var (
 	ErrAgain = Error(-eagain())
 	// ErrInvalidData is AVERROR_INVALIDDATA.
 	ErrInvalidData = tag('I', 'N', 'D', 'A')
+
+	// Pre-boxed interface values avoid per-call boxing allocations on the hot
+	// EAGAIN / EOF / EXIT / INVALIDDATA paths while keeping concrete type Error.
+	errAgain       error = ErrAgain
+	errEOF         error = ErrEOF
+	errExit        error = ErrExit
+	errInvalidData error = ErrInvalidData
 )
 
 // eagain is EAGAIN in the C library FFmpeg was built against.
@@ -48,11 +55,37 @@ func check(code int32) error {
 	if code >= 0 {
 		return nil
 	}
+	switch Error(code) {
+	case ErrAgain:
+		return errAgain
+	case ErrEOF:
+		return errEOF
+	case ErrExit:
+		return errExit
+	case ErrInvalidData:
+		return errInvalidData
+	}
 	return Error(code)
 }
 
 // IsEOF reports err being ErrEOF.
-func IsEOF(err error) bool { return errors.Is(err, ErrEOF) }
+func IsEOF(err error) bool {
+	if err == nil {
+		return false
+	}
+	if err == errEOF {
+		return true
+	}
+	return errors.Is(err, errEOF)
+}
 
 // IsAgain reports err being ErrAgain.
-func IsAgain(err error) bool { return errors.Is(err, ErrAgain) }
+func IsAgain(err error) bool {
+	if err == nil {
+		return false
+	}
+	if err == errAgain {
+		return true
+	}
+	return errors.Is(err, errAgain)
+}

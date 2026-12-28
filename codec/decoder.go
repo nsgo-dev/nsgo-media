@@ -357,12 +357,12 @@ func (d *Decoder) feed(unit []byte) (bool, error) {
 	if err := d.pkt.SetData(unit); err != nil {
 		return false, err
 	}
-	if err := d.dec.Send(d.pkt); err != nil && !errors.Is(err, ffmpeg.ErrAgain) {
+	if err := d.dec.Send(d.pkt); err != nil && !ffmpeg.IsAgain(err) {
 		return false, err
 	}
 	d.frame.Unref()
 	err := d.dec.Receive(d.frame)
-	if errors.Is(err, ffmpeg.ErrAgain) {
+	if ffmpeg.IsAgain(err) {
 		return false, nil
 	}
 	if err != nil {

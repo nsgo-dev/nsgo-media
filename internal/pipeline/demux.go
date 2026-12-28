@@ -13,6 +13,10 @@ func (p *Pipeline) demux(d *input) {
 	defer p.wg.Done()
 	f := d.in.Format
 	streams := f.Streams()
+	tbs := make([]ffmpeg.Rational, len(streams))
+	for i, s := range streams {
+		tbs[i] = s.TimeBase()
+	}
 	main := d == p.inputs[0]
 	for {
 		p.mu.Lock()
@@ -84,16 +88,20 @@ func (p *Pipeline) demux(d *input) {
 		}
 		idx := pkt.StreamIndex()
 		id := d.base + idx
-		if ts := packetTime(pkt); main && ts != ffmpeg.NoPTS && idx < len(streams) {
-			p.cues.read(gen, streams[idx].TimeBase().Duration(ts))
-		}
-		if ts := packetTime(pkt); ts != ffmpeg.NoPTS && (id == video || id == audio) && idx < len(streams) {
-			t := streams[idx].TimeBase().Duration(ts)
-			p.mu.Lock()
-			if p.gen == gen {
-				d.buffered = max(d.buffered, t)
+		if idx < len(tbs) {
+			if ts := packetTime(pkt); ts != ffmpeg.NoPTS {
+				t := tbs[idx].Duration(ts)
+				if main {
+					p.cues.read(gen, t)
+				}
+				if id == video || id == audio {
+					p.mu.Lock()
+					if p.gen == gen {
+						d.buffered = max(d.buffered, t)
+					}
+					p.mu.Unlock()
+				}
 			}
-			p.mu.Unlock()
 		}
 		switch {
 		case main && id == video:
@@ -101,7 +109,7 @@ func (p *Pipeline) demux(d *input) {
 		case id == audio:
 			p.aq.put(item{pkt: pkt, gen: gen})
 		case p.subs[id] != nil:
-			p.decodeSubtitle(id, gen, streams[idx].TimeBase(), pkt)
+			p.decodeSubtitle(id, gen, tbs[idx], pkt)
 			p.pkts.put(pkt)
 		default:
 			p.pkts.put(pkt)

@@ -112,14 +112,14 @@ func (p *Pipeline) toGPU(frame *ffmpeg.Frame, device string, pts time.Duration, 
 		frame.Unref()
 		return nil, true
 	}
-	src := ffmpeg.NewFrame()
+	src := p.pool.getFF()
 	frame.MoveTo(src)
 	pic, err := out.gpu.Export(src, deep)
 	if err != nil {
 		// The views get pictures in memory from here on.
 		p.gpuKind.CompareAndSwap(int32(kind), int32(GPUNone))
 		src.MoveTo(frame)
-		src.Free()
+		p.pool.putFF(src)
 		p.pool.put(out)
 		return nil, false
 	}

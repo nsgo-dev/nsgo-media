@@ -312,3 +312,27 @@ func sameCues(a, b []Cue) bool {
 			x.Canvas == y.Canvas && slices.Equal(x.Bitmaps, y.Bitmaps)
 	})
 }
+
+func samePipelineCues(cur []Cue, raw []pipeline.Cue) bool {
+	if len(cur) != len(raw) {
+		return false
+	}
+	for i := range cur {
+		x, y := cur[i], raw[i]
+		yEnd := y.End
+		if yEnd == math.MaxInt64 {
+			yEnd = 0
+		}
+		if x.Start != y.Start || x.End != yEnd || x.Generation != y.Gen || x.Text != y.Text ||
+			x.Canvas != y.Canvas || len(x.Bitmaps) != len(y.Bitmaps) {
+			return false
+		}
+		for j := range x.Bitmaps {
+			xb, yb := x.Bitmaps[j], y.Bitmaps[j]
+			if xb.X != yb.X || xb.Y != yb.Y || xb.Image != yb.Image {
+				return false
+			}
+		}
+	}
+	return true
+}

@@ -309,8 +309,16 @@ func (e *AudioEncoder) encodeFrame(out []AudioPacket, samples []float32) ([]Audi
 			r := unsafe.Slice((*float32)(p1), n)
 			if n > 0 {
 				_ = samples[2*n-1]
+				_ = l[n-1]
 				_ = r[n-1]
-				for i := range l {
+				i := 0
+				for ; i+3 < n; i += 4 {
+					l[i], r[i] = samples[2*i], samples[2*i+1]
+					l[i+1], r[i+1] = samples[2*i+2], samples[2*i+3]
+					l[i+2], r[i+2] = samples[2*i+4], samples[2*i+5]
+					l[i+3], r[i+3] = samples[2*i+6], samples[2*i+7]
+				}
+				for ; i < n; i++ {
 					l[i] = samples[2*i]
 					r[i] = samples[2*i+1]
 				}
@@ -347,7 +355,7 @@ func (e *AudioEncoder) encodeFrame(out []AudioPacket, samples []float32) ([]Audi
 	e.pts += int64(n)
 	for {
 		err := e.enc.Receive(e.pkt)
-		if errors.Is(err, ffmpeg.ErrAgain) {
+		if ffmpeg.IsAgain(err) {
 			return out, nil
 		}
 		if err != nil {
@@ -356,7 +364,12 @@ func (e *AudioEncoder) encodeFrame(out []AudioPacket, samples []float32) ([]Audi
 		p := AudioPacket{Data: slices.Clone(e.pkt.Data()), Samples: e.frameSize}
 		if len(e.sent) > 0 {
 			p.PTS = e.sent[0]
-			e.sent = e.sent[1:]
+			if len(e.sent) == 1 {
+				e.sent = e.sent[:0]
+			} else {
+				n := copy(e.sent, e.sent[1:])
+				e.sent = e.sent[:n]
+			}
 		}
 		e.pkt.Unref()
 		out = append(out, p)
@@ -471,13 +484,13 @@ func (d *AudioDecoder) Decode(packet []byte) ([]float32, error) {
 	}
 	err := d.dec.Send(d.pkt)
 	d.pkt.Unref()
-	if err != nil && !errors.Is(err, ffmpeg.ErrAgain) {
+	if err != nil && !ffmpeg.IsAgain(err) {
 		return nil, err
 	}
 	var out []float32
 	for {
 		err := d.dec.Receive(d.frame)
-		if errors.Is(err, ffmpeg.ErrAgain) {
+		if ffmpeg.IsAgain(err) {
 			return out, nil
 		}
 		if err != nil {
@@ -505,13 +518,13 @@ func (d *AudioDecoder) DecodeInt16(packet []byte) ([]int16, error) {
 	}
 	err := d.dec.Send(d.pkt)
 	d.pkt.Unref()
-	if err != nil && !errors.Is(err, ffmpeg.ErrAgain) {
+	if err != nil && !ffmpeg.IsAgain(err) {
 		return nil, err
 	}
 	var out []int16
 	for {
 		err := d.dec.Receive(d.frame)
-		if errors.Is(err, ffmpeg.ErrAgain) {
+		if ffmpeg.IsAgain(err) {
 			return out, nil
 		}
 		if err != nil {

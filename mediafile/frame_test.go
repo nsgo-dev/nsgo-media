@@ -1,6 +1,8 @@
 package mediafile
 
 import (
+	"bytes"
+	"encoding/binary"
 	"image"
 	"image/color"
 	"math"
@@ -327,6 +329,41 @@ func TestAlphaConversionsBitExact(t *testing.T) {
 			}
 			if dst[c*4] != want || dst[c*4+1] != want || dst[c*4+2] != want || dst[c*4+3] != byte(a) {
 				t.Fatalf("unpremultiply(c=%d, a=%d) = %v, want %d", c, a, dst[c*4:c*4+4], want)
+			}
+		}
+	}
+}
+
+func TestRotateParity(t *testing.T) {
+	dims := [][2]int{{1, 1}, {3, 5}, {32, 32}, {33, 65}, {67, 53}, {160, 90}}
+	for _, d := range dims {
+		w, h := d[0], d[1]
+		src := make([]byte, w*h*4)
+		for i := range w * h {
+			binary.LittleEndian.PutUint32(src[i*4:], uint32(0x11223344+i*13))
+		}
+		for _, deg := range []int{90, 180, 270} {
+			got := make([]byte, len(src))
+			want := make([]byte, len(src))
+			rotate(got, src, w, h, deg)
+			for y := range h {
+				for x := range w {
+					so := (y*w + x) * 4
+					var dx, dy, dw int
+					switch deg {
+					case 90:
+						dx, dy, dw = h-1-y, x, h
+					case 180:
+						dx, dy, dw = w-1-x, h-1-y, w
+					case 270:
+						dx, dy, dw = y, w-1-x, h
+					}
+					do := (dy*dw + dx) * 4
+					copy(want[do:do+4], src[so:so+4])
+				}
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("rotate %dx%d deg=%d mismatch", w, h, deg)
 			}
 		}
 	}

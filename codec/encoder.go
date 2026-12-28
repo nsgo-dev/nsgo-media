@@ -230,7 +230,7 @@ func (e *Encoder) Encode(frame Frame, keyframe bool) (AccessUnit, error) {
 		return AccessUnit{}, err
 	}
 	au, err := e.receive()
-	if err != nil && !errors.Is(err, ffmpeg.ErrAgain) {
+	if err != nil && !ffmpeg.IsAgain(err) {
 		return AccessUnit{}, err
 	}
 	if len(e.held) > 0 {
@@ -238,7 +238,14 @@ func (e *Encoder) Encode(frame Frame, keyframe bool) (AccessUnit, error) {
 			e.held = append(e.held, au)
 		}
 		au = e.held[0]
-		e.held = e.held[1:]
+		if len(e.held) == 1 {
+			e.held[0] = AccessUnit{}
+			e.held = e.held[:0]
+		} else {
+			n := copy(e.held, e.held[1:])
+			e.held[n] = AccessUnit{}
+			e.held = e.held[:n]
+		}
 		return au, nil
 	}
 	if err != nil {

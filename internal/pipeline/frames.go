@@ -57,18 +57,49 @@ func (f *Frame) discard() {
 // framePool bounds the frames of a player: those queued for display,
 // the one shown and the one retiring. get waits while all are out.
 type framePool struct {
-	mu     sync.Mutex
-	cond   *sync.Cond
-	free   []*Frame
-	out    int
-	limit  int
-	closed bool
+	mu       sync.Mutex
+	cond     *sync.Cond
+	free     []*Frame
+	ffFrames []*ffmpeg.Frame // recycled unreferenced source AVFrames
+	out      int
+	limit    int
+	closed   bool
 }
 
 func newFramePool(limit int) *framePool {
 	p := &framePool{limit: limit}
 	p.cond = sync.NewCond(&p.mu)
 	return p
+}
+
+// getFF returns an empty FFmpeg frame from the pool or allocates one.
+func (p *framePool) getFF() *ffmpeg.Frame {
+	p.mu.Lock()
+	if n := len(p.ffFrames); n > 0 {
+		f := p.ffFrames[n-1]
+		p.ffFrames[n-1] = nil
+		p.ffFrames = p.ffFrames[:n-1]
+		p.mu.Unlock()
+		return f
+	}
+	p.mu.Unlock()
+	return ffmpeg.NewFrame()
+}
+
+// putFF unreferences and recycles an FFmpeg frame back to the pool.
+func (p *framePool) putFF(f *ffmpeg.Frame) {
+	if f == nil {
+		return
+	}
+	f.Unref()
+	p.mu.Lock()
+	if !p.closed && len(p.ffFrames) < 16 {
+		p.ffFrames = append(p.ffFrames, f)
+		p.mu.Unlock()
+		return
+	}
+	p.mu.Unlock()
+	f.Free()
 }
 
 // get returns a frame of w×h, or one for a picture on the GPU when both
@@ -126,7 +157,12 @@ func (p *framePool) put(f *Frame) {
 		return
 	}
 	p.mu.Unlock()
-	f.freeSource()
+	src := f.src
+	f.src = nil
+	f.gpu.Unmap()
+	if src != nil {
+		p.putFF(src)
+	}
 	p.mu.Lock()
 	p.out--
 	if p.closed {
@@ -183,8 +219,13 @@ func (p *framePool) close() {
 		f.discard()
 	}
 	p.free = nil
+	ff := p.ffFrames
+	p.ffFrames = nil
 	p.cond.Broadcast()
 	p.mu.Unlock()
+	for _, f := range ff {
+		f.Free()
+	}
 }
 
 // release gives a frame back: to the pool, or freed when loose.

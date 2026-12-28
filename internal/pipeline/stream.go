@@ -197,41 +197,131 @@ func resolve(base, ref string) string {
 }
 
 func hasScheme(ref string) bool {
-	l := strings.ToLower(ref)
-	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")
+	if len(ref) < 7 {
+		return false
+	}
+	return strings.EqualFold(ref[:7], "http://") || (len(ref) >= 8 && strings.EqualFold(ref[:8], "https://"))
+}
+
+// isSimpleRelPath reports whether ref is a plain relative segment filename
+// (e.g. "seg_00001.ts") whose RFC 3986 resolution against a clean base dir is
+// simply baseDir + ref without url.Parse/ResolveReference overhead.
+func isSimpleRelPathBytes(ref []byte) bool {
+	if len(ref) == 0 || (len(ref) == 1 && ref[0] == '.') || (len(ref) == 2 && ref[0] == '.' && ref[1] == '.') {
+		return false
+	}
+	for _, c := range ref {
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isSimpleRelPath(ref string) bool {
+	if len(ref) == 0 || ref == "." || ref == ".." {
+		return false
+	}
+	for i := range len(ref) {
+		c := ref[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// mappedBaseDir returns the mapped directory prefix (e.g.
+// "/nsgo-media/https/host/a/b/") when baseURL is a clean http(s) URL without
+// userinfo, opaque parts, or dot segments; empty otherwise.
+func mappedBaseDir(baseURL *url.URL) string {
+	if baseURL == nil || baseURL.Opaque != "" || baseURL.User != nil || baseURL.Host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(baseURL.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	p := baseURL.EscapedPath()
+	if strings.Contains(p, "/.") {
+		return ""
+	}
+	dir := "/"
+	if slash := strings.LastIndexByte(p, '/'); slash >= 0 {
+		dir = p[:slash+1]
+	}
+	return mapPrefix + scheme + "/" + baseURL.Host + dir
+}
+
+func resolveWithBase(baseURL *url.URL, base, mappedDir, ref string) string {
+	if strings.HasPrefix(ref, "data:") || strings.HasPrefix(ref, mapPrefix) {
+		return ref
+	}
+	if hasScheme(ref) {
+		return mapURL(ref)
+	}
+	if mappedDir != "" && isSimpleRelPath(ref) {
+		return mappedDir + ref
+	}
+	if baseURL != nil {
+		if r, err := parseURL(ref); err == nil {
+			return mapURL(baseURL.ResolveReference(r).String())
+		}
+		return mapURL(ref)
+	}
+	return mapURL(resolveURL(base, ref))
 }
 
 // rewriteHLS maps every URI of an HLS playlist, its lines and its tags'
 // URI attributes, resolved against from. live reports a media playlist
 // with no end.
 func rewriteHLS(data []byte, from string) (out []byte, live bool) {
+	baseURL, _ := parseURL(from)
+	mappedDir := mappedBaseDir(baseURL)
 	var b bytes.Buffer
+	b.Grow(len(data) + len(data)/2)
 	media, ended := false, false
-	for _, line := range strings.SplitAfter(string(data), "\n") {
-		body := strings.TrimRight(line, "\r\n")
+	for rest := data; len(rest) > 0; {
+		var line []byte
+		if nl := bytes.IndexByte(rest, '\n'); nl >= 0 {
+			line, rest = rest[:nl+1], rest[nl+1:]
+		} else {
+			line, rest = rest, nil
+		}
+		body := bytes.TrimRight(line, "\r\n")
 		eol := line[len(body):]
-		t := strings.TrimSpace(body)
+		t := bytes.TrimSpace(body)
 		switch {
-		case t == "":
-		case strings.HasPrefix(t, "#"):
-			switch {
-			case strings.HasPrefix(t, "#EXTINF"):
+		case len(t) == 0:
+			b.Write(body)
+		case t[0] == '#':
+			if bytes.HasPrefix(t, []byte("#EXTINF")) {
 				media = true
-			case strings.HasPrefix(t, "#EXT-X-ENDLIST"):
+			} else if bytes.HasPrefix(t, []byte("#EXT-X-ENDLIST")) {
 				ended = true
 			}
-			body = rewriteURIAttr(body, from)
+			if bytes.Contains(body, []byte(`URI="`)) {
+				b.WriteString(rewriteURIAttrWithBase(string(body), baseURL, from, mappedDir))
+			} else {
+				b.Write(body)
+			}
 		default:
-			body = resolve(from, t)
+			if mappedDir != "" && isSimpleRelPathBytes(t) {
+				b.WriteString(mappedDir)
+				b.Write(t)
+			} else {
+				b.WriteString(resolveWithBase(baseURL, from, mappedDir, string(t)))
+			}
 		}
-		b.WriteString(body)
-		b.WriteString(eol)
+		b.Write(eol)
 	}
 	return b.Bytes(), media && !ended
 }
 
 // rewriteURIAttr maps a tag's URI="..." attribute.
-func rewriteURIAttr(tag, from string) string {
+func rewriteURIAttrWithBase(tag string, baseURL *url.URL, from, mappedDir string) string {
 	i := strings.Index(tag, `URI="`)
 	if i < 0 {
 		return tag
@@ -241,7 +331,7 @@ func rewriteURIAttr(tag, from string) string {
 	if n < 0 {
 		return tag
 	}
-	return tag[:start] + resolve(from, tag[start:start+n]) + tag[start+n:]
+	return tag[:start] + resolveWithBase(baseURL, from, mappedDir, tag[start:start+n]) + tag[start+n:]
 }
 
 // bandwidth estimates the network's rate from the segments downloaded.
@@ -274,6 +364,13 @@ func (b *bandwidth) estimate() float64 {
 	return b.bps
 }
 
+var segmentChunkPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 64<<10)
+		return &b
+	},
+}
+
 // segmentSource downloads one resource of an adaptive stream ahead of the
 // demuxer, into at most maxSegmentBuffer bytes, timing the download while
 // it is not waiting for room.
@@ -287,13 +384,14 @@ type segmentSource struct {
 	cancel      context.CancelFunc
 	done        chan struct{}
 
-	mu   sync.Mutex
-	cond *sync.Cond
-	buf  []byte // downloaded and not yet read
-	pos  int64  // where the next Read reads
-	off  int64  // where the download started
-	err  error  // io.EOF once the download ended
-	shut bool
+	mu     sync.Mutex
+	cond   *sync.Cond
+	buf    []byte // downloaded bytes; unread slice is buf[bufOff:]
+	bufOff int
+	pos    int64 // where the next Read reads
+	off    int64 // where the download started
+	err    error // io.EOF once the download ended
+	shut   bool
 }
 
 // newSegmentSource starts a GET of url from off, up to end when above 0,
@@ -378,20 +476,28 @@ func (s *segmentSource) download(body io.ReadCloser, limit int64, started time.T
 		}
 		n, started = 0, now
 	}
-	chunk := make([]byte, 64<<10)
+	chunkPtr := segmentChunkPool.Get().(*[]byte)
+	chunk := *chunkPtr
+	defer segmentChunkPool.Put(chunkPtr)
 	for {
 		k, err := r.Read(chunk)
 		s.mu.Lock()
 		if k > 0 {
+			if s.bufOff > 0 && (len(s.buf)+k > cap(s.buf) || s.bufOff >= cap(s.buf)/2) {
+				rem := copy(s.buf, s.buf[s.bufOff:])
+				s.buf = s.buf[:rem]
+				s.bufOff = 0
+			}
 			s.buf = append(s.buf, chunk[:k]...)
 			n += int64(k)
 			s.cond.Broadcast()
 		}
-		if err == nil && (n >= sampleBytes || len(s.buf) >= maxSegmentBuffer) {
+		avail := len(s.buf) - s.bufOff
+		if err == nil && (n >= sampleBytes || avail >= maxSegmentBuffer) {
 			sample(time.Now())
 		}
-		if err == nil && len(s.buf) >= maxSegmentBuffer {
-			for len(s.buf) >= maxSegmentBuffer && !s.shut {
+		if err == nil && avail >= maxSegmentBuffer {
+			for len(s.buf)-s.bufOff >= maxSegmentBuffer && !s.shut {
 				s.cond.Wait()
 			}
 			waited = true
@@ -415,19 +521,20 @@ func (s *segmentSource) download(body io.ReadCloser, limit int64, started time.T
 func (s *segmentSource) Read(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for len(s.buf) == 0 && s.err == nil && !s.shut {
+	for s.bufOff >= len(s.buf) && s.err == nil && !s.shut {
 		s.cond.Wait()
 	}
-	if len(s.buf) == 0 {
+	if s.bufOff >= len(s.buf) {
 		if s.shut {
 			return 0, context.Canceled
 		}
 		return 0, s.err
 	}
-	n := copy(p, s.buf)
-	s.buf = s.buf[n:]
-	if len(s.buf) == 0 {
-		s.buf = nil
+	n := copy(p, s.buf[s.bufOff:])
+	s.bufOff += n
+	if s.bufOff == len(s.buf) {
+		s.buf = s.buf[:0]
+		s.bufOff = 0
 	}
 	s.pos += int64(n)
 	s.cond.Broadcast()
@@ -451,8 +558,12 @@ func (s *segmentSource) Seek(off int64, whence int) (int64, error) {
 	if off == s.pos {
 		return off, nil
 	}
-	if d := off - s.pos; d > 0 && d <= int64(len(s.buf)) {
-		s.buf = s.buf[d:]
+	if d := off - s.pos; d > 0 && d <= int64(len(s.buf)-s.bufOff) {
+		s.bufOff += int(d)
+		if s.bufOff == len(s.buf) {
+			s.buf = s.buf[:0]
+			s.bufOff = 0
+		}
 		s.pos = off
 		s.cond.Broadcast()
 		return off, nil
@@ -470,6 +581,7 @@ func (s *segmentSource) Close() error {
 	s.mu.Lock()
 	s.shut = true
 	s.buf = nil
+	s.bufOff = 0
 	s.cond.Broadcast()
 	s.mu.Unlock()
 	s.cancel()
@@ -569,7 +681,43 @@ func (d *decryptSource) Close() error { return d.src.Close() }
 
 // dashURLAttrs are the attributes of a DASH manifest that hold URLs or
 // URL templates.
-var dashURLAttrs = regexp.MustCompile(`(\s(?:media|initialization|index|sourceURL)\s*=\s*)("[^"]*"|'[^']*')`)
+var (
+	dashURLAttrs = regexp.MustCompile(`(\s(?:media|initialization|index|sourceURL)\s*=\s*)("[^"]*"|'[^']*')`)
+	attrMedia    = []byte("media")
+	attrInit     = []byte("initialization")
+	attrIndex    = []byte("index")
+	attrSource   = []byte("sourceURL")
+)
+
+func hasDASHURLAttr(b []byte) bool {
+	if bytes.IndexByte(b, '=') < 0 {
+		return false
+	}
+	return bytes.Contains(b, attrMedia) ||
+		bytes.Contains(b, attrInit) ||
+		bytes.Contains(b, attrIndex) ||
+		bytes.Contains(b, attrSource)
+}
+
+func containsFoldASCII(s, sub string) bool {
+	n := len(sub)
+	if n == 0 {
+		return true
+	}
+	if len(s) < n {
+		return false
+	}
+	first := sub[0]
+	for i := 0; i <= len(s)-n; i++ {
+		c := s[i]
+		if c == first || (c >= 'A' && c <= 'Z' && c+'a'-'A' == first) {
+			if strings.EqualFold(s[i:i+n], sub) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // rewriteDASH maps a DASH manifest's references: each BaseURL resolved
 // against the ones above it and from becomes a mapped absolute path, and
@@ -593,7 +741,7 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, files []dashF
 	var textStart int64 = -1
 	for {
 		start := dec.InputOffset()
-		tok, terr := dec.Token()
+		tok, terr := dec.RawToken()
 		if terr == io.EOF {
 			break
 		}
@@ -612,13 +760,18 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, files []dashF
 			if t.Name.Local == "BaseURL" || t.Name.Local == "Location" {
 				text, textStart = t.Name.Local, end
 			}
-			raw := string(data[start:end])
-			if dashURLAttrs.MatchString(raw) {
-				edits = append(edits, edit{start, end, dashURLAttrs.ReplaceAllStringFunc(raw, func(m string) string {
-					sub := dashURLAttrs.FindStringSubmatch(m)
-					q := sub[2][:1]
-					return sub[1] + q + mapRawRef(base, sub[2][1:len(sub[2])-1]) + q
-				})})
+			if hasDASHURLAttr(data[start:end]) {
+				raw := string(data[start:end])
+				if dashURLAttrs.MatchString(raw) {
+					replaced := dashURLAttrs.ReplaceAllStringFunc(raw, func(m string) string {
+						sub := dashURLAttrs.FindStringSubmatch(m)
+						q := sub[2][:1]
+						return sub[1] + q + mapRawRef(base, sub[2][1:len(sub[2])-1]) + q
+					})
+					if replaced != raw {
+						edits = append(edits, edit{start, end, replaced})
+					}
+				}
 			}
 			bases = append(bases, base)
 			open = append(open, open[len(open)-1].child(t))
@@ -628,6 +781,9 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, files []dashF
 				open[len(open)-2].index = open[len(open)-1].index
 			}
 		case xml.EndElement:
+			if len(bases) <= 1 {
+				return nil, false, nil, errors.New("dash: unexpected end element")
+			}
 			if t.Name.Local == text && textStart >= 0 {
 				raw := strings.TrimSpace(string(data[textStart:start]))
 				ref := html.UnescapeString(raw)
@@ -655,6 +811,7 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, files []dashF
 		}
 	}
 	var b bytes.Buffer
+	b.Grow(len(data) + 256)
 	var at int64
 	moved := files // whose offsets are still data's
 	for _, e := range edits {
@@ -688,11 +845,13 @@ func (e dashElement) child(t xml.StartElement) dashElement {
 	for _, a := range t.Attr {
 		switch a.Name.Local {
 		case "contentType", "mimeType":
-			for _, kind := range []string{"video", "audio", "text"} {
-				if strings.Contains(strings.ToLower(a.Value), kind) {
-					e.kind = kind
-					break
-				}
+			switch {
+			case containsFoldASCII(a.Value, "video"):
+				e.kind = "video"
+			case containsFoldASCII(a.Value, "audio"):
+				e.kind = "audio"
+			case containsFoldASCII(a.Value, "text"):
+				e.kind = "text"
 			}
 		case "indexRange":
 			if _, last, ok := strings.Cut(a.Value, "-"); ok {

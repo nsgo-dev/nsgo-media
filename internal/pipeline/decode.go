@@ -37,12 +37,12 @@ func (p *Pipeline) decodeVideo(dec *ffmpeg.Decoder, stream int) {
 
 	// take moves the decoded picture into a frame of its own, in memory.
 	take := func() (*ffmpeg.Frame, error) {
-		src := ffmpeg.NewFrame()
+		src := p.pool.getFF()
 		if frame.Hardware() {
 			err := frame.TransferTo(src)
 			frame.Unref()
 			if err != nil {
-				src.Free()
+				p.pool.putFF(src)
 				return nil, errHardware
 			}
 			return src, nil
@@ -63,7 +63,7 @@ func (p *Pipeline) decodeVideo(dec *ffmpeg.Decoder, stream int) {
 				return err
 			}
 			if !p.hist.push(back.id, pts, src) {
-				src.Free()
+				p.pool.putFF(src)
 			}
 		} else {
 			frame.Unref()
@@ -128,7 +128,7 @@ func (p *Pipeline) decodeVideo(dec *ffmpeg.Decoder, stream int) {
 			}
 			out := p.convert(&scaler, src, pts, gen)
 			if out == nil {
-				src.Free()
+				p.pool.putFF(src)
 				return nil // closed, or a seek made the frame stale
 			}
 			out.src = src
@@ -352,19 +352,37 @@ func rotate(dst, src []byte, w, h, deg int) {
 	n := w * h
 	d := u32(dst)[:n]
 	s := u32(src)[:n]
-	const tile = 32
 	switch deg {
 	case 90: // dst is h×w; src (x, y) goes to (h-1-y, x)
-		for y0 := 0; y0 < h; y0 += tile {
-			y1 := min(y0+tile, h)
-			for x0 := 0; x0 < w; x0 += tile {
-				x1 := min(x0+tile, w)
-				for x := x0; x < x1; x++ {
-					drow := d[x*h : (x+1)*h]
-					for y := y0; y < y1; y++ {
-						drow[h-1-y] = s[y*w+x]
-					}
-				}
+		y := 0
+		for ; y+7 < h; y += 8 {
+			s0 := s[y*w : y*w+w]
+			s1 := s[(y+1)*w : (y+1)*w+w]
+			s2 := s[(y+2)*w : (y+2)*w+w]
+			s3 := s[(y+3)*w : (y+3)*w+w]
+			s4 := s[(y+4)*w : (y+4)*w+w]
+			s5 := s[(y+5)*w : (y+5)*w+w]
+			s6 := s[(y+6)*w : (y+6)*w+w]
+			s7 := s[(y+7)*w : (y+7)*w+w]
+			_ = s7[w-1]
+			base := h - y - 8
+			for x := range w {
+				drow := d[x*h+base : x*h+base+8]
+				drow[7] = s0[x]
+				drow[6] = s1[x]
+				drow[5] = s2[x]
+				drow[4] = s3[x]
+				drow[3] = s4[x]
+				drow[2] = s5[x]
+				drow[1] = s6[x]
+				drow[0] = s7[x]
+			}
+		}
+		for ; y < h; y++ {
+			row := s[y*w : (y+1)*w]
+			dy := h - 1 - y
+			for x, v := range row {
+				d[x*h+dy] = v
 			}
 		}
 	case 180:
@@ -379,8 +397,31 @@ func rotate(dst, src []byte, w, h, deg int) {
 		for ; i < n; i++ {
 			d[n-1-i] = s[i]
 		}
-	case 270: // src (x, y) goes to (y, w-1-x)
-		for y := 0; y < h; y++ {
+	case 270: // dst is h×w; src (x, y) goes to (y, w-1-x)
+		y := 0
+		for ; y+7 < h; y += 8 {
+			s0 := s[y*w : y*w+w]
+			s1 := s[(y+1)*w : (y+1)*w+w]
+			s2 := s[(y+2)*w : (y+2)*w+w]
+			s3 := s[(y+3)*w : (y+3)*w+w]
+			s4 := s[(y+4)*w : (y+4)*w+w]
+			s5 := s[(y+5)*w : (y+5)*w+w]
+			s6 := s[(y+6)*w : (y+6)*w+w]
+			s7 := s[(y+7)*w : (y+7)*w+w]
+			_ = s7[w-1]
+			for x := range w {
+				drow := d[(w-1-x)*h+y : (w-1-x)*h+y+8]
+				drow[0] = s0[x]
+				drow[1] = s1[x]
+				drow[2] = s2[x]
+				drow[3] = s3[x]
+				drow[4] = s4[x]
+				drow[5] = s5[x]
+				drow[6] = s6[x]
+				drow[7] = s7[x]
+			}
+		}
+		for ; y < h; y++ {
 			row := s[y*w : (y+1)*w]
 			for x, v := range row {
 				d[(w-1-x)*h+y] = v

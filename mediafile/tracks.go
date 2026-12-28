@@ -381,80 +381,69 @@ func copyPlane(dst *ffmpeg.Frame, plane int, src []byte, srcStride, rowBytes, ro
 	}
 }
 
-// unpremulInv and unpremulBias precompute exact 24-bit fixed-point reciprocals
-// so (c*unpremulInv[a] + unpremulBias[a]) >> 24 == (c*255 + a/2) / a for every
-// c in [0, 255] and a in [1, 254].
-var (
-	unpremulInv  [256]uint64
-	unpremulBias [256]uint64
-)
+// unpremulTable precomputes exact 24-bit fixed-point reciprocals so
+// (c*inv + bias) >> 24 == (c*255 + a/2) / a for every c in [0, 255] and a in [1, 254].
+var unpremulTable [256]struct {
+	inv, bias uint64
+}
 
 func init() {
 	for a := uint64(1); a < 255; a++ {
-		unpremulInv[a] = ((255 << 24) + a - 1) / a
-		unpremulBias[a] = (((a >> 1) << 24) + a - 1) / a
+		unpremulTable[a].inv = ((255 << 24) + a - 1) / a
+		unpremulTable[a].bias = (((a >> 1) << 24) + a - 1) / a
 	}
 }
 
 func premultiply(dst, src []byte) {
-	n := len(src) &^ 3
-	if n == 0 {
+	npix := len(src) / 4
+	if npix == 0 {
 		return
 	}
-	src = src[:n]
-	dst = dst[:n]
-	for i := 0; i < n; i += 4 {
-		a := uint32(src[i+3])
+	s32 := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(src))), npix)
+	d32 := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(dst))), npix)
+	_ = d32[npix-1]
+	for i, px := range s32 {
+		a := px >> 24
 		switch a {
 		case 255:
-			dst[i] = src[i]
-			dst[i+1] = src[i+1]
-			dst[i+2] = src[i+2]
-			dst[i+3] = 255
+			d32[i] = px
 		case 0:
-			dst[i] = 0
-			dst[i+1] = 0
-			dst[i+2] = 0
-			dst[i+3] = 0
+			d32[i] = 0
 		default:
-			r := uint32(src[i])*a + 128
-			g := uint32(src[i+1])*a + 128
-			b := uint32(src[i+2])*a + 128
-			dst[i] = byte((r + (r >> 8)) >> 8)
-			dst[i+1] = byte((g + (g >> 8)) >> 8)
-			dst[i+2] = byte((b + (b >> 8)) >> 8)
-			dst[i+3] = byte(a)
+			r := (px&0xff)*a + 128
+			g := ((px>>8)&0xff)*a + 128
+			b := ((px>>16)&0xff)*a + 128
+			r = (r + (r >> 8)) >> 8
+			g = (g + (g >> 8)) >> 8
+			b = (b + (b >> 8)) >> 8
+			d32[i] = r | g<<8 | b<<16 | a<<24
 		}
 	}
 }
 
 func unpremultiply(dst, src []byte) {
-	n := len(src) &^ 3
-	if n == 0 {
+	npix := len(src) / 4
+	if npix == 0 {
 		return
 	}
-	src = src[:n]
-	dst = dst[:n]
-	for i := 0; i < n; i += 4 {
-		a := src[i+3]
+	s32 := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(src))), npix)
+	d32 := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(dst))), npix)
+	_ = d32[npix-1]
+	lut := &unpremulTable
+	for i, px := range s32 {
+		a := px >> 24
 		switch a {
 		case 255:
-			dst[i] = src[i]
-			dst[i+1] = src[i+1]
-			dst[i+2] = src[i+2]
-			dst[i+3] = 255
+			d32[i] = px
 		case 0:
-			dst[i] = 0
-			dst[i+1] = 0
-			dst[i+2] = 0
-			dst[i+3] = 0
+			d32[i] = 0
 		default:
-			inv := unpremulInv[a]
-			bias := unpremulBias[a]
-			dst[i] = byte(min(255, (uint64(src[i])*inv+bias)>>24))
-			dst[i+1] = byte(min(255, (uint64(src[i+1])*inv+bias)>>24))
-			dst[i+2] = byte(min(255, (uint64(src[i+2])*inv+bias)>>24))
-			dst[i+3] = a
+			entry := lut[a]
+			inv, bias := entry.inv, entry.bias
+			r := min(255, (uint64(px&0xff)*inv+bias)>>24)
+			g := min(255, (uint64((px>>8)&0xff)*inv+bias)>>24)
+			b := min(255, (uint64((px>>16)&0xff)*inv+bias)>>24)
+			d32[i] = uint32(r) | uint32(g)<<8 | uint32(b)<<16 | a<<24
 		}
 	}
 }
@@ -561,16 +550,33 @@ func (t *audioTrack) write(m *ffmpeg.Muxer, samples []float32, final bool) error
 			return err
 		}
 	}
-	t.pending = append(t.pending, samples...)
-	rest := t.pending
-	for len(rest) >= t.frameSize*t.channels || final && len(rest) > 0 {
-		n := min(t.frameSize, len(rest)/t.channels)
-		if err := t.encode(m, rest[:n*t.channels]); err != nil {
+	frame := t.frameSize * t.channels
+	if len(t.pending) > 0 {
+		need := min(frame-len(t.pending), len(samples))
+		t.pending = append(t.pending, samples[:need]...)
+		samples = samples[need:]
+		if len(t.pending) >= frame || (final && len(t.pending) > 0 && len(samples) == 0) {
+			if err := t.encode(m, t.pending); err != nil {
+				return err
+			}
+			t.pending = t.pending[:0]
+		}
+	}
+	for len(samples) >= frame {
+		if err := t.encode(m, samples[:frame]); err != nil {
 			return err
 		}
-		rest = rest[n*t.channels:]
+		samples = samples[frame:]
 	}
-	t.pending = t.pending[:copy(t.pending, rest)]
+	if len(samples) > 0 {
+		if final {
+			if err := t.encode(m, samples); err != nil {
+				return err
+			}
+		} else {
+			t.pending = append(t.pending, samples...)
+		}
+	}
 	if final {
 		return send(m, t.enc, t.stream, t.pkt, nil, 0)
 	}
@@ -597,8 +603,16 @@ func (t *audioTrack) encode(m *ffmpeg.Muxer, samples []float32) error {
 			r := unsafe.Slice((*float32)(p1), n)
 			if n > 0 {
 				_ = samples[2*n-1]
+				_ = l[n-1]
 				_ = r[n-1]
-				for i := range l {
+				i := 0
+				for ; i+3 < n; i += 4 {
+					l[i], r[i] = samples[2*i], samples[2*i+1]
+					l[i+1], r[i+1] = samples[2*i+2], samples[2*i+3]
+					l[i+2], r[i+2] = samples[2*i+4], samples[2*i+5]
+					l[i+3], r[i+3] = samples[2*i+6], samples[2*i+7]
+				}
+				for ; i < n; i++ {
 					l[i] = samples[2*i]
 					r[i] = samples[2*i+1]
 				}
