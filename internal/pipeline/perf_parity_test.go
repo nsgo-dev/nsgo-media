@@ -2,12 +2,18 @@ package pipeline
 
 import (
 	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
 	"encoding/binary"
 	"io"
 	"regexp"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nsgo-dev/nsgo-media/internal/audioout"
 )
 
 func rotateRef(dst, src []byte, w, h, deg int) {
@@ -192,5 +198,280 @@ func TestSegmentSourceCompactionAndSeek(t *testing.T) {
 	got = append(got, rest...)
 	if !bytes.Equal(got, payload) {
 		t.Fatalf("streamed data mismatch: got %d bytes, want %d", len(got), len(payload))
+	}
+}
+
+func TestRewriteDASHParity(t *testing.T) {
+	in := `<?xml version="1.0" encoding="utf-8"?>
+<!-- <BaseURL>https://evil.example.com/</BaseURL> -->
+<mpd:MPD xmlns:mpd="urn:mpeg:dash:schema:mpd:2011" type="dynamic">
+  <Location>https://cdn.example.com/loc.mpd?a=1&amp;b=2</Location>
+  <mpd:BaseURL>https://cdn.example.com/v/?k=1&amp;x=2</mpd:BaseURL>
+  <Period>
+    <BaseURL>p1/</BaseURL>
+    <AdaptationSet mimeType="video/mp4">
+      <SegmentTemplate media = 'chunk-$Number%05d$.m4s?a=1&amp;b=2' initialization="/init/$RepresentationID$.mp4" sourceURL="https://other.example.com/s.mp4">
+        <SegmentTimeline>
+          <S t="0" d="2000"/>
+          <S t="2000" d="2000"/>
+        </SegmentTimeline>
+      </SegmentTemplate>
+      <Representation id="1" bandwidth="1000"/>
+    </AdaptationSet>
+    <AdaptationSet contentType="AUDIO">
+      <mpd:Representation id="a1">
+        <BaseURL>audio.mp4</BaseURL>
+        <SegmentBase indexRange="600-999"/>
+        <![CDATA[<BaseURL>ignored</BaseURL>]]>
+      </mpd:Representation>
+    </AdaptationSet>
+  </Period>
+</mpd:MPD>`
+	out, live, files, err := rewriteDASH([]byte(in), "https://example.com/m/manifest.mpd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !live {
+		t.Fatal("expected dynamic manifest to be live")
+	}
+	for _, want := range []string{
+		`<!-- <BaseURL>https://evil.example.com/</BaseURL> -->`,
+		`<Location>/nsgo-media/https/cdn.example.com/loc.mpd?a=1&amp;b=2</Location>`,
+		`<mpd:BaseURL>/nsgo-media/https/cdn.example.com/v/?k=1&amp;x=2</mpd:BaseURL>`,
+		`<BaseURL>/nsgo-media/https/cdn.example.com/v/p1/</BaseURL>`,
+		`media = 'chunk-$Number%05d$.m4s?a=1&amp;b=2'`,
+		`initialization="/nsgo-media/https/cdn.example.com/init/$RepresentationID$.mp4"`,
+		`sourceURL="/nsgo-media/https/other.example.com/s.mp4"`,
+		`<![CDATA[<BaseURL>ignored</BaseURL>]]>`,
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	if len(files) != 1 || files[0].kind != "audio" || files[0].indexEnd != 1000 || files[0].url != "https://cdn.example.com/v/p1/audio.mp4" {
+		t.Fatalf("unexpected files: %+v", files)
+	}
+	if !strings.HasPrefix(string(out[files[0].at:]), "</mpd:Representation>") {
+		t.Fatalf("file offset points to %q", out[files[0].at:min(int(files[0].at)+25, len(out))])
+	}
+	// Malformed XML cases must error.
+	for _, bad := range []string{
+		"</MPD>",
+		"<MPD><BaseURL>x",
+		"<MPD><!-- unclosed",
+		`<MPD type="unclosed>`,
+	} {
+		if _, _, _, err := rewriteDASH([]byte(bad), "https://example.com/m.mpd"); err == nil {
+			t.Errorf("expected error for malformed XML %q", bad)
+		}
+	}
+}
+
+func TestDecryptSourceEdgeCases(t *testing.T) {
+	key := []byte("0123456789abcdef")
+	iv := []byte("fedcba9876543210")
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypt := func(plain []byte) []byte {
+		pad := aes.BlockSize - len(plain)%aes.BlockSize
+		padded := make([]byte, len(plain)+pad)
+		copy(padded, plain)
+		for i := len(plain); i < len(padded); i++ {
+			padded[i] = byte(pad)
+		}
+		ct := make([]byte, len(padded))
+		cipher.NewCBCEncrypter(block, iv).CryptBlocks(ct, padded)
+		return ct
+	}
+	// Test multiple plaintext lengths across chunk steps and read buffer sizes.
+	for _, plainLen := range []int{0, 1, 15, 16, 17, 31, 32, 1000, 65535, 65536, 65537, 140000} {
+		plain := make([]byte, plainLen)
+		for i := range plain {
+			plain[i] = byte((i*37 + 13) & 0xff)
+		}
+		ct := encrypt(plain)
+		for _, step := range []int{7, 16, 17, 4096, 65536} {
+			if plainLen > 1000 && step < 4096 {
+				continue
+			}
+			for _, readSz := range []int{5, 16, 1024, 32768} {
+				if plainLen > 1000 && readSz < 1024 {
+					continue
+				}
+				s := &segmentSource{size: int64(len(ct)), bw: new(bandwidth), done: make(chan struct{})}
+				s.cond = sync.NewCond(&s.mu)
+				go s.download(&chunkedBody{data: ct, step: step}, -1, time.Now())
+				ds, err := newDecryptSource(s, key, iv)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []byte
+				buf := make([]byte, readSz)
+				for {
+					n, err := ds.Read(buf)
+					got = append(got, buf[:n]...)
+					if err == io.EOF {
+						break
+					}
+					if err != nil {
+						t.Fatalf("len=%d step=%d readSz=%d: %v", plainLen, step, readSz, err)
+					}
+				}
+				<-s.done
+				if !bytes.Equal(got, plain) {
+					t.Fatalf("len=%d step=%d readSz=%d mismatch: got %d want %d", plainLen, step, readSz, len(got), len(plain))
+				}
+			}
+		}
+	}
+	// Non-block-aligned ciphertext must error.
+	seg := &segmentSource{buf: []byte{1, 2, 3, 4, 5}, err: io.EOF}
+	seg.cond = sync.NewCond(&seg.mu)
+	ds, _ := newDecryptSource(seg, key, iv)
+	if _, err := io.ReadAll(ds); err == nil {
+		t.Fatal("expected error for non-block-aligned ciphertext")
+	}
+}
+
+func TestPlainSubtitleEdgeCases(t *testing.T) {
+	assCases := []string{
+		"",
+		"plain text",
+		"  spaced text  ",
+		`{\an8\pos(640,50)}Hello\NWorld\hwith {\i1}override{\i0} tags`,
+		`\{tag}N after tag`,
+		`\\N double backslash`,
+		`trailing\`,
+		`unclosed {tag\Nhere`,
+		`escaped \{unclosed`,
+		`unknown \x escape`,
+		`{\a}{\b}  \n\h  {\c}`,
+	}
+	for _, in := range assCases {
+		want := strings.TrimSpace(assReplacer.Replace(stripASSTags(in)))
+		if got := plainASS(in); got != want {
+			t.Fatalf("plainASS(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	markupCases := []string{
+		"",
+		"plain text",
+		"  x < 5 & y > 3  ",
+		`<i>Hello</i> &amp; <b>World</b> &lt;test&gt; &nbsp; &lrm;&rlm;line`,
+		`&a<i>mp; nested tag inside entity`,
+		`</unclosed tag &amp;`,
+		`<c.red>colored</c> &unknown; &amp`,
+		`<b><i>nested</i></b>`,
+	}
+	for _, in := range markupCases {
+		want := strings.TrimSpace(markupReplacer.Replace(stripHTMLTags(in)))
+		if got := plainMarkup(in); got != want {
+			t.Fatalf("plainMarkup(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	nlCases := []string{
+		"no cr here\nline2",
+		"a\r\nb\r\n",
+		"a\rb\rc",
+		"\r\r\n\r",
+		"trailing\r",
+	}
+	for _, in := range nlCases {
+		want := strings.ReplaceAll(strings.ReplaceAll(in, "\r\n", "\n"), "\r", "\n")
+		if got := normalizeNewlines(in); got != want {
+			t.Fatalf("normalizeNewlines(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestAlignSegmentsParity(t *testing.T) {
+	refAlign := func(xs []*indexedFile) {
+		starts := make([]time.Duration, 0, len(xs[0].segments))
+		for _, s := range xs[0].segments {
+			starts = append(starts, s.start)
+		}
+		end := xs[0].end
+		for i, x := range xs {
+			end = max(end, x.end)
+			shared := starts[:0]
+			for j, at := range starts {
+				s := x.segments[x.nearest(at)].start
+				switch {
+				case j == 0:
+					s = x.segments[0].start
+				case i == 0 && at-shared[len(shared)-1] < minSegment, (s - at).Abs() > startDrift:
+					continue
+				}
+				shared = append(shared, max(at, s))
+			}
+			starts = shared
+		}
+		for _, x := range xs {
+			joined := make([]fileSegment, 0, len(starts))
+			for j, at := range starts {
+				s := x.segments[0]
+				if j > 0 {
+					s = x.segments[x.nearest(at)]
+					joined[j-1].end = s.off
+				}
+				joined = append(joined, fileSegment{s.off, x.segments[len(x.segments)-1].end, at})
+			}
+			x.segments, x.end = joined, end
+		}
+	}
+	ms := time.Millisecond
+	mk := func() []*indexedFile {
+		return []*indexedFile{
+			{end: 12050 * ms, segments: []fileSegment{
+				{0, 100, 0}, {100, 200, 300 * ms}, {200, 300, 2000 * ms}, {300, 400, 4000 * ms},
+				{400, 500, 6000 * ms}, {500, 600, 6000 * ms}, {600, 700, 10000 * ms},
+			}},
+			{end: 12000 * ms, segments: []fileSegment{
+				{0, 150, 40 * ms}, {150, 300, 1980 * ms}, {300, 450, 4050 * ms},
+				{450, 600, 5990 * ms}, {600, 750, 8000 * ms}, {750, 900, 10060 * ms},
+			}},
+			{end: 12100 * ms, segments: []fileSegment{
+				{0, 80, 20 * ms}, {80, 160, 2020 * ms}, {160, 240, 4010 * ms},
+				{240, 320, 6020 * ms}, {320, 400, 10010 * ms},
+			}},
+		}
+	}
+	got, want := mk(), mk()
+	alignSegments(got)
+	refAlign(want)
+	for i := range got {
+		if got[i].end != want[i].end || !slices.Equal(got[i].segments, want[i].segments) {
+			t.Fatalf("file %d mismatch:\ngot  %+v (end=%v)\nwant %+v (end=%v)", i, got[i].segments, got[i].end, want[i].segments, want[i].end)
+		}
+	}
+}
+
+func TestAudioRingFillIECSilentParity(t *testing.T) {
+	iec := audioout.IEC{Codec: "ac3", SampleRate: 48000, Channels: 6}
+	pause := pauseUnit(&iec)
+	r := newAudioRing(1)
+	r.reset(iec.CarrierRate(), iec.CarrierChannels(), &iec)
+	r.setMuted(true)
+	r.start(0)
+	burst := make([]byte, 6144)
+	perFrame := float64(time.Second) / float64(iec.CarrierRate())
+	r.push(1, chunk{data: burst, pts: 0, perFrame: perFrame})
+	// Read with non-power-of-two chunk sizes to exercise non-zero off phases.
+	var got []byte
+	for _, sz := range []int{20, 100, 1500, 4524} {
+		dst := make([]byte, sz)
+		r.fillIEC(dst)
+		got = append(got, dst...)
+	}
+	want := make([]byte, len(got))
+	for i := range want {
+		want[i] = pause[i%len(pause)]
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatal("fillIEC silent output mismatch")
 	}
 }

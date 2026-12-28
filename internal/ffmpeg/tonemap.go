@@ -29,14 +29,20 @@ const (
 	sdrWhiteScale = pqPeakNits / sdrWhiteNits // 49.26108...
 )
 
+type hlgScaleEntry struct {
+	s0, ds float32
+}
+
 var (
 	tmOnce          sync.Once
-	pqEOTFLUT       [4096]float32 // 12-bit PQ code -> linear [0, 1] (1.0 = 10000 nits)
-	pqScaleLUT      [4096]float32 // 12-bit max PQ code -> scale from linear [0, 1] to SDR linear [0, 1]
-	hlgInvLUT       [4096]float32 // 12-bit HLG code -> scene linear [0, 1]
-	hlgOOTFLUT      [4096]float32 // 12-bit scene luma -> y^0.2 * 0.1 (1000-nit ref display in 10000-nit units)
-	hlgScaleLUT     [4097]float32 // linear m in [bt2390KneeL, hlgPeakNorm] -> bt2390Linear(m)/m
-	srgbOETFLUT     [4096]uint8   // 12-bit SDR linear [0, 1] -> 8-bit sRGB
+	pqEOTFLUT       [4096]float32       // 12-bit PQ code -> linear [0, 1] (1.0 = 10000 nits)
+	pqScaleLUT      [4096]float32       // 12-bit max PQ code -> scale from linear [0, 1] to SDR linear [0, 1]
+	hlgInvLUT       [4096]float32       // 12-bit HLG code -> scene linear [0, 1]
+	hlgOOTFLUT      [4096]float32       // 12-bit scene luma -> y^0.2 * 0.1 (1000-nit ref display in 10000-nit units)
+	hlgScaleLUT     [4097]float32       // linear m in [bt2390KneeL, hlgPeakNorm] -> bt2390Linear(m)/m
+	hlgScaleStep    [4096]hlgScaleEntry // packed (s0, s1-s0) for single-load linear interpolation
+	srgbOETFLUT     [4096]uint8         // 12-bit SDR linear [0, 1] -> 8-bit sRGB
+	srgbClampedLUT  [16384]uint8        // offset +4096: [0..4095]=0, [4096..8191]=srgbOETFLUT, [8192..16383]=255
 	hlgScaleInvSpan float32
 
 	bt2390PQMax  float64
@@ -124,6 +130,12 @@ func initToneMap() {
 			m := float64(bt2390KneeL) + hlgSpan*float64(i)/4096.0
 			hlgScaleLUT[i] = float32(bt2390Linear(m) / m)
 		}
+		for i := range 4096 {
+			hlgScaleStep[i] = hlgScaleEntry{
+				s0: hlgScaleLUT[i],
+				ds: hlgScaleLUT[i+1] - hlgScaleLUT[i],
+			}
+		}
 
 		for i := range 4096 {
 			v := float64(i) / 4095.0
@@ -136,7 +148,12 @@ func initToneMap() {
 			if i > 0 {
 				hlgOOTFLUT[i] = float32(math.Pow(v, 0.2) * hlgPeakNorm)
 			}
-			srgbOETFLUT[i] = uint8(math.Round(srgbOETF(v) * 255.0))
+			s := uint8(math.Round(srgbOETF(v) * 255.0))
+			srgbOETFLUT[i] = s
+			srgbClampedLUT[4096+i] = s
+		}
+		for i := 8192; i < len(srgbClampedLUT); i++ {
+			srgbClampedLUT[i] = 255
 		}
 	})
 }
@@ -209,7 +226,8 @@ func toneMapRGBA64(dst []byte, stride int, src []byte, w, h int, trc, primaries 
 func toneMapRows(dst []byte, stride int, src []byte, w, y0, y1 int, hlg, bt2020 bool) {
 	rowSrcBytes := w * 8
 	rowDstBytes := w * 4
-	srgb := &srgbOETFLUT
+	srgbClamped := &srgbClampedLUT
+	srgbPos := (*[8192]uint8)(srgbClampedLUT[4096 : 4096+8192])
 	switch {
 	case !hlg && bt2020:
 		pqEOTF := &pqEOTFLUT
@@ -232,28 +250,9 @@ func toneMapRows(dst []byte, stride int, src []byte, w, y0, y1 int, hlg, bt2020 
 				r7 := 1.6604910*r - 0.5876411*g - 0.0728499*b
 				g7 := -0.1245505*r + 1.1328999*g - 0.0083494*b
 				b7 := -0.0181508*r - 0.1005789*g + 1.1187297*b
-				var r8, g8, b8 uint32
-				if r7 > 0 {
-					if r7 >= 1 {
-						r8 = 255
-					} else {
-						r8 = uint32(srgb[uint32(r7*4095.0+0.5)&0xfff])
-					}
-				}
-				if g7 > 0 {
-					if g7 >= 1 {
-						g8 = 255
-					} else {
-						g8 = uint32(srgb[uint32(g7*4095.0+0.5)&0xfff])
-					}
-				}
-				if b7 > 0 {
-					if b7 >= 1 {
-						b8 = 255
-					} else {
-						b8 = uint32(srgb[uint32(b7*4095.0+0.5)&0xfff])
-					}
-				}
+				r8 := uint32(srgbClamped[(int32(r7*4095.0+0.5)+4096)&0x3fff])
+				g8 := uint32(srgbClamped[(int32(g7*4095.0+0.5)+4096)&0x3fff])
+				b8 := uint32(srgbClamped[(int32(b7*4095.0+0.5)+4096)&0x3fff])
 				d32[x] = r8 | g8<<8 | b8<<16 | 0xff000000
 			}
 		}
@@ -275,34 +274,19 @@ func toneMapRows(dst []byte, stride int, src []byte, w, y0, y1 int, hlg, bt2020 
 				r := pqEOTF[ri] * scale
 				g := pqEOTF[gi] * scale
 				b := pqEOTF[bi] * scale
-				var r8, g8, b8 uint32
-				if r > 0 {
-					if r >= 1 {
-						r8 = 255
-					} else {
-						r8 = uint32(srgb[uint32(r*4095.0+0.5)&0xfff])
-					}
-				}
-				if g > 0 {
-					if g >= 1 {
-						g8 = 255
-					} else {
-						g8 = uint32(srgb[uint32(g*4095.0+0.5)&0xfff])
-					}
-				}
-				if b > 0 {
-					if b >= 1 {
-						b8 = 255
-					} else {
-						b8 = uint32(srgb[uint32(b*4095.0+0.5)&0xfff])
-					}
-				}
+				r8 := uint32(srgbPos[int32(r*4095.0+0.5)&0x1fff])
+				g8 := uint32(srgbPos[int32(g*4095.0+0.5)&0x1fff])
+				b8 := uint32(srgbPos[int32(b*4095.0+0.5)&0x1fff])
 				d32[x] = r8 | g8<<8 | b8<<16 | 0xff000000
 			}
 		}
 	case bt2020:
 		hlgInv := &hlgInvLUT
 		hlgOOTF := &hlgOOTFLUT
+		scaleStep := &hlgScaleStep
+		knee := bt2390KneeL
+		invSpan := hlgScaleInvSpan
+		peakScale := hlgScaleLUT[4096]
 		for y := y0; y < y1; y++ {
 			drow := dst[y*stride : y*stride+rowDstBytes]
 			srow := src[y*rowSrcBytes : (y+1)*rowSrcBytes]
@@ -313,53 +297,51 @@ func toneMapRows(dst []byte, stride int, src []byte, w, y0, y1 int, hlg, bt2020 
 				ri := (p >> 4) & 0xfff
 				gi := (p >> 20) & 0xfff
 				bi := (p >> 36) & 0xfff
-				r, g, b := hlgInv[ri], hlgInv[gi], hlgInv[bi]
-				ys := 0.2627*r + 0.6780*g + 0.0593*b
-				if ys <= 0 {
+				if (ri | gi | bi) == 0 {
 					d32[x] = 0xff000000
 					continue
 				}
-				yi := uint32(ys*4095.0 + 0.5)
-				if yi > 4095 {
-					yi = 4095
+				r, g, b := hlgInv[ri], hlgInv[gi], hlgInv[bi]
+				ys := 0.2627*r + 0.6780*g + 0.0593*b
+				yi := min(int32(ys*4095.0+0.5), 4095)
+				ootf := hlgOOTF[yi&0xfff]
+				mi := max(ri, max(gi, bi)) & 0xfff
+				m := hlgInv[mi] * ootf
+				var scale float32
+				if m <= knee {
+					scale = sdrWhiteScale
+				} else if m >= hlgPeakNorm {
+					scale = peakScale
+				} else {
+					t := (m - knee) * invSpan
+					idx := int32(t)
+					if idx >= 4096 {
+						scale = peakScale
+					} else {
+						e := scaleStep[idx&0xfff]
+						scale = e.s0 + (t-float32(idx))*e.ds
+					}
 				}
-				ootf := hlgOOTF[yi]
-				m := max(r, max(g, b)) * ootf
-				k := ootf * hlgScale(m)
+				k := ootf * scale
 				r *= k
 				g *= k
 				b *= k
 				r7 := 1.6604910*r - 0.5876411*g - 0.0728499*b
 				g7 := -0.1245505*r + 1.1328999*g - 0.0083494*b
 				b7 := -0.0181508*r - 0.1005789*g + 1.1187297*b
-				var r8, g8, b8 uint32
-				if r7 > 0 {
-					if r7 >= 1 {
-						r8 = 255
-					} else {
-						r8 = uint32(srgb[uint32(r7*4095.0+0.5)&0xfff])
-					}
-				}
-				if g7 > 0 {
-					if g7 >= 1 {
-						g8 = 255
-					} else {
-						g8 = uint32(srgb[uint32(g7*4095.0+0.5)&0xfff])
-					}
-				}
-				if b7 > 0 {
-					if b7 >= 1 {
-						b8 = 255
-					} else {
-						b8 = uint32(srgb[uint32(b7*4095.0+0.5)&0xfff])
-					}
-				}
+				r8 := uint32(srgbClamped[(int32(r7*4095.0+0.5)+4096)&0x3fff])
+				g8 := uint32(srgbClamped[(int32(g7*4095.0+0.5)+4096)&0x3fff])
+				b8 := uint32(srgbClamped[(int32(b7*4095.0+0.5)+4096)&0x3fff])
 				d32[x] = r8 | g8<<8 | b8<<16 | 0xff000000
 			}
 		}
 	default:
 		hlgInv := &hlgInvLUT
 		hlgOOTF := &hlgOOTFLUT
+		scaleStep := &hlgScaleStep
+		knee := bt2390KneeL
+		invSpan := hlgScaleInvSpan
+		peakScale := hlgScaleLUT[4096]
 		for y := y0; y < y1; y++ {
 			drow := dst[y*stride : y*stride+rowDstBytes]
 			srow := src[y*rowSrcBytes : (y+1)*rowSrcBytes]
@@ -370,44 +352,38 @@ func toneMapRows(dst []byte, stride int, src []byte, w, y0, y1 int, hlg, bt2020 
 				ri := (p >> 4) & 0xfff
 				gi := (p >> 20) & 0xfff
 				bi := (p >> 36) & 0xfff
-				r, g, b := hlgInv[ri], hlgInv[gi], hlgInv[bi]
-				ys := 0.2627*r + 0.6780*g + 0.0593*b
-				if ys <= 0 {
+				if (ri | gi | bi) == 0 {
 					d32[x] = 0xff000000
 					continue
 				}
-				yi := uint32(ys*4095.0 + 0.5)
-				if yi > 4095 {
-					yi = 4095
+				r, g, b := hlgInv[ri], hlgInv[gi], hlgInv[bi]
+				ys := 0.2627*r + 0.6780*g + 0.0593*b
+				yi := min(int32(ys*4095.0+0.5), 4095)
+				ootf := hlgOOTF[yi&0xfff]
+				mi := max(ri, max(gi, bi)) & 0xfff
+				m := hlgInv[mi] * ootf
+				var scale float32
+				if m <= knee {
+					scale = sdrWhiteScale
+				} else if m >= hlgPeakNorm {
+					scale = peakScale
+				} else {
+					t := (m - knee) * invSpan
+					idx := int32(t)
+					if idx >= 4096 {
+						scale = peakScale
+					} else {
+						e := scaleStep[idx&0xfff]
+						scale = e.s0 + (t-float32(idx))*e.ds
+					}
 				}
-				ootf := hlgOOTF[yi]
-				m := max(r, max(g, b)) * ootf
-				k := ootf * hlgScale(m)
+				k := ootf * scale
 				r *= k
 				g *= k
 				b *= k
-				var r8, g8, b8 uint32
-				if r > 0 {
-					if r >= 1 {
-						r8 = 255
-					} else {
-						r8 = uint32(srgb[uint32(r*4095.0+0.5)&0xfff])
-					}
-				}
-				if g > 0 {
-					if g >= 1 {
-						g8 = 255
-					} else {
-						g8 = uint32(srgb[uint32(g*4095.0+0.5)&0xfff])
-					}
-				}
-				if b > 0 {
-					if b >= 1 {
-						b8 = 255
-					} else {
-						b8 = uint32(srgb[uint32(b*4095.0+0.5)&0xfff])
-					}
-				}
+				r8 := uint32(srgbPos[int32(r*4095.0+0.5)&0x1fff])
+				g8 := uint32(srgbPos[int32(g*4095.0+0.5)&0x1fff])
+				b8 := uint32(srgbPos[int32(b*4095.0+0.5)&0x1fff])
 				d32[x] = r8 | g8<<8 | b8<<16 | 0xff000000
 			}
 		}

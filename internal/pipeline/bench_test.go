@@ -369,6 +369,42 @@ func BenchmarkDASHIndex(b *testing.B) {
 			x.writeTemplate(&buf, 0)
 		}
 	})
+
+	b.Run("alignSegments_3x1000", func(b *testing.B) {
+		const n = 1000
+		makeFiles := func() []*indexedFile {
+			out := make([]*indexedFile, 3)
+			for f := range 3 {
+				segs := make([]fileSegment, n)
+				drift := time.Duration(f*20) * time.Millisecond
+				for i := range n {
+					segs[i] = fileSegment{
+						off:   int64(i * 4096),
+						end:   int64((i + 1) * 4096),
+						start: time.Duration(i*2)*time.Second + drift,
+					}
+				}
+				out[f] = &indexedFile{segments: segs, end: time.Duration(n*2)*time.Second + drift}
+			}
+			return out
+		}
+		b.ReportAllocs()
+		for b.Loop() {
+			alignSegments(makeFiles())
+		}
+	})
+}
+
+func BenchmarkNormalizeNewlines(b *testing.B) {
+	in := strings.ReplaceAll(makeSampleSRT(1500), "\n", "\r\n")
+	b.SetBytes(int64(len(in)))
+	b.ReportAllocs()
+	for b.Loop() {
+		out := normalizeNewlines(in)
+		if len(out) == 0 {
+			b.Fatal("empty")
+		}
+	}
 }
 
 type chunkedBody struct {

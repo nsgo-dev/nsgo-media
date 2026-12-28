@@ -217,6 +217,26 @@ func TestToneMapRGBA64Parity(t *testing.T) {
 	}
 }
 
+func TestToneMapSRGBClampedLUTParity(t *testing.T) {
+	initToneMap()
+	for i := -3000; i <= 7000; i++ {
+		c := float32(i) / 4095.0
+		got := srgbClampedLUT[(int32(c*4095.0+0.5)+4096)&0x3fff]
+		want := toSRGB8(c)
+		if got != want {
+			t.Fatalf("c=%g (i=%d): srgbClampedLUT=%d, toSRGB8=%d", c, i, got, want)
+		}
+	}
+	// Also test boundary values near 0 and 1.
+	for _, c := range []float32{-0.6605, -0.001, -0.0003, -0.0001, -1e-6, 0, 1e-6, 0.0001, 0.0003, 0.9997, 0.9999, 1.0, 1.0001, 1.0003, 1.6605} {
+		got := srgbClampedLUT[(int32(c*4095.0+0.5)+4096)&0x3fff]
+		want := toSRGB8(c)
+		if got != want {
+			t.Fatalf("boundary c=%g: srgbClampedLUT=%d, toSRGB8=%d", c, got, want)
+		}
+	}
+}
+
 func TestCheckErrSentinels(t *testing.T) {
 	if check(0) != nil || check(42) != nil {
 		t.Fatal("non-negative code returned error")

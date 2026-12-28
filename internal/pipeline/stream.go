@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -371,6 +370,11 @@ var segmentChunkPool = sync.Pool{
 	},
 }
 
+type segChunk struct {
+	ptr  *[]byte
+	data []byte
+}
+
 // segmentSource downloads one resource of an adaptive stream ahead of the
 // demuxer, into at most maxSegmentBuffer bytes, timing the download while
 // it is not waiting for room.
@@ -384,14 +388,68 @@ type segmentSource struct {
 	cancel      context.CancelFunc
 	done        chan struct{}
 
-	mu     sync.Mutex
-	cond   *sync.Cond
-	buf    []byte // downloaded bytes; unread slice is buf[bufOff:]
-	bufOff int
-	pos    int64 // where the next Read reads
-	off    int64 // where the download started
-	err    error // io.EOF once the download ended
-	shut   bool
+	mu        sync.Mutex
+	cond      *sync.Cond
+	buf       []byte // optional inline buffer (used by test fixtures)
+	bufOff    int
+	chunks    []segChunk // ring of downloaded pooled chunks
+	chunkHead int
+	chunkCnt  int
+	headOff   int // read offset in chunks[chunkHead].data
+	avail     int // unread bytes across chunks
+	pos       int64
+	off       int64 // where the download started
+	err       error // io.EOF once the download ended
+	shut      bool
+}
+
+func (s *segmentSource) availLocked() int {
+	return (len(s.buf) - s.bufOff) + s.avail
+}
+
+func (s *segmentSource) pushChunkLocked(c segChunk) {
+	if len(s.chunks) == 0 {
+		s.chunks = make([]segChunk, 32)
+	} else if s.chunkCnt == len(s.chunks) {
+		old := s.chunks
+		n := len(old)
+		next := make([]segChunk, n*2)
+		first := min(s.chunkCnt, n-s.chunkHead)
+		copy(next, old[s.chunkHead:s.chunkHead+first])
+		if first < s.chunkCnt {
+			copy(next[first:], old[:s.chunkCnt-first])
+		}
+		s.chunks = next
+		s.chunkHead = 0
+	}
+	mask := len(s.chunks) - 1
+	s.chunks[(s.chunkHead+s.chunkCnt)&mask] = c
+	s.chunkCnt++
+	s.avail += len(c.data)
+}
+
+func (s *segmentSource) popChunkLocked() *[]byte {
+	c := &s.chunks[s.chunkHead]
+	ptr := c.ptr
+	*c = segChunk{}
+	s.chunkHead = (s.chunkHead + 1) & (len(s.chunks) - 1)
+	s.chunkCnt--
+	s.headOff = 0
+	return ptr
+}
+
+func (s *segmentSource) clearChunksLocked() {
+	if len(s.chunks) > 0 {
+		mask := len(s.chunks) - 1
+		for i := range s.chunkCnt {
+			idx := (s.chunkHead + i) & mask
+			if ptr := s.chunks[idx].ptr; ptr != nil {
+				segmentChunkPool.Put(ptr)
+			}
+			s.chunks[idx] = segChunk{}
+		}
+	}
+	s.chunkHead, s.chunkCnt, s.headOff, s.avail = 0, 0, 0, 0
 }
 
 // newSegmentSource starts a GET of url from off, up to end when above 0,
@@ -476,28 +534,24 @@ func (s *segmentSource) download(body io.ReadCloser, limit int64, started time.T
 		}
 		n, started = 0, now
 	}
-	chunkPtr := segmentChunkPool.Get().(*[]byte)
-	chunk := *chunkPtr
-	defer segmentChunkPool.Put(chunkPtr)
 	for {
+		chunkPtr := segmentChunkPool.Get().(*[]byte)
+		chunk := *chunkPtr
 		k, err := r.Read(chunk)
 		s.mu.Lock()
-		if k > 0 {
-			if s.bufOff > 0 && (len(s.buf)+k > cap(s.buf) || s.bufOff >= cap(s.buf)/2) {
-				rem := copy(s.buf, s.buf[s.bufOff:])
-				s.buf = s.buf[:rem]
-				s.bufOff = 0
-			}
-			s.buf = append(s.buf, chunk[:k]...)
+		if k > 0 && !s.shut {
+			s.pushChunkLocked(segChunk{ptr: chunkPtr, data: chunk[:k]})
 			n += int64(k)
 			s.cond.Broadcast()
+		} else {
+			segmentChunkPool.Put(chunkPtr)
 		}
-		avail := len(s.buf) - s.bufOff
+		avail := s.availLocked()
 		if err == nil && (n >= sampleBytes || avail >= maxSegmentBuffer) {
 			sample(time.Now())
 		}
 		if err == nil && avail >= maxSegmentBuffer {
-			for len(s.buf)-s.bufOff >= maxSegmentBuffer && !s.shut {
+			for s.availLocked() >= maxSegmentBuffer && !s.shut {
 				s.cond.Wait()
 			}
 			waited = true
@@ -521,24 +575,40 @@ func (s *segmentSource) download(body io.ReadCloser, limit int64, started time.T
 func (s *segmentSource) Read(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for s.bufOff >= len(s.buf) && s.err == nil && !s.shut {
+	for s.availLocked() == 0 && s.err == nil && !s.shut {
 		s.cond.Wait()
 	}
-	if s.bufOff >= len(s.buf) {
+	if s.availLocked() == 0 {
 		if s.shut {
 			return 0, context.Canceled
 		}
 		return 0, s.err
 	}
-	n := copy(p, s.buf[s.bufOff:])
-	s.bufOff += n
-	if s.bufOff == len(s.buf) {
-		s.buf = s.buf[:0]
-		s.bufOff = 0
+	total := 0
+	if s.bufOff < len(s.buf) {
+		n := copy(p, s.buf[s.bufOff:])
+		s.bufOff += n
+		if s.bufOff == len(s.buf) {
+			s.buf = s.buf[:0]
+			s.bufOff = 0
+		}
+		total += n
 	}
-	s.pos += int64(n)
+	for total < len(p) && s.chunkCnt > 0 {
+		c := &s.chunks[s.chunkHead]
+		n := copy(p[total:], c.data[s.headOff:])
+		s.headOff += n
+		s.avail -= n
+		total += n
+		if s.headOff == len(c.data) {
+			if ptr := s.popChunkLocked(); ptr != nil {
+				segmentChunkPool.Put(ptr)
+			}
+		}
+	}
+	s.pos += int64(total)
 	s.cond.Broadcast()
-	return n, nil
+	return total, nil
 }
 
 // Seek only tells the position or skips forward over what downloaded:
@@ -558,11 +628,31 @@ func (s *segmentSource) Seek(off int64, whence int) (int64, error) {
 	if off == s.pos {
 		return off, nil
 	}
-	if d := off - s.pos; d > 0 && d <= int64(len(s.buf)-s.bufOff) {
-		s.bufOff += int(d)
-		if s.bufOff == len(s.buf) {
-			s.buf = s.buf[:0]
-			s.bufOff = 0
+	if d := off - s.pos; d > 0 && d <= int64(s.availLocked()) {
+		rem := int(d)
+		if bufAvail := len(s.buf) - s.bufOff; bufAvail > 0 {
+			skip := min(rem, bufAvail)
+			s.bufOff += skip
+			if s.bufOff == len(s.buf) {
+				s.buf = s.buf[:0]
+				s.bufOff = 0
+			}
+			rem -= skip
+		}
+		for rem > 0 && s.chunkCnt > 0 {
+			c := &s.chunks[s.chunkHead]
+			chunkAvail := len(c.data) - s.headOff
+			if rem < chunkAvail {
+				s.headOff += rem
+				s.avail -= rem
+				rem = 0
+			} else {
+				rem -= chunkAvail
+				s.avail -= chunkAvail
+				if ptr := s.popChunkLocked(); ptr != nil {
+					segmentChunkPool.Put(ptr)
+				}
+			}
 		}
 		s.pos = off
 		s.cond.Broadcast()
@@ -582,6 +672,7 @@ func (s *segmentSource) Close() error {
 	s.shut = true
 	s.buf = nil
 	s.bufOff = 0
+	s.clearChunksLocked()
 	s.cond.Broadcast()
 	s.mu.Unlock()
 	s.cancel()
@@ -589,17 +680,26 @@ func (s *segmentSource) Close() error {
 	return nil
 }
 
+const decryptBufSize = (64 << 10) + 32
+
+var decryptBufPool = sync.Pool{
+	New: func() any {
+		return new([decryptBufSize]byte)
+	},
+}
+
 // decryptSource decrypts an AES-128 segment: CBC over the whole resource
 // with PKCS#7 padding, as HLS encrypts it.
 type decryptSource struct {
 	src     *segmentSource
 	mode    cipher.BlockMode
-	readBuf []byte              // reusable read scratch
-	in      []byte              // ciphertext not yet decrypted, less than a block
-	out     []byte              // plaintext not yet read
-	outOff  int                 // read cursor into out
-	held    [aes.BlockSize]byte // the last block decrypted, kept until the padding shows
+	bufPtr  *[decryptBufSize]byte // pooled single buffer: [0:16]=held, [16:]=ciphertext/plaintext
+	outOff  int                   // unread plaintext start in bufPtr
+	outEnd  int                   // unread plaintext end in bufPtr
+	held    [aes.BlockSize]byte   // the last block decrypted, kept until the padding shows
 	hasHeld bool
+	tail    [aes.BlockSize]byte // unaligned ciphertext (<16 bytes) awaiting next read
+	tailLen int
 	pos     int64
 	srcEOF  bool
 }
@@ -613,54 +713,85 @@ func newDecryptSource(src *segmentSource, key, iv []byte) (*decryptSource, error
 	return &decryptSource{src: src, mode: cipher.NewCBCDecrypter(block, iv)}, nil
 }
 
+func (d *decryptSource) releaseBuf() {
+	if d.bufPtr != nil {
+		decryptBufPool.Put(d.bufPtr)
+		d.bufPtr = nil
+	}
+}
+
 func (d *decryptSource) Read(p []byte) (int, error) {
-	for d.outOff >= len(d.out) {
-		d.out = d.out[:0]
-		d.outOff = 0
+	for d.outOff >= d.outEnd {
 		if d.srcEOF {
+			d.releaseBuf()
 			return 0, io.EOF
 		}
-		if d.readBuf == nil {
-			d.readBuf = make([]byte, 64<<10)
+		if d.bufPtr == nil {
+			d.bufPtr = decryptBufPool.Get().(*[decryptBufSize]byte)
 		}
-		n, err := d.src.Read(d.readBuf)
-		if n > 0 {
-			d.in = append(d.in, d.readBuf[:n]...)
+		buf := d.bufPtr[:]
+		if d.tailLen > 0 {
+			copy(buf[aes.BlockSize:aes.BlockSize+d.tailLen], d.tail[:d.tailLen])
 		}
+		n, err := d.src.Read(buf[aes.BlockSize+d.tailLen:])
 		if err != nil && !errors.Is(err, io.EOF) {
 			return 0, err
 		}
-		whole := len(d.in) &^ (aes.BlockSize - 1)
+		inLen := d.tailLen + n
+		whole := inLen &^ (aes.BlockSize - 1)
+		rem := inLen - whole
+		outStart, outEnd := aes.BlockSize, aes.BlockSize
 		if whole > 0 {
 			// CBC decryption supports decrypting in place (dst == src).
-			d.mode.CryptBlocks(d.in[:whole], d.in[:whole])
+			d.mode.CryptBlocks(buf[aes.BlockSize:aes.BlockSize+whole], buf[aes.BlockSize:aes.BlockSize+whole])
 			if d.hasHeld {
-				d.out = append(d.out, d.held[:]...)
+				copy(buf[:aes.BlockSize], d.held[:])
+				outStart = 0
 			}
-			d.out = append(d.out, d.in[:whole-aes.BlockSize]...)
-			copy(d.held[:], d.in[whole-aes.BlockSize:whole])
+			outEnd = whole
+			copy(d.held[:], buf[whole:whole+aes.BlockSize])
 			d.hasHeld = true
-			rem := copy(d.in, d.in[whole:])
-			d.in = d.in[:rem]
+			if rem > 0 {
+				copy(d.tail[:rem], buf[aes.BlockSize+whole:aes.BlockSize+inLen])
+			}
+			d.tailLen = rem
+		} else if n > 0 {
+			copy(d.tail[d.tailLen:inLen], buf[aes.BlockSize+d.tailLen:aes.BlockSize+inLen])
+			d.tailLen = inLen
 		}
 		if errors.Is(err, io.EOF) {
 			d.srcEOF = true
-			if len(d.in) != 0 {
+			if d.tailLen != 0 {
+				d.releaseBuf()
 				return 0, errors.New("hls: an AES-128 segment is not whole blocks")
 			}
 			if d.hasHeld {
 				pad := int(d.held[aes.BlockSize-1])
 				if pad == 0 || pad > aes.BlockSize {
+					d.releaseBuf()
 					return 0, errors.New("hls: bad AES-128 padding")
 				}
-				d.out = append(d.out, d.held[:aes.BlockSize-pad]...)
+				unpadded := aes.BlockSize - pad
 				d.hasHeld = false
+				if unpadded > 0 {
+					if whole > 0 {
+						// buf[outEnd : outEnd+aes.BlockSize] already holds the last decrypted block.
+						outEnd += unpadded
+					} else {
+						copy(buf[:unpadded], d.held[:unpadded])
+						outStart, outEnd = 0, unpadded
+					}
+				}
 			}
 		}
+		d.outOff, d.outEnd = outStart, outEnd
 	}
-	n := copy(p, d.out[d.outOff:])
+	n := copy(p, d.bufPtr[d.outOff:d.outEnd])
 	d.outOff += n
 	d.pos += int64(n)
+	if d.srcEOF && d.outOff >= d.outEnd {
+		d.releaseBuf()
+	}
 	return n, nil
 }
 
@@ -677,46 +808,61 @@ func (d *decryptSource) Seek(off int64, whence int) (int64, error) {
 
 func (d *decryptSource) Size() int64 { return -1 }
 
-func (d *decryptSource) Close() error { return d.src.Close() }
-
-// dashURLAttrs are the attributes of a DASH manifest that hold URLs or
-// URL templates.
-var (
-	dashURLAttrs = regexp.MustCompile(`(\s(?:media|initialization|index|sourceURL)\s*=\s*)("[^"]*"|'[^']*')`)
-	attrMedia    = []byte("media")
-	attrInit     = []byte("initialization")
-	attrIndex    = []byte("index")
-	attrSource   = []byte("sourceURL")
-)
-
-func hasDASHURLAttr(b []byte) bool {
-	if bytes.IndexByte(b, '=') < 0 {
-		return false
-	}
-	return bytes.Contains(b, attrMedia) ||
-		bytes.Contains(b, attrInit) ||
-		bytes.Contains(b, attrIndex) ||
-		bytes.Contains(b, attrSource)
+func (d *decryptSource) Close() error {
+	d.releaseBuf()
+	return d.src.Close()
 }
 
-func containsFoldASCII(s, sub string) bool {
+func isXMLSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+func xmlLocalName(name []byte) []byte {
+	if i := bytes.IndexByte(name, ':'); i >= 0 {
+		return name[i+1:]
+	}
+	return name
+}
+
+func containsFoldASCIIBytes(b []byte, sub string) bool {
 	n := len(sub)
 	if n == 0 {
 		return true
 	}
-	if len(s) < n {
+	if len(b) < n {
 		return false
 	}
 	first := sub[0]
-	for i := 0; i <= len(s)-n; i++ {
-		c := s[i]
+	for i := 0; i <= len(b)-n; i++ {
+		c := b[i]
 		if c == first || (c >= 'A' && c <= 'Z' && c+'a'-'A' == first) {
-			if strings.EqualFold(s[i:i+n], sub) {
+			match := true
+			for j := 1; j < n; j++ {
+				cb := b[i+j]
+				if cb >= 'A' && cb <= 'Z' {
+					cb += 'a' - 'A'
+				}
+				if cb != sub[j] {
+					match = false
+					break
+				}
+			}
+			if match {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func xmlEscapeToString(s string) string {
+	if !strings.ContainsAny(s, "&<>'\"\t\n\r") {
+		return s
+	}
+	var esc strings.Builder
+	esc.Grow(len(s) + 16)
+	xml.EscapeText(&esc, []byte(s))
+	return esc.String()
 }
 
 // rewriteDASH maps a DASH manifest's references: each BaseURL resolved
@@ -731,61 +877,99 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, files []dashF
 		text       string
 	}
 	var edits []edit
-	dec := xml.NewDecoder(bytes.NewReader(data))
-	dec.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
 	// bases[i] is the base URL of the i-th open element's children.
-	bases := []string{from}
+	bases := make([]string, 1, 8)
+	bases[0] = from
 	// open is what the open elements say of their representations.
-	open := []dashElement{{}}
+	open := make([]dashElement, 1, 8)
 	text := "" // the element whose text is being read: BaseURL or Location
 	var textStart int64 = -1
-	for {
-		start := dec.InputOffset()
-		tok, terr := dec.RawToken()
-		if terr == io.EOF {
+
+	n := len(data)
+	for pos := 0; pos < n; {
+		lt := bytes.IndexByte(data[pos:], '<')
+		if lt < 0 {
 			break
 		}
-		if terr != nil {
-			return nil, false, nil, fmt.Errorf("dash: %w", terr)
+		tagStart := pos + lt
+		i := tagStart + 1
+		if i >= n {
+			return nil, false, nil, errors.New("dash: unexpected EOF in XML")
 		}
-		end := dec.InputOffset()
-		base := bases[len(bases)-1]
-		switch t := tok.(type) {
-		case xml.StartElement:
-			if t.Name.Local == "MPD" {
-				for _, a := range t.Attr {
-					live = live || a.Name.Local == "type" && a.Value == "dynamic"
+		switch data[i] {
+		case '?':
+			end := bytes.Index(data[i+1:], []byte("?>"))
+			if end < 0 {
+				return nil, false, nil, errors.New("dash: unclosed processing instruction")
+			}
+			pos = i + 1 + end + 2
+			continue
+		case '!':
+			rest := data[i+1:]
+			switch {
+			case bytes.HasPrefix(rest, []byte("--")):
+				end := bytes.Index(rest[2:], []byte("-->"))
+				if end < 0 {
+					return nil, false, nil, errors.New("dash: unclosed comment")
 				}
-			}
-			if t.Name.Local == "BaseURL" || t.Name.Local == "Location" {
-				text, textStart = t.Name.Local, end
-			}
-			if hasDASHURLAttr(data[start:end]) {
-				raw := string(data[start:end])
-				if dashURLAttrs.MatchString(raw) {
-					replaced := dashURLAttrs.ReplaceAllStringFunc(raw, func(m string) string {
-						sub := dashURLAttrs.FindStringSubmatch(m)
-						q := sub[2][:1]
-						return sub[1] + q + mapRawRef(base, sub[2][1:len(sub[2])-1]) + q
-					})
-					if replaced != raw {
-						edits = append(edits, edit{start, end, replaced})
+				pos = i + 1 + 2 + end + 3
+			case bytes.HasPrefix(rest, []byte("[CDATA[")):
+				end := bytes.Index(rest[7:], []byte("]]>"))
+				if end < 0 {
+					return nil, false, nil, errors.New("dash: unclosed CDATA")
+				}
+				pos = i + 1 + 7 + end + 3
+			default:
+				// DOCTYPE or other declaration.
+				depth := 0
+				j := i + 1
+				for j < n {
+					c := data[j]
+					if c == '"' || c == '\'' {
+						q := c
+						j++
+						for j < n && data[j] != q {
+							j++
+						}
+						if j >= n {
+							return nil, false, nil, errors.New("dash: unclosed quote in declaration")
+						}
+					} else if c == '[' {
+						depth++
+					} else if c == ']' && depth > 0 {
+						depth--
+					} else if c == '>' && depth == 0 {
+						break
 					}
+					j++
 				}
+				if j >= n {
+					return nil, false, nil, errors.New("dash: unclosed declaration")
+				}
+				pos = j + 1
 			}
-			bases = append(bases, base)
-			open = append(open, open[len(open)-1].child(t))
-			if t.Name.Local == "SegmentTemplate" || t.Name.Local == "SegmentList" {
-				open[len(open)-2].segmented = true
-			} else if t.Name.Local == "SegmentBase" {
-				open[len(open)-2].index = open[len(open)-1].index
+			continue
+		case '/':
+			// End element.
+			nameStart := i + 1
+			j := nameStart
+			for j < n && !isXMLSpace(data[j]) && data[j] != '>' {
+				j++
 			}
-		case xml.EndElement:
+			nameEnd := j
+			for j < n && data[j] != '>' {
+				j++
+			}
+			if j >= n {
+				return nil, false, nil, errors.New("dash: unclosed end tag")
+			}
+			pos = j + 1
 			if len(bases) <= 1 {
 				return nil, false, nil, errors.New("dash: unexpected end element")
 			}
-			if t.Name.Local == text && textStart >= 0 {
-				raw := strings.TrimSpace(string(data[textStart:start]))
+			local := xmlLocalName(data[nameStart:nameEnd])
+			if textStart >= 0 && string(local) == text {
+				raw := strings.TrimSpace(string(data[textStart:tagStart]))
 				ref := html.UnescapeString(raw)
 				var abs string
 				if text == "BaseURL" {
@@ -798,18 +982,177 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, files []dashF
 				} else {
 					abs = resolveURL(from, ref)
 				}
-				var esc strings.Builder
-				xml.EscapeText(&esc, []byte(mapURL(abs)))
-				edits = append(edits, edit{textStart, start, esc.String()})
+				edits = append(edits, edit{textStart, int64(tagStart), xmlEscapeToString(mapURL(abs))})
 				text, textStart = "", -1
 			}
-			if e := open[len(open)-1]; t.Name.Local == "Representation" && !e.segmented && e.kind != "" && e.url != "" && end > start {
-				files = append(files, dashFile{at: start, url: e.url, kind: e.kind, indexEnd: e.index})
+			if e := open[len(open)-1]; string(local) == "Representation" && !e.segmented && e.kind != "" && e.url != "" {
+				files = append(files, dashFile{at: int64(tagStart), url: e.url, kind: e.kind, indexEnd: e.index})
 			}
 			bases = bases[:len(bases)-1]
 			open = open[:len(open)-1]
+			continue
 		}
+
+		// Start element or self-closing element.
+		nameStart := i
+		for i < n && !isXMLSpace(data[i]) && data[i] != '>' && data[i] != '/' {
+			i++
+		}
+		nameEnd := i
+		local := xmlLocalName(data[nameStart:nameEnd])
+
+		// Fast path for SegmentTimeline's <S t="..." d="..."/> entries.
+		if len(local) == 1 && local[0] == 'S' {
+			j := nameEnd
+			for j < n && data[j] != '>' {
+				if data[j] == '"' || data[j] == '\'' {
+					q := data[j]
+					j++
+					for j < n && data[j] != q {
+						j++
+					}
+					if j >= n {
+						return nil, false, nil, errors.New("dash: unclosed attribute quote")
+					}
+				}
+				j++
+			}
+			if j >= n {
+				return nil, false, nil, errors.New("dash: unclosed start tag")
+			}
+			if data[j-1] == '/' {
+				pos = j + 1
+				continue
+			}
+		}
+
+		// Scan the tag's attributes and find its closing '>'.
+		base := bases[len(bases)-1]
+		child := open[len(open)-1]
+		child.url = ""
+		isMPD := string(local) == "MPD"
+		var tagBuf []byte
+		tagCopied := tagStart
+		j := nameEnd
+		for j < n {
+			for j < n && isXMLSpace(data[j]) {
+				j++
+			}
+			if j >= n {
+				return nil, false, nil, errors.New("dash: unclosed start tag")
+			}
+			if data[j] == '>' || data[j] == '/' {
+				break
+			}
+			attrStart := j
+			for j < n && !isXMLSpace(data[j]) && data[j] != '=' && data[j] != '>' && data[j] != '/' {
+				j++
+			}
+			attrLocal := xmlLocalName(data[attrStart:j])
+			for j < n && isXMLSpace(data[j]) {
+				j++
+			}
+			if j >= n || data[j] != '=' {
+				continue
+			}
+			j++ // skip '='
+			for j < n && isXMLSpace(data[j]) {
+				j++
+			}
+			if j >= n || (data[j] != '"' && data[j] != '\'') {
+				return nil, false, nil, errors.New("dash: malformed attribute value")
+			}
+			q := data[j]
+			valStart := j + 1
+			j = valStart
+			for j < n && data[j] != q {
+				j++
+			}
+			if j >= n {
+				return nil, false, nil, errors.New("dash: unclosed attribute quote")
+			}
+			valEnd := j
+			val := data[valStart:valEnd]
+			j++ // skip closing quote
+
+			switch string(attrLocal) {
+			case "type":
+				if isMPD && string(val) == "dynamic" {
+					live = true
+				}
+			case "contentType", "mimeType":
+				switch {
+				case containsFoldASCIIBytes(val, "video"):
+					child.kind = "video"
+				case containsFoldASCIIBytes(val, "audio"):
+					child.kind = "audio"
+				case containsFoldASCIIBytes(val, "text"):
+					child.kind = "text"
+				}
+			case "indexRange":
+				if dash := bytes.IndexByte(val, '-'); dash >= 0 {
+					if idx, perr := strconv.ParseInt(strings.TrimSpace(string(val[dash+1:])), 10, 64); perr == nil && idx > 0 {
+						child.index = idx + 1
+					}
+				}
+			case "media", "initialization", "index", "sourceURL":
+				if len(val) > 0 && (val[0] == '/' || val[0] == 'h' || val[0] == 'H') {
+					rawVal := string(val)
+					if mapped := mapRawRef(base, rawVal); mapped != rawVal {
+						tagBuf = append(tagBuf, data[tagCopied:valStart]...)
+						tagBuf = append(tagBuf, mapped...)
+						tagCopied = valEnd
+					}
+				}
+			}
+		}
+		selfClosing := false
+		if j < n && data[j] == '/' {
+			selfClosing = true
+			j++
+		}
+		if j >= n || data[j] != '>' {
+			return nil, false, nil, errors.New("dash: unclosed start tag")
+		}
+		tagEnd := j + 1
+		pos = tagEnd
+
+		if tagBuf != nil {
+			tagBuf = append(tagBuf, data[tagCopied:tagEnd]...)
+			edits = append(edits, edit{int64(tagStart), int64(tagEnd), string(tagBuf)})
+		}
+
+		if selfClosing {
+			switch string(local) {
+			case "SegmentTemplate", "SegmentList":
+				open[len(open)-1].segmented = true
+			case "SegmentBase":
+				open[len(open)-1].index = child.index
+			case "BaseURL":
+				abs := resolveURL(bases[len(bases)-1], "")
+				bases[len(bases)-1] = abs
+				if parent := &open[len(open)-1]; parent.url == "" {
+					parent.url = abs
+				}
+			}
+			continue
+		}
+
+		switch string(local) {
+		case "BaseURL", "Location":
+			text, textStart = string(local), int64(tagEnd)
+		case "SegmentTemplate", "SegmentList":
+			open[len(open)-1].segmented = true
+		case "SegmentBase":
+			open[len(open)-1].index = child.index
+		}
+		bases = append(bases, base)
+		open = append(open, child)
 	}
+	if len(bases) != 1 {
+		return nil, false, nil, errors.New("dash: unexpected EOF")
+	}
+
 	var b bytes.Buffer
 	b.Grow(len(data) + 256)
 	var at int64
@@ -837,31 +1180,6 @@ type dashElement struct {
 	index     int64  // the end of SegmentBase's indexRange, 0 for none
 	kind      string // "video", "audio" or "text", as the demuxer tells
 	url       string // the element's own first BaseURL
-}
-
-// child is t's element within e.
-func (e dashElement) child(t xml.StartElement) dashElement {
-	e.url = ""
-	for _, a := range t.Attr {
-		switch a.Name.Local {
-		case "contentType", "mimeType":
-			switch {
-			case containsFoldASCII(a.Value, "video"):
-				e.kind = "video"
-			case containsFoldASCII(a.Value, "audio"):
-				e.kind = "audio"
-			case containsFoldASCII(a.Value, "text"):
-				e.kind = "text"
-			}
-		case "indexRange":
-			if _, last, ok := strings.Cut(a.Value, "-"); ok {
-				if n, err := strconv.ParseInt(strings.TrimSpace(last), 10, 64); err == nil && n > 0 {
-					e.index = n + 1
-				}
-			}
-		}
-	}
-	return e
 }
 
 // mapRawRef maps an attribute's raw value when it is absolute or

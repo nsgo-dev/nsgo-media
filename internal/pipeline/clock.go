@@ -118,9 +118,10 @@ type audioRing struct {
 	closed  bool
 
 	// An IEC 61937 stream's: bursts play whole, gaps are pause bursts.
-	iec   *audioout.IEC
-	pause []byte // a pause burst
-	burst chunk  // the burst being sent
+	iec       *audioout.IEC
+	pause     []byte // a pause burst
+	pauseTile []byte // repeated pause bursts for fast silent-fill copies
+	burst     chunk  // the burst being sent
 }
 
 func newAudioRing(gen uint64) *audioRing {
@@ -212,9 +213,14 @@ func (r *audioRing) reset(rate, ch int, f *audioout.IEC) {
 	r.mu.Lock()
 	r.rate, r.ch = rate, ch
 	r.capacity = rate * 3 / 10
-	r.iec, r.pause, r.burst = f, nil, chunk{}
+	r.iec, r.pause, r.pauseTile, r.burst = f, nil, nil, chunk{}
 	if f != nil {
 		r.pause = pauseUnit(f)
+		step := 64 * len(r.pause)
+		r.pauseTile = make([]byte, step+len(r.pause))
+		for off := 0; off < len(r.pauseTile); off += len(r.pause) {
+			copy(r.pauseTile[off:], r.pause)
+		}
 	}
 	r.clearChunksLocked()
 	r.written, r.last = 0, 0
@@ -493,9 +499,10 @@ func (r *audioRing) fillIEC(dst []byte) {
 		out := dst[i*fb : (i+n)*fb]
 		if b.silent {
 			off := (b.off * fb) % len(r.pause)
+			step := len(r.pauseTile) - len(r.pause)
+			tile := r.pauseTile[off : off+step]
 			for pos := 0; pos < len(out); {
-				pos += copy(out[pos:], r.pause[off:])
-				off = 0
+				pos += copy(out[pos:], tile)
 			}
 		} else {
 			copy(out, b.data[b.off*fb:])

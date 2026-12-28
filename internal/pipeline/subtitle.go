@@ -249,7 +249,17 @@ func (s *cueStore) atInto(track int, t time.Duration, rot int, dst []Cue) []Cue 
 	cues := s.tracks[track]
 	start := 0
 	if md := s.maxDur[track]; md > 0 && md < openEnd && t > md {
-		start, _ = slices.BinarySearchFunc(cues, t-md, func(a Cue, target time.Duration) int { return compareDur(a.Start, target) })
+		target := t - md
+		lo, hi := 0, len(cues)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if cues[mid].Start < target {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		start = lo
 	}
 	for _, c := range cues[start:] {
 		if c.Start > t {
@@ -407,20 +417,132 @@ func stripHTMLTags(s string) string {
 }
 
 func plainASS(s string) string {
-	s = stripASSTags(s)
-	if strings.IndexByte(s, '\\') >= 0 {
-		s = assReplacer.Replace(s)
+	if strings.IndexByte(s, '{') < 0 && strings.IndexByte(s, '\\') < 0 {
+		return strings.TrimSpace(s)
 	}
-	return strings.TrimSpace(s)
+	var b strings.Builder
+	b.Grow(len(s))
+	n := len(s)
+	pendingBS := false
+	for i := 0; i < n; {
+		c := s[i]
+		if c == '{' {
+			if end := strings.IndexByte(s[i+1:], '}'); end >= 0 {
+				i += end + 2
+				continue
+			}
+		}
+		if pendingBS {
+			pendingBS = false
+			switch c {
+			case 'N', 'n':
+				b.WriteByte('\n')
+				i++
+				continue
+			case 'h':
+				b.WriteByte(' ')
+				i++
+				continue
+			default:
+				b.WriteByte('\\')
+			}
+		}
+		if c == '\\' {
+			pendingBS = true
+			i++
+			continue
+		}
+		start := i
+		i++
+		for i < n && s[i] != '{' && s[i] != '\\' {
+			i++
+		}
+		b.WriteString(s[start:i])
+	}
+	if pendingBS {
+		b.WriteByte('\\')
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // plainMarkup drops SRT's and WebVTT's markup, such as <i> and <c.red>.
 func plainMarkup(s string) string {
-	s = stripHTMLTags(s)
-	if strings.IndexByte(s, '&') >= 0 {
-		s = markupReplacer.Replace(s)
+	hasLT := strings.IndexByte(s, '<') >= 0
+	hasAmp := strings.IndexByte(s, '&') >= 0
+	if !hasLT && !hasAmp {
+		return strings.TrimSpace(s)
 	}
-	return strings.TrimSpace(s)
+	var b strings.Builder
+	n := len(s)
+	copied := 0
+	for i := 0; i < n; {
+		c := s[i]
+		if c == '<' {
+			j := i + 1
+			if j < n && s[j] == '/' {
+				j++
+			}
+			if j < n && ((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z')) {
+				if end := strings.IndexByte(s[j+1:], '>'); end >= 0 {
+					if copied == 0 && b.Cap() == 0 {
+						b.Grow(n)
+					}
+					b.WriteString(s[copied:i])
+					i = j + 1 + end + 1
+					copied = i
+					continue
+				}
+			}
+			i++
+			continue
+		}
+		if c == '&' {
+			// Rare case: an HTML tag embedded inside an entity token (e.g. "&a<i>mp;").
+			if hasLT && strings.IndexByte(s[i+1:min(i+6, n)], '<') >= 0 {
+				return strings.TrimSpace(markupReplacer.Replace(stripHTMLTags(s)))
+			}
+			var rep string
+			var adv int
+			rest := s[i+1:]
+			switch {
+			case strings.HasPrefix(rest, "amp;"):
+				rep, adv = "&", 5
+			case strings.HasPrefix(rest, "lt;"):
+				rep, adv = "<", 4
+			case strings.HasPrefix(rest, "gt;"):
+				rep, adv = ">", 4
+			case strings.HasPrefix(rest, "nbsp;"):
+				rep, adv = " ", 6
+			case strings.HasPrefix(rest, "lrm;"):
+				rep, adv = "", 5
+			case strings.HasPrefix(rest, "rlm;"):
+				rep, adv = "", 5
+			}
+			if adv > 0 {
+				if copied == 0 && b.Cap() == 0 {
+					b.Grow(n)
+				}
+				b.WriteString(s[copied:i])
+				if rep != "" {
+					b.WriteString(rep)
+				}
+				i += adv
+				copied = i
+				continue
+			}
+			i++
+			continue
+		}
+		i++
+		for i < n && s[i] != '<' && s[i] != '&' {
+			i++
+		}
+	}
+	if copied == 0 {
+		return strings.TrimSpace(s)
+	}
+	b.WriteString(s[copied:])
+	return strings.TrimSpace(b.String())
 }
 
 // ParseSubtitleFile reads an SRT, WebVTT or ASS/SSA file into cues, by its
@@ -468,10 +590,29 @@ func decodeText(data []byte) string {
 }
 
 func normalizeNewlines(s string) string {
-	if strings.IndexByte(s, '\r') < 0 {
+	i := strings.IndexByte(s, '\r')
+	if i < 0 {
 		return s
 	}
-	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+	var b strings.Builder
+	b.Grow(len(s))
+	pos := 0
+	for {
+		b.WriteString(s[pos:i])
+		b.WriteByte('\n')
+		if i+1 < len(s) && s[i+1] == '\n' {
+			pos = i + 2
+		} else {
+			pos = i + 1
+		}
+		next := strings.IndexByte(s[pos:], '\r')
+		if next < 0 {
+			break
+		}
+		i = pos + next
+	}
+	b.WriteString(s[pos:])
+	return b.String()
 }
 
 func isASCIISpace(c byte) bool {
@@ -576,8 +717,116 @@ func parseUintASCII(s string) (int64, bool) {
 	return v, true
 }
 
+// scanClockDuration matches `(?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3}` at the start
+// of s and computes its duration in a single pass.
+func scanClockDuration(s string) (d time.Duration, adv int, ok bool) {
+	n := len(s)
+	i := 0
+	var v1 int64
+	d1Start := i
+	for i < n && s[i] >= '0' && s[i] <= '9' {
+		v1 = v1*10 + int64(s[i]-'0')
+		i++
+	}
+	d1 := i - d1Start
+	if d1 == 0 || i >= n || s[i] != ':' {
+		return 0, 0, false
+	}
+	i++ // skip ':'
+
+	var v2 int64
+	d2Start := i
+	for i < n && s[i] >= '0' && s[i] <= '9' {
+		v2 = v2*10 + int64(s[i]-'0')
+		i++
+	}
+	d2 := i - d2Start
+	var h, m, sec int64
+	if i < n && s[i] == ':' {
+		if d2 < 1 || d2 > 2 {
+			return 0, 0, false
+		}
+		i++ // skip second ':'
+		if i+2 > n || s[i] < '0' || s[i] > '9' || s[i+1] < '0' || s[i+1] > '9' {
+			return 0, 0, false
+		}
+		h, m, sec = v1, v2, int64(s[i]-'0')*10+int64(s[i+1]-'0')
+		i += 2
+	} else {
+		if d1 > 2 || d2 != 2 {
+			return 0, 0, false
+		}
+		m, sec = v1, v2
+	}
+	if i >= n || (s[i] != '.' && s[i] != ',') {
+		return 0, 0, false
+	}
+	i++ // skip '.' or ','
+	var frac int64
+	fracStart := i
+	for i < n && i-fracStart < 3 && s[i] >= '0' && s[i] <= '9' {
+		frac = frac*10 + int64(s[i]-'0')
+		i++
+	}
+	fracLen := i - fracStart
+	if fracLen == 0 {
+		return 0, 0, false
+	}
+	if d1 > 9 {
+		dur, err := parseClockSlow(s[:i])
+		if err != nil {
+			return 0, 0, false
+		}
+		return dur, i, true
+	}
+	var nanos int64
+	switch fracLen {
+	case 1:
+		nanos = frac * 100_000_000
+	case 2:
+		nanos = frac * 10_000_000
+	case 3:
+		nanos = frac * 1_000_000
+	}
+	return time.Duration(h)*time.Hour + time.Duration(m)*time.Minute + time.Duration(sec)*time.Second + time.Duration(nanos), i, true
+}
+
+// parseTimingLineDurations parses SRT/WebVTT timing lines directly to durations.
+func parseTimingLineDurations(l string) (start, end time.Duration, ok bool) {
+	if strings.Index(l, "-->") < 0 {
+		return 0, 0, false
+	}
+	i := 0
+	for i < len(l) && isASCIISpace(l[i]) {
+		i++
+	}
+	d1, adv, ok := scanClockDuration(l[i:])
+	if !ok {
+		return 0, 0, false
+	}
+	i += adv
+	for i < len(l) && isASCIISpace(l[i]) {
+		i++
+	}
+	if !strings.HasPrefix(l[i:], "-->") {
+		return 0, 0, false
+	}
+	i += 3
+	for i < len(l) && isASCIISpace(l[i]) {
+		i++
+	}
+	d2, _, ok := scanClockDuration(l[i:])
+	if !ok {
+		return 0, 0, false
+	}
+	return d1, d2, true
+}
+
 // parseClock reads [h:]mm:ss.fff or ,fff.
 func parseClock(s string) (time.Duration, error) {
+	if d, adv, ok := scanClockDuration(s); ok && adv == len(s) {
+		return d, nil
+	}
 	c1 := strings.IndexByte(s, ':')
 	if c1 < 0 {
 		return 0, errors.New("subtitles: bad time " + strings.ReplaceAll(s, ",", "."))
@@ -672,7 +921,7 @@ func parseClockSlow(s string) (time.Duration, error) {
 // parseBlocks reads SRT's and WebVTT's blank-line separated blocks, each
 // with a timing line followed by its text.
 func parseBlocks(text string) ([]Cue, error) {
-	var cues []Cue
+	cues := make([]Cue, 0, min(len(text)/64+1, 16384))
 	sorted := true
 	var prevStart time.Duration
 	for rest, more := text, true; more; {
@@ -690,15 +939,10 @@ func parseBlocks(text string) ([]Cue, error) {
 			} else {
 				l, after = cur, ""
 			}
-			t1, t2, ok := parseTimingLine(l)
+			start, end, ok := parseTimingLineDurations(l)
 			if !ok {
 				cur = after
 				continue
-			}
-			start, err1 := parseClock(t1)
-			end, err2 := parseClock(t2)
-			if err1 != nil || err2 != nil {
-				break
 			}
 			if len(cues) > 0 && start < prevStart {
 				sorted = false
@@ -750,39 +994,82 @@ func parseASS(text string) ([]Cue, error) {
 		if !inEvents {
 			continue
 		}
-		key, val, ok := strings.Cut(l, ":")
-		if !ok {
-			continue
-		}
-		key = strings.TrimSpace(key)
-		switch {
-		case strings.EqualFold(key, "format"):
-			numFields, startCol, endCol, textCol = 0, -1, -1, -1
-			for fv, fmore := val, true; fmore; {
-				var f string
-				if ci := strings.IndexByte(fv, ','); ci >= 0 {
-					f, fv = fv[:ci], fv[ci+1:]
-				} else {
-					f, fmore = fv, false
-				}
-				f = strings.TrimSpace(f)
-				switch {
-				case strings.EqualFold(f, "start"):
-					startCol = numFields
-				case strings.EqualFold(f, "end"):
-					endCol = numFields
-				case strings.EqualFold(f, "text"):
-					textCol = numFields
-				}
-				numFields++
-			}
-		case strings.EqualFold(key, "dialogue"):
-			if numFields <= 0 {
+		// Fast path for standard "Dialogue:" lines.
+		var val string
+		isDialogue := false
+		if strings.HasPrefix(l, "Dialogue:") {
+			val = l[len("Dialogue:"):]
+			isDialogue = true
+		} else {
+			key, v, ok := strings.Cut(l, ":")
+			if !ok {
 				continue
 			}
-			s := strings.TrimSpace(val)
-			var startStr, endStr, textStr string
-			valid := true
+			key = strings.TrimSpace(key)
+			if strings.EqualFold(key, "format") {
+				numFields, startCol, endCol, textCol = 0, -1, -1, -1
+				for fv, fmore := v, true; fmore; {
+					var f string
+					if ci := strings.IndexByte(fv, ','); ci >= 0 {
+						f, fv = fv[:ci], fv[ci+1:]
+					} else {
+						f, fmore = fv, false
+					}
+					f = strings.TrimSpace(f)
+					switch {
+					case strings.EqualFold(f, "start"):
+						startCol = numFields
+					case strings.EqualFold(f, "end"):
+						endCol = numFields
+					case strings.EqualFold(f, "text"):
+						textCol = numFields
+					}
+					numFields++
+				}
+				continue
+			}
+			if !strings.EqualFold(key, "dialogue") {
+				continue
+			}
+			val = v
+			isDialogue = true
+		}
+		if !isDialogue || numFields <= 0 {
+			continue
+		}
+		if cues == nil {
+			cues = make([]Cue, 0, min(len(rest)/80+16, 16384))
+		}
+		s := strings.TrimSpace(val)
+		var startStr, endStr, textStr string
+		valid := true
+		if numFields == 10 && startCol == 1 && endCol == 2 && textCol == 9 {
+			// Fast path for the standard 10-column ASS Dialogue layout.
+			c0 := strings.IndexByte(s, ',')
+			if c0 < 0 {
+				continue
+			}
+			s = s[c0+1:]
+			c1 := strings.IndexByte(s, ',')
+			if c1 < 0 {
+				continue
+			}
+			startStr, s = s[:c1], s[c1+1:]
+			c2 := strings.IndexByte(s, ',')
+			if c2 < 0 {
+				continue
+			}
+			endStr, s = s[:c2], s[c2+1:]
+			for range 6 {
+				ci := strings.IndexByte(s, ',')
+				if ci < 0 {
+					valid = false
+					break
+				}
+				s = s[ci+1:]
+			}
+			textStr = s
+		} else {
 			for i := range numFields {
 				var part string
 				if i < numFields-1 {
@@ -804,27 +1091,27 @@ func parseASS(text string) ([]Cue, error) {
 					textStr = part
 				}
 			}
-			if !valid {
-				continue
+		}
+		if !valid {
+			continue
+		}
+		var c Cue
+		var err error
+		if startCol >= 0 {
+			c.Start, err = parseClock(strings.TrimSpace(startStr))
+		}
+		if err == nil && endCol >= 0 {
+			c.End, err = parseClock(strings.TrimSpace(endStr))
+		}
+		if err == nil && textCol >= 0 {
+			c.Text = plainASS(textStr)
+		}
+		if err == nil && c.Text != "" {
+			if len(cues) > 0 && c.Start < prevStart {
+				sorted = false
 			}
-			var c Cue
-			var err error
-			if startCol >= 0 {
-				c.Start, err = parseClock(strings.TrimSpace(startStr))
-			}
-			if err == nil && endCol >= 0 {
-				c.End, err = parseClock(strings.TrimSpace(endStr))
-			}
-			if err == nil && textCol >= 0 {
-				c.Text = plainASS(textStr)
-			}
-			if err == nil && c.Text != "" {
-				if len(cues) > 0 && c.Start < prevStart {
-					sorted = false
-				}
-				prevStart = c.Start
-				cues = append(cues, c)
-			}
+			prevStart = c.Start
+			cues = append(cues, c)
 		}
 	}
 	if cues == nil && !strings.Contains(text, "[Events]") {

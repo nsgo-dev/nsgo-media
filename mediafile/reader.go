@@ -799,79 +799,94 @@ func rotate(dst, src []byte, w, h, deg int) {
 	n := w * h
 	d := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(dst))), n)
 	s := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(src))), n)
+	const tileX = 32
 	switch deg {
 	case 90: // dst is h×w; src (x, y) goes to (h-1-y, x)
-		y := 0
-		for ; y+7 < h; y += 8 {
-			s0 := s[y*w : y*w+w]
-			s1 := s[(y+1)*w : (y+1)*w+w]
-			s2 := s[(y+2)*w : (y+2)*w+w]
-			s3 := s[(y+3)*w : (y+3)*w+w]
-			s4 := s[(y+4)*w : (y+4)*w+w]
-			s5 := s[(y+5)*w : (y+5)*w+w]
-			s6 := s[(y+6)*w : (y+6)*w+w]
-			s7 := s[(y+7)*w : (y+7)*w+w]
-			_ = s7[w-1]
-			base := h - y - 8
-			for x := range w {
-				drow := d[x*h+base : x*h+base+8]
-				drow[7] = s0[x]
-				drow[6] = s1[x]
-				drow[5] = s2[x]
-				drow[4] = s3[x]
-				drow[3] = s4[x]
-				drow[2] = s5[x]
-				drow[1] = s6[x]
-				drow[0] = s7[x]
+		h8 := h &^ 7
+		for x0 := 0; x0 < w; x0 += tileX {
+			xEnd := min(x0+tileX, w)
+			tw := xEnd - x0
+			for y := h - 1; y >= h8; y-- {
+				row := s[y*w+x0 : y*w+xEnd]
+				dy := h - 1 - y
+				for dx, v := range row {
+					d[(x0+dx)*h+dy] = v
+				}
 			}
-		}
-		for ; y < h; y++ {
-			row := s[y*w : (y+1)*w]
-			dy := h - 1 - y
-			for x, v := range row {
-				d[x*h+dy] = v
+			for y := h8 - 8; y >= 0; y -= 8 {
+				s0 := s[y*w+x0 : y*w+xEnd]
+				s1 := s[(y+1)*w+x0 : (y+1)*w+xEnd]
+				s2 := s[(y+2)*w+x0 : (y+2)*w+xEnd]
+				s3 := s[(y+3)*w+x0 : (y+3)*w+xEnd]
+				s4 := s[(y+4)*w+x0 : (y+4)*w+xEnd]
+				s5 := s[(y+5)*w+x0 : (y+5)*w+xEnd]
+				s6 := s[(y+6)*w+x0 : (y+6)*w+xEnd]
+				s7 := s[(y+7)*w+x0 : (y+7)*w+xEnd]
+				_ = s7[tw-1]
+				base := h - y - 8
+				for dx := range tw {
+					drow := d[(x0+dx)*h+base : (x0+dx)*h+base+8]
+					drow[7] = s0[dx]
+					drow[6] = s1[dx]
+					drow[5] = s2[dx]
+					drow[4] = s3[dx]
+					drow[3] = s4[dx]
+					drow[2] = s5[dx]
+					drow[1] = s6[dx]
+					drow[0] = s7[dx]
+				}
 			}
 		}
 	case 180:
+		_ = d[n-1]
+		_ = s[n-1]
 		i := 0
-		for ; i+3 < n; i += 4 {
+		for ; i+7 < n; i += 8 {
 			j := n - 1 - i
 			d[j] = s[i]
 			d[j-1] = s[i+1]
 			d[j-2] = s[i+2]
 			d[j-3] = s[i+3]
+			d[j-4] = s[i+4]
+			d[j-5] = s[i+5]
+			d[j-6] = s[i+6]
+			d[j-7] = s[i+7]
 		}
 		for ; i < n; i++ {
 			d[n-1-i] = s[i]
 		}
 	case 270: // dst is h×w; src (x, y) goes to (y, w-1-x)
-		y := 0
-		for ; y+7 < h; y += 8 {
-			s0 := s[y*w : y*w+w]
-			s1 := s[(y+1)*w : (y+1)*w+w]
-			s2 := s[(y+2)*w : (y+2)*w+w]
-			s3 := s[(y+3)*w : (y+3)*w+w]
-			s4 := s[(y+4)*w : (y+4)*w+w]
-			s5 := s[(y+5)*w : (y+5)*w+w]
-			s6 := s[(y+6)*w : (y+6)*w+w]
-			s7 := s[(y+7)*w : (y+7)*w+w]
-			_ = s7[w-1]
-			for x := range w {
-				drow := d[(w-1-x)*h+y : (w-1-x)*h+y+8]
-				drow[0] = s0[x]
-				drow[1] = s1[x]
-				drow[2] = s2[x]
-				drow[3] = s3[x]
-				drow[4] = s4[x]
-				drow[5] = s5[x]
-				drow[6] = s6[x]
-				drow[7] = s7[x]
+		h8 := h &^ 7
+		for x0 := 0; x0 < w; x0 += tileX {
+			xEnd := min(x0+tileX, w)
+			tw := xEnd - x0
+			for y := 0; y < h8; y += 8 {
+				s0 := s[y*w+x0 : y*w+xEnd]
+				s1 := s[(y+1)*w+x0 : (y+1)*w+xEnd]
+				s2 := s[(y+2)*w+x0 : (y+2)*w+xEnd]
+				s3 := s[(y+3)*w+x0 : (y+3)*w+xEnd]
+				s4 := s[(y+4)*w+x0 : (y+4)*w+xEnd]
+				s5 := s[(y+5)*w+x0 : (y+5)*w+xEnd]
+				s6 := s[(y+6)*w+x0 : (y+6)*w+xEnd]
+				s7 := s[(y+7)*w+x0 : (y+7)*w+xEnd]
+				_ = s7[tw-1]
+				for dx := range tw {
+					drow := d[(w-1-(x0+dx))*h+y : (w-1-(x0+dx))*h+y+8]
+					drow[0] = s0[dx]
+					drow[1] = s1[dx]
+					drow[2] = s2[dx]
+					drow[3] = s3[dx]
+					drow[4] = s4[dx]
+					drow[5] = s5[dx]
+					drow[6] = s6[dx]
+					drow[7] = s7[dx]
+				}
 			}
-		}
-		for ; y < h; y++ {
-			row := s[y*w : (y+1)*w]
-			for x, v := range row {
-				d[(w-1-x)*h+y] = v
+			for y := h8; y < h; y++ {
+				row := s[y*w+x0 : y*w+xEnd]
+				for dx, v := range row {
+					d[(w-1-(x0+dx))*h+y] = v
+				}
 			}
 		}
 	}

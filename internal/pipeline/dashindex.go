@@ -203,28 +203,51 @@ func alignSegments(xs []*indexedFile) {
 	end := xs[0].end
 	for i, x := range xs {
 		end = max(end, x.end)
+		segs := x.segments
+		nSegs := len(segs)
+		k := 0
 		shared := starts[:0]
 		for j, at := range starts {
-			s := x.segments[x.nearest(at)].start
-			switch {
-			case j == 0:
-				s = x.segments[0].start
-			case i == 0 && at-shared[len(shared)-1] < minSegment, (s - at).Abs() > startDrift:
-				continue
+			var s time.Duration
+			if j == 0 {
+				s = segs[0].start
+			} else {
+				for k < nSegs && segs[k].start < at {
+					k++
+				}
+				idx := k
+				if idx == nSegs || idx > 0 && at-segs[idx-1].start < segs[idx].start-at {
+					idx--
+				}
+				s = segs[idx].start
+				if i == 0 && at-shared[len(shared)-1] < minSegment || (s-at).Abs() > startDrift {
+					continue
+				}
 			}
 			shared = append(shared, max(at, s))
 		}
 		starts = shared
 	}
 	for _, x := range xs {
+		segs := x.segments
+		nSegs := len(segs)
+		lastEnd := segs[nSegs-1].end
 		joined := make([]fileSegment, 0, len(starts))
+		k := 0
 		for j, at := range starts {
-			s := x.segments[0]
+			s := segs[0]
 			if j > 0 {
-				s = x.segments[x.nearest(at)]
+				for k < nSegs && segs[k].start < at {
+					k++
+				}
+				idx := k
+				if idx == nSegs || idx > 0 && at-segs[idx-1].start < segs[idx].start-at {
+					idx--
+				}
+				s = segs[idx]
 				joined[j-1].end = s.off
 			}
-			joined = append(joined, fileSegment{s.off, x.segments[len(x.segments)-1].end, at})
+			joined = append(joined, fileSegment{s.off, lastEnd, at})
 		}
 		x.segments, x.end = joined, end
 	}
@@ -307,19 +330,42 @@ func parseSidx(b []byte, end int64) *indexedFile {
 	if scale == 0 || at > 1<<62 || first > 1<<62 || n == 0 || len(b) < 12*n {
 		return nil
 	}
+	b = b[:12*n]
 	x.segments = make([]fileSegment, 0, n)
+	scale64 := uint64(scale)
+	exactMul := uint64(time.Second)%scale64 == 0
+	mul := uint64(time.Second) / scale64
+	maxAt := ((uint64(1) << 31) + 1) * scale64
+	var curDur time.Duration
+	if exactMul && at < maxAt {
+		curDur = time.Duration(at * mul)
+	} else {
+		curDur = ticks(at, scale)
+	}
+	if curDur < 0 {
+		return nil
+	}
 	off, keyed := end+int64(first), false
-	for i := range n {
-		size, duration, sap := binary.BigEndian.Uint32(b[12*i:]), binary.BigEndian.Uint32(b[12*i+4:]), binary.BigEndian.Uint32(b[12*i+8:])
+	for i := 0; i < len(b); i += 12 {
+		size := binary.BigEndian.Uint32(b[i:])
 		if size>>31 != 0 {
 			return nil
 		}
-		s := fileSegment{off, off + int64(size), ticks(at, scale)}
+		duration := binary.BigEndian.Uint32(b[i+4:])
+		sap := binary.BigEndian.Uint32(b[i+8:])
 		at += uint64(duration)
-		x.end = ticks(at, scale)
-		if s.start < 0 || x.end < 0 {
+		var nextDur time.Duration
+		if exactMul && at < maxAt {
+			nextDur = time.Duration(at * mul)
+		} else {
+			nextDur = ticks(at, scale)
+		}
+		if nextDur < 0 {
 			return nil
 		}
+		s := fileSegment{off, off + int64(size), curDur}
+		curDur = nextDur
+		x.end = nextDur
 		off = s.end
 		// Where the index tells the segments a keyframe starts, the
 		// others belong to the one before, so a seek finds its keyframe.
@@ -438,34 +484,88 @@ func parseWebMIndex(head []byte, size int64) (x *indexedFile, need int64) {
 
 // ebmlUint decodes a big-endian unsigned integer from an EBML element's data.
 func ebmlUint(data []byte) (v uint64) {
-	for _, b := range data {
-		v = v<<8 | uint64(b)
+	switch len(data) {
+	case 0:
+		return 0
+	case 1:
+		return uint64(data[0])
+	case 2:
+		return uint64(binary.BigEndian.Uint16(data))
+	case 3:
+		return uint64(data[0])<<16 | uint64(data[1])<<8 | uint64(data[2])
+	case 4:
+		return uint64(binary.BigEndian.Uint32(data))
+	case 8:
+		return binary.BigEndian.Uint64(data)
+	default:
+		for _, b := range data {
+			v = v<<8 | uint64(b)
+		}
+		return v
 	}
-	return v
 }
 
 // ebmlElement reads the header of the element at start: where its data
 // starts, -1 when b ends before, and ends, -1 when the size is unknown.
 func ebmlElement(b []byte, at int64) (id uint32, start, body, end int64) {
 	start = at
-	if at >= int64(len(b)) || b[at] == 0 {
+	nLen := int64(len(b))
+	if at >= nLen {
 		return 0, start, -1, -1
 	}
-	n := bits.LeadingZeros8(b[at]) + 1
-	if n > 4 || at+int64(n) > int64(len(b)) {
-		return 0, start, -1, -1
+	b0 := b[at]
+	if b0 >= 0x80 {
+		id = uint32(b0)
+		at++
+	} else if b0 >= 0x40 {
+		if at+2 > nLen {
+			return 0, start, -1, -1
+		}
+		id = uint32(b0)<<8 | uint32(b[at+1])
+		at += 2
+	} else {
+		if b0 == 0 {
+			return 0, start, -1, -1
+		}
+		n := bits.LeadingZeros8(b0) + 1
+		if n > 4 || at+int64(n) > nLen {
+			return 0, start, -1, -1
+		}
+		var v uint32
+		for i := range n {
+			v = v<<8 | uint32(b[at+int64(i)])
+		}
+		id = v
+		at += int64(n)
 	}
-	var v uint64
-	for i := range n {
-		v = v<<8 | uint64(b[at+int64(i)])
-	}
-	at += int64(n)
 
-	if at >= int64(len(b)) || b[at] == 0 {
+	if at >= nLen {
 		return 0, start, -1, -1
 	}
-	sn := bits.LeadingZeros8(b[at]) + 1
-	if sn > 8 || at+int64(sn) > int64(len(b)) {
+	s0 := b[at]
+	if s0 >= 0x80 {
+		at++
+		if s0 == 0xff {
+			return id, start, at, -1
+		}
+		return id, start, at, at + int64(s0&0x7f)
+	}
+	if s0 >= 0x40 {
+		if at+2 > nLen {
+			return 0, start, -1, -1
+		}
+		sz := int64(s0&0x3f)<<8 | int64(b[at+1])
+		at += 2
+		if sz == 0x3fff {
+			return id, start, at, -1
+		}
+		return id, start, at, at + sz
+	}
+	if s0 == 0 {
+		return 0, start, -1, -1
+	}
+	sn := bits.LeadingZeros8(s0) + 1
+	if sn > 8 || at+int64(sn) > nLen {
 		return 0, start, -1, -1
 	}
 	var size uint64
@@ -476,35 +576,40 @@ func ebmlElement(b []byte, at int64) (id uint32, start, body, end int64) {
 	mask := uint64(1)<<(7*sn) - 1
 	size &= mask
 	if size == mask {
-		return uint32(v), start, at, -1
+		return id, start, at, -1
 	}
-	return uint32(v), start, at, at + int64(size)
+	return id, start, at, at + int64(size)
 }
 
 // writeTemplate writes the SegmentTemplate that lists x, the i-th file.
 func (x *indexedFile) writeTemplate(b *bytes.Buffer, i int) {
 	b.Grow(160 + len(x.segments)*32)
-	var numBuf [32]byte
-	idxStr := strconv.AppendInt(numBuf[:0], int64(i), 10)
-	b.WriteString(`<SegmentTemplate timescale="1000000" startNumber="1" initialization="`)
-	b.WriteString(segmentPrefix)
-	b.Write(idxStr)
-	b.WriteString(`/init" media="`)
-	b.WriteString(segmentPrefix)
-	b.Write(idxStr)
-	b.WriteString(`/$Number$"><SegmentTimeline>`)
-	for j, s := range x.segments {
+	buf := b.AvailableBuffer()
+	var idxBuf [24]byte
+	idxStr := strconv.AppendInt(idxBuf[:0], int64(i), 10)
+	buf = append(buf, `<SegmentTemplate timescale="1000000" startNumber="1" initialization="`...)
+	buf = append(buf, segmentPrefix...)
+	buf = append(buf, idxStr...)
+	buf = append(buf, `/init" media="`...)
+	buf = append(buf, segmentPrefix...)
+	buf = append(buf, idxStr...)
+	buf = append(buf, `/$Number$"><SegmentTimeline>`...)
+	segs := x.segments
+	last := len(segs) - 1
+	for j, s := range segs {
 		end := x.end
-		if j+1 < len(x.segments) {
-			end = x.segments[j+1].start
+		if j < last {
+			end = segs[j+1].start
 		}
-		b.WriteString(`<S t="`)
-		b.Write(strconv.AppendInt(numBuf[:0], s.start.Microseconds(), 10))
-		b.WriteString(`" d="`)
-		b.Write(strconv.AppendInt(numBuf[:0], end.Microseconds()-s.start.Microseconds(), 10))
-		b.WriteString(`"/>`)
+		startUs := s.start.Microseconds()
+		buf = append(buf, `<S t="`...)
+		buf = strconv.AppendInt(buf, startUs, 10)
+		buf = append(buf, `" d="`...)
+		buf = strconv.AppendInt(buf, end.Microseconds()-startUs, 10)
+		buf = append(buf, `"/>`...)
 	}
-	b.WriteString("</SegmentTimeline></SegmentTemplate>")
+	buf = append(buf, "</SegmentTimeline></SegmentTemplate>"...)
+	b.Write(buf)
 }
 
 // openSegment opens what name, a path after segmentPrefix, stands for.
