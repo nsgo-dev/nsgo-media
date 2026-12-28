@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/ebitengine/purego v0.11.3
-	github.com/nsgo-dev/nsgo v0.7.0
+	github.com/nsgo-dev/nsgo v0.8.0
 	go.yaml.in/yaml/v3 v3.0.6
 )
 

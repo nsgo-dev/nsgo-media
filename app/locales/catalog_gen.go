@@ -481,35 +481,315 @@ var keyOfText = [numTexts]string{
 	"details",
 }
 
-// textsEn are the messages without arguments in en.
-var textsEn = i18n.NewTexts("NSGo PlayerOpen File…URLPaste a URLOpenBackThis file or URL cannot be played.PlayPausePositionMuteUnmuteVolumeSpeedAudioSubtitlesFull ScreenExit Full ScreenDismissQualityOpenHomeSearchMoreLoad MoreTry AgainSign InSign OutCancelThe plugin could not answer.The plugin answered something the app cannot show.The plugin took too long or used too much memory.PartsRelatedSettingsLanguageSystemSend Usage StatisticsPluginsInstall from Folder…Install from Zip…UseIt cannot connect to the network.InstallThe plugin cannot be installedRemoveIts settings and data are removed with it.Its settings and data are removed; its folder stays.The plugin cannot be removedOpen SettingsNothing hereIt can connect to:Use from Path…Drop a video hereAny file FFmpeg reads: MP4, MKV, WebM, MOV and more.Drop to playOr play a URLThis page has no videos yet.Clear SearchType what you are looking for, or paste a link to open it.KindAllVideosUploadersCollectionsNo resultsPlay from StartNext PartSubtitles and AudioOffGeneralAnonymous counts of pages and play time, never what you watch.Add PluginBuilt-inBuilt into NSGo PlayerNo networkCannot be loadedThis plugin cannot be loadedAccountSigned inNot signed inNetworkIt can connect to these hosts, and no others:It cannot reach any other host, your files or other plugins.It cannot reach your files or other plugins either.Remove Plugin…Installing…Waiting for you to scan…From GitHub…Install from GitHubType a repository as owner/repo, or paste its URL. NSGo Player installs the plugin zip of its latest release and offers its updates.Repositoryowner/repoContinueFinding the latest release…Type a repository as owner/repo, or its URL on GitHub.It has no release yet.Its latest release has no plugin zip.GitHub limits requests now. Try again later.GitHub could not be reached.What's newIt connects to the same hosts as before.It can now also connect to:UpdateApprove and UpdateUpdating…CloseUpdate…Check for UpdatesChecking for updates…Checked just nowAdd a plugin to browse more videosPlugins are published on GitHub. Type a repository to install its latest release.Install from GitHub…FollowingAllStatusNew EpisodesYou're not following anything yetNewNot startedEpisodesFollowUnfollowCould not followCould not unfollowCould not change the statusShow Time LeftPinnedKeep on TopStop Keeping on TopDanmakuShow DanmakuHide DanmakuDanmaku SettingsOpacityDisplay typesScrollTopBottomColorDisplay areaFullFont sizeSMLSlowFastContinue watchingDetails",
-	[]uint16{
-		11, 12, 3, 11, 4, 4, 34, 4, 5, 8, 4, 6, 6, 5, 5, 9,
-		11, 16, 7, 7, 4, 4, 6, 4, 9, 9, 7, 8, 6, 28, 50, 49,
-		5, 7, 8, 8, 6, 21, 7, 22, 19, 3, 33, 7, 30, 6, 42, 52,
-		28, 13, 12, 18, 16, 17, 52, 12, 13, 28, 12, 58, 4, 3, 6, 9,
-		11, 10, 15, 9, 19, 3, 7, 62, 10, 8, 22, 10, 16, 28, 7, 9,
-		13, 7, 45, 60, 51, 16, 13, 26, 14, 19, 132, 10, 10, 8, 29, 54,
-		22, 37, 44, 28, 10, 40, 27, 6, 18, 11, 5, 9, 17, 23, 16, 34,
-		81, 22, 9, 3, 6, 12, 33, 3, 11, 8, 6, 8, 16, 18, 27, 14,
-		6, 11, 19, 7, 12, 12, 16, 7, 13, 6, 3, 6, 5, 12, 4, 9,
-		1, 1, 1, 4, 4, 17, 7,
-	})
+// textsEn are the messages without arguments in en, one a line.
+var textsEn = i18n.NewTextLines(`
+NSGo Player
+Open File…
+URL
+Paste a URL
+Open
+Back
+This file or URL cannot be played.
+Play
+Pause
+Position
+Mute
+Unmute
+Volume
+Speed
+Audio
+Subtitles
+Full Screen
+Exit Full Screen
+Dismiss
+Quality
+Open
+Home
+Search
+More
+Load More
+Try Again
+Sign In
+Sign Out
+Cancel
+The plugin could not answer.
+The plugin answered something the app cannot show.
+The plugin took too long or used too much memory.
+Parts
+Related
+Settings
+Language
+System
+Send Usage Statistics
+Plugins
+Install from Folder…
+Install from Zip…
+Use
+It cannot connect to the network.
+Install
+The plugin cannot be installed
+Remove
+Its settings and data are removed with it.
+Its settings and data are removed; its folder stays.
+The plugin cannot be removed
+Open Settings
+Nothing here
+It can connect to:
+Use from Path…
+Drop a video here
+Any file FFmpeg reads: MP4, MKV, WebM, MOV and more.
+Drop to play
+Or play a URL
+This page has no videos yet.
+Clear Search
+Type what you are looking for, or paste a link to open it.
+Kind
+All
+Videos
+Uploaders
+Collections
+No results
+Play from Start
+Next Part
+Subtitles and Audio
+Off
+General
+Anonymous counts of pages and play time, never what you watch.
+Add Plugin
+Built-in
+Built into NSGo Player
+No network
+Cannot be loaded
+This plugin cannot be loaded
+Account
+Signed in
+Not signed in
+Network
+It can connect to these hosts, and no others:
+It cannot reach any other host, your files or other plugins.
+It cannot reach your files or other plugins either.
+Remove Plugin…
+Installing…
+Waiting for you to scan…
+From GitHub…
+Install from GitHub
+Type a repository as owner/repo, or paste its URL. NSGo Player installs the plugin zip of its latest release and offers its updates.
+Repository
+owner/repo
+Continue
+Finding the latest release…
+Type a repository as owner/repo, or its URL on GitHub.
+It has no release yet.
+Its latest release has no plugin zip.
+GitHub limits requests now. Try again later.
+GitHub could not be reached.
+What's new
+It connects to the same hosts as before.
+It can now also connect to:
+Update
+Approve and Update
+Updating…
+Close
+Update…
+Check for Updates
+Checking for updates…
+Checked just now
+Add a plugin to browse more videos
+Plugins are published on GitHub. Type a repository to install its latest release.
+Install from GitHub…
+Following
+All
+Status
+New Episodes
+You're not following anything yet
+New
+Not started
+Episodes
+Follow
+Unfollow
+Could not follow
+Could not unfollow
+Could not change the status
+Show Time Left
+Pinned
+Keep on Top
+Stop Keeping on Top
+Danmaku
+Show Danmaku
+Hide Danmaku
+Danmaku Settings
+Opacity
+Display types
+Scroll
+Top
+Bottom
+Color
+Display area
+Full
+Font size
+S
+M
+L
+Slow
+Fast
+Continue watching
+Details
+`)
 
-// textsZhHans are the messages without arguments in zh-Hans.
-var textsZhHans = i18n.NewTexts("NSGo Player打开文件…URL粘贴 URL打开返回无法播放此文件或 URL。播放暂停进度静音取消静音音量速度音频字幕全屏退出全屏关闭画质打开首页搜索更多加载更多重试登录退出登录取消插件无法回答。插件的回答应用无法显示。插件耗时太久或占用内存太多。分P相关视频设置语言跟随系统发送使用统计插件从文件夹安装…从 zip 安装…使用它不能连接网络。安装无法安装插件删除它的设置和数据会一起删除。它的设置和数据会删除，文件夹保留。无法删除插件打开设置这里什么都没有它可以连接：从路径使用…把视频拖到这里FFmpeg 能读的文件都行：MP4、MKV、WebM、MOV 等。松开即可播放或播放一个 URL这个页面还没有视频。清除搜索输入想找的内容，或粘贴链接直接打开。类别全部视频UP 主合集没有结果从头播放下一P字幕和音轨关闭通用匿名统计页面和播放时长，绝不包含你看了什么。添加插件内置NSGo Player 内置不联网无法加载这个插件无法加载账号已登录未登录网络它只能连接这些主机：它访问不了其他主机、你的文件或别的插件。它也访问不了你的文件或别的插件。删除插件…正在安装…等待扫码…从 GitHub…从 GitHub 安装输入 owner/repo 形式的仓库，或粘贴它的网址。NSGo Player 会安装它最新 Release 里的插件 zip，并提示之后的更新。仓库owner/repo继续正在查找最新 Release…请输入 owner/repo 形式的仓库，或它在 GitHub 上的网址。它还没有 Release。它最新的 Release 里没有插件 zip。GitHub 暂时限制了请求，请稍后再试。无法连接 GitHub。新内容它连接的主机和之前一样。它现在还能连接：更新允许并更新正在更新…关闭更新…检查更新正在检查更新…刚刚检查过添加插件，浏览更多视频插件发布在 GitHub 上。输入一个仓库，即可安装它最新的 Release。从 GitHub 安装…关注全部状态有更新还没有关注任何剧集新尚未开始剧集关注取消关注无法关注无法取消关注无法更改状态显示剩余时间已置顶置顶取消置顶弹幕开启弹幕关闭弹幕弹幕设置不透明度显示类型滚动顶部底部彩色显示区域全屏字号小中大慢快继续观看详情",
-	[]uint16{
-		11, 15, 3, 10, 6, 6, 31, 6, 6, 6, 6, 12, 6, 6, 6, 6,
-		6, 12, 6, 6, 6, 6, 6, 6, 12, 6, 6, 12, 6, 21, 36, 42,
-		4, 12, 6, 6, 12, 18, 6, 21, 17, 6, 24, 6, 18, 6, 39, 51,
-		18, 12, 21, 18, 18, 21, 60, 18, 19, 30, 12, 54, 6, 6, 6, 6,
-		6, 12, 12, 7, 15, 6, 6, 66, 12, 6, 18, 9, 12, 24, 6, 9,
-		9, 6, 30, 60, 48, 15, 15, 15, 13, 17, 145, 6, 10, 6, 29, 71,
-		23, 43, 49, 22, 9, 36, 24, 6, 15, 15, 6, 9, 12, 21, 15, 33,
-		85, 20, 6, 6, 6, 9, 27, 3, 12, 6, 6, 12, 12, 18, 18, 18,
-		9, 6, 12, 6, 12, 12, 12, 12, 12, 6, 6, 6, 6, 12, 6, 6,
-		3, 3, 3, 3, 3, 12, 6,
-	})
+// textsZhHans are the messages without arguments in zh-Hans, one a line.
+var textsZhHans = i18n.NewTextLines(`
+NSGo Player
+打开文件…
+URL
+粘贴 URL
+打开
+返回
+无法播放此文件或 URL。
+播放
+暂停
+进度
+静音
+取消静音
+音量
+速度
+音频
+字幕
+全屏
+退出全屏
+关闭
+画质
+打开
+首页
+搜索
+更多
+加载更多
+重试
+登录
+退出登录
+取消
+插件无法回答。
+插件的回答应用无法显示。
+插件耗时太久或占用内存太多。
+分P
+相关视频
+设置
+语言
+跟随系统
+发送使用统计
+插件
+从文件夹安装…
+从 zip 安装…
+使用
+它不能连接网络。
+安装
+无法安装插件
+删除
+它的设置和数据会一起删除。
+它的设置和数据会删除，文件夹保留。
+无法删除插件
+打开设置
+这里什么都没有
+它可以连接：
+从路径使用…
+把视频拖到这里
+FFmpeg 能读的文件都行：MP4、MKV、WebM、MOV 等。
+松开即可播放
+或播放一个 URL
+这个页面还没有视频。
+清除搜索
+输入想找的内容，或粘贴链接直接打开。
+类别
+全部
+视频
+UP 主
+合集
+没有结果
+从头播放
+下一P
+字幕和音轨
+关闭
+通用
+匿名统计页面和播放时长，绝不包含你看了什么。
+添加插件
+内置
+NSGo Player 内置
+不联网
+无法加载
+这个插件无法加载
+账号
+已登录
+未登录
+网络
+它只能连接这些主机：
+它访问不了其他主机、你的文件或别的插件。
+它也访问不了你的文件或别的插件。
+删除插件…
+正在安装…
+等待扫码…
+从 GitHub…
+从 GitHub 安装
+输入 owner/repo 形式的仓库，或粘贴它的网址。NSGo Player 会安装它最新 Release 里的插件 zip，并提示之后的更新。
+仓库
+owner/repo
+继续
+正在查找最新 Release…
+请输入 owner/repo 形式的仓库，或它在 GitHub 上的网址。
+它还没有 Release。
+它最新的 Release 里没有插件 zip。
+GitHub 暂时限制了请求，请稍后再试。
+无法连接 GitHub。
+新内容
+它连接的主机和之前一样。
+它现在还能连接：
+更新
+允许并更新
+正在更新…
+关闭
+更新…
+检查更新
+正在检查更新…
+刚刚检查过
+添加插件，浏览更多视频
+插件发布在 GitHub 上。输入一个仓库，即可安装它最新的 Release。
+从 GitHub 安装…
+关注
+全部
+状态
+有更新
+还没有关注任何剧集
+新
+尚未开始
+剧集
+关注
+取消关注
+无法关注
+无法取消关注
+无法更改状态
+显示剩余时间
+已置顶
+置顶
+取消置顶
+弹幕
+开启弹幕
+关闭弹幕
+弹幕设置
+不透明度
+显示类型
+滚动
+顶部
+底部
+彩色
+显示区域
+全屏
+字号
+小
+中
+大
+慢
+快
+继续观看
+详情
+`)
 
 // texts returns the messages without arguments in lang, nil for a
 // language the catalog lacks.

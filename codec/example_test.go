@@ -25,7 +25,8 @@ func ExampleDecoder_DecodeHardware() {
 	f, err := dec.DecodeHardware(unit)
 	if errors.Is(err, codec.ErrNotHardware) || errors.Is(err, codec.ErrFramesHeld) {
 		// The same unit gives its picture in memory, to upload with
-		// dev.WriteTexture.
+		// dev.WriteTextureRegion: dev.WriteTexture keeps the bytes it is
+		// given, which the next picture overwrites here.
 		if ok, err := dec.DecodeNV12Into(unit, &planes); err != nil || !ok {
 			return
 		}

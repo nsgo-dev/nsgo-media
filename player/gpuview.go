@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"math"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -430,8 +431,8 @@ func (g *gpuPicture) open(f *pipeline.Frame) *imported {
 }
 
 // upload writes f's planes in memory into the upload textures, made
-// again when its size or depth changed. The writes copy the planes, so f
-// need not be held.
+// again when its size or depth changed. It copies the planes, as
+// WriteTexture keeps the bytes it is given, so f need not be held.
 func (g *gpuPicture) upload(f *pipeline.Frame) *imported {
 	pic := f.GPU
 	u := g.up
@@ -472,7 +473,7 @@ func (g *gpuPicture) upload(f *pipeline.Frame) *imported {
 	}
 	for i, t := range []*gpu.Texture{u.luma, u.chroma} {
 		pl := pic.Planes[i]
-		g.dev.WriteTexture(t, gpu.TextureCopy{Texture: t}, pl.Data, gpu.DataLayout{BytesPerRow: pl.Pitch})
+		g.dev.WriteTexture(t, gpu.TextureCopy{Texture: t}, slices.Clone(pl.Data), gpu.DataLayout{BytesPerRow: pl.Pitch})
 	}
 	return &imported{
 		frame: f, release: func() {}, luma: u.luma, chroma: u.chroma, group: u.group, shared: true,

@@ -1,6 +1,7 @@
 package player
 
 import (
+	"bytes"
 	"encoding/binary"
 	"math"
 	"testing"
@@ -300,6 +301,51 @@ func TestYUVShaderUploadedDeepPlanes(t *testing.T) {
 					break
 				}
 			}
+		}
+	}
+}
+
+// TestUploadKeepsNoPlanes checks that an uploaded picture shows its own
+// samples though its frame's memory is reused before the GPU gets them, as
+// the pipeline does with a frame it has back.
+func TestUploadKeepsNoPlanes(t *testing.T) {
+	dev := gpu.NewSoftwareRenderer(4, 4, gpu.FormatUndefined).Device()
+	g := &gpuPicture{dev: dev}
+	var err error
+	if g.layout, err = dev.CreateBindGroupLayout(nil, []gpu.BindGroupLayoutEntry{
+		{Binding: 0, Visibility: gpu.StageFragment, Type: gpu.BindingTexture},
+		{Binding: 1, Visibility: gpu.StageFragment, Type: gpu.BindingTexture},
+		{Binding: 2, Visibility: gpu.StageFragment, Type: gpu.BindingSampler},
+		{Binding: 3, Visibility: gpu.StageFragment, Type: gpu.BindingUniform},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if g.sampler, err = dev.CreateSampler(nil, gpu.SamplerDesc{}); err != nil {
+		t.Fatal(err)
+	}
+	if g.params, err = dev.CreateBuffer(nil, gpu.BufferDesc{Size: 64, Usage: gpu.UsageUniform | gpu.UsageCopyDst}); err != nil {
+		t.Fatal(err)
+	}
+	pic := &pipeline.GPUPicture{Kind: pipeline.GPUUpload, Width: 4, Height: 4}
+	pic.Planes[0] = pipeline.GPUPlane{Pitch: 4, Data: bytes.Repeat([]byte{100}, 4*4)}
+	pic.Planes[1] = pipeline.GPUPlane{Pitch: 4, Data: bytes.Repeat([]byte{100}, 4*2)}
+	im := g.upload(&pipeline.Frame{GPU: pic})
+	if im == nil {
+		t.Fatal("the picture was not uploaded")
+	}
+	for _, pl := range pic.Planes {
+		clear(pl.Data)
+	}
+	for i, tex := range []*gpu.Texture{im.luma, im.chroma} {
+		read := false
+		dev.ReadTexture(tex, gpu.TextureRegion{Width: 1, Height: 1}, func(data []byte, err error) {
+			read = true
+			if err != nil || len(data) == 0 || data[0] != 100 {
+				t.Errorf("plane %d holds %v, %v; want samples of 100", i, data, err)
+			}
+		})
+		if !read {
+			t.Errorf("plane %d was not read back", i)
 		}
 	}
 }
