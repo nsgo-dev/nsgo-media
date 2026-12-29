@@ -7,6 +7,7 @@ import (
 	"image"
 	"io"
 	"math"
+	"math/bits"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -833,8 +834,7 @@ func rotate(dst, src []byte, w, h, deg int) {
 	if w <= 0 || h <= 0 {
 		return
 	}
-	n := w * h
-	nb := n * 4
+	nb := w * h * 4
 	d := dst[:nb]
 	s := src[:nb]
 	_ = d[nb-1]
@@ -842,7 +842,7 @@ func rotate(dst, src []byte, w, h, deg int) {
 	le := binary.LittleEndian
 	w4 := w * 4
 	h4 := h * 4
-	const tileX = 32
+	const tileX = 16
 	switch deg {
 	case 90: // dst is h×w; src (x, y) goes to (h-1-y, x)
 		h8 := h &^ 7
@@ -869,32 +869,49 @@ func rotate(dst, src []byte, w, h, deg int) {
 				s7 := s[(y+7)*w4+x04 : (y+7)*w4+x04+tw4]
 				_ = s7[tw4-1]
 				base4 := (h - y - 8) * 4
-				for dx := range tw {
+				dx := 0
+				for ; dx+1 < tw; dx += 2 {
+					dx4 := dx * 4
+					v0 := le.Uint64(s0[dx4:])
+					v1 := le.Uint64(s1[dx4:])
+					v2 := le.Uint64(s2[dx4:])
+					v3 := le.Uint64(s3[dx4:])
+					v4 := le.Uint64(s4[dx4:])
+					v5 := le.Uint64(s5[dx4:])
+					v6 := le.Uint64(s6[dx4:])
+					v7 := le.Uint64(s7[dx4:])
+					d0 := d[(x0+dx)*h4+base4 : (x0+dx)*h4+base4+32]
+					le.PutUint64(d0[0:], uint64(uint32(v7))|uint64(uint32(v6))<<32)
+					le.PutUint64(d0[8:], uint64(uint32(v5))|uint64(uint32(v4))<<32)
+					le.PutUint64(d0[16:], uint64(uint32(v3))|uint64(uint32(v2))<<32)
+					le.PutUint64(d0[24:], uint64(uint32(v1))|uint64(uint32(v0))<<32)
+					d1 := d[(x0+dx+1)*h4+base4 : (x0+dx+1)*h4+base4+32]
+					le.PutUint64(d1[0:], (v7>>32)|(v6&0xffffffff00000000))
+					le.PutUint64(d1[8:], (v5>>32)|(v4&0xffffffff00000000))
+					le.PutUint64(d1[16:], (v3>>32)|(v2&0xffffffff00000000))
+					le.PutUint64(d1[24:], (v1>>32)|(v0&0xffffffff00000000))
+				}
+				if dx < tw {
 					dx4 := dx * 4
 					drow := d[(x0+dx)*h4+base4 : (x0+dx)*h4+base4+32]
-					le.PutUint32(drow[28:], le.Uint32(s0[dx4:]))
-					le.PutUint32(drow[24:], le.Uint32(s1[dx4:]))
-					le.PutUint32(drow[20:], le.Uint32(s2[dx4:]))
-					le.PutUint32(drow[16:], le.Uint32(s3[dx4:]))
-					le.PutUint32(drow[12:], le.Uint32(s4[dx4:]))
-					le.PutUint32(drow[8:], le.Uint32(s5[dx4:]))
-					le.PutUint32(drow[4:], le.Uint32(s6[dx4:]))
-					le.PutUint32(drow[0:], le.Uint32(s7[dx4:]))
+					le.PutUint64(drow[0:], uint64(le.Uint32(s7[dx4:]))|uint64(le.Uint32(s6[dx4:]))<<32)
+					le.PutUint64(drow[8:], uint64(le.Uint32(s5[dx4:]))|uint64(le.Uint32(s4[dx4:]))<<32)
+					le.PutUint64(drow[16:], uint64(le.Uint32(s3[dx4:]))|uint64(le.Uint32(s2[dx4:]))<<32)
+					le.PutUint64(drow[24:], uint64(le.Uint32(s1[dx4:]))|uint64(le.Uint32(s0[dx4:]))<<32)
 				}
 			}
 		}
 	case 180:
 		i := 0
 		for ; i+31 < nb; i += 32 {
-			j := nb - 4 - i
-			le.PutUint32(d[j:], le.Uint32(s[i:]))
-			le.PutUint32(d[j-4:], le.Uint32(s[i+4:]))
-			le.PutUint32(d[j-8:], le.Uint32(s[i+8:]))
-			le.PutUint32(d[j-12:], le.Uint32(s[i+12:]))
-			le.PutUint32(d[j-16:], le.Uint32(s[i+16:]))
-			le.PutUint32(d[j-20:], le.Uint32(s[i+20:]))
-			le.PutUint32(d[j-24:], le.Uint32(s[i+24:]))
-			le.PutUint32(d[j-28:], le.Uint32(s[i+28:]))
+			j := nb - 8 - i
+			le.PutUint64(d[j:], bits.RotateLeft64(le.Uint64(s[i:]), 32))
+			le.PutUint64(d[j-8:], bits.RotateLeft64(le.Uint64(s[i+8:]), 32))
+			le.PutUint64(d[j-16:], bits.RotateLeft64(le.Uint64(s[i+16:]), 32))
+			le.PutUint64(d[j-24:], bits.RotateLeft64(le.Uint64(s[i+24:]), 32))
+		}
+		for ; i+7 < nb; i += 8 {
+			le.PutUint64(d[nb-8-i:], bits.RotateLeft64(le.Uint64(s[i:]), 32))
 		}
 		for ; i < nb; i += 4 {
 			le.PutUint32(d[nb-4-i:], le.Uint32(s[i:]))
@@ -917,17 +934,35 @@ func rotate(dst, src []byte, w, h, deg int) {
 				s7 := s[(y+7)*w4+x04 : (y+7)*w4+x04+tw4]
 				_ = s7[tw4-1]
 				y4 := y * 4
-				for dx := range tw {
+				dx := 0
+				for ; dx+1 < tw; dx += 2 {
+					dx4 := dx * 4
+					v0 := le.Uint64(s0[dx4:])
+					v1 := le.Uint64(s1[dx4:])
+					v2 := le.Uint64(s2[dx4:])
+					v3 := le.Uint64(s3[dx4:])
+					v4 := le.Uint64(s4[dx4:])
+					v5 := le.Uint64(s5[dx4:])
+					v6 := le.Uint64(s6[dx4:])
+					v7 := le.Uint64(s7[dx4:])
+					d0 := d[(w-1-(x0+dx))*h4+y4 : (w-1-(x0+dx))*h4+y4+32]
+					le.PutUint64(d0[0:], uint64(uint32(v0))|uint64(uint32(v1))<<32)
+					le.PutUint64(d0[8:], uint64(uint32(v2))|uint64(uint32(v3))<<32)
+					le.PutUint64(d0[16:], uint64(uint32(v4))|uint64(uint32(v5))<<32)
+					le.PutUint64(d0[24:], uint64(uint32(v6))|uint64(uint32(v7))<<32)
+					d1 := d[(w-2-(x0+dx))*h4+y4 : (w-2-(x0+dx))*h4+y4+32]
+					le.PutUint64(d1[0:], (v0>>32)|(v1&0xffffffff00000000))
+					le.PutUint64(d1[8:], (v2>>32)|(v3&0xffffffff00000000))
+					le.PutUint64(d1[16:], (v4>>32)|(v5&0xffffffff00000000))
+					le.PutUint64(d1[24:], (v6>>32)|(v7&0xffffffff00000000))
+				}
+				if dx < tw {
 					dx4 := dx * 4
 					drow := d[(w-1-(x0+dx))*h4+y4 : (w-1-(x0+dx))*h4+y4+32]
-					le.PutUint32(drow[0:], le.Uint32(s0[dx4:]))
-					le.PutUint32(drow[4:], le.Uint32(s1[dx4:]))
-					le.PutUint32(drow[8:], le.Uint32(s2[dx4:]))
-					le.PutUint32(drow[12:], le.Uint32(s3[dx4:]))
-					le.PutUint32(drow[16:], le.Uint32(s4[dx4:]))
-					le.PutUint32(drow[20:], le.Uint32(s5[dx4:]))
-					le.PutUint32(drow[24:], le.Uint32(s6[dx4:]))
-					le.PutUint32(drow[28:], le.Uint32(s7[dx4:]))
+					le.PutUint64(drow[0:], uint64(le.Uint32(s0[dx4:]))|uint64(le.Uint32(s1[dx4:]))<<32)
+					le.PutUint64(drow[8:], uint64(le.Uint32(s2[dx4:]))|uint64(le.Uint32(s3[dx4:]))<<32)
+					le.PutUint64(drow[16:], uint64(le.Uint32(s4[dx4:]))|uint64(le.Uint32(s5[dx4:]))<<32)
+					le.PutUint64(drow[24:], uint64(le.Uint32(s6[dx4:]))|uint64(le.Uint32(s7[dx4:]))<<32)
 				}
 			}
 			for y := h8; y < h; y++ {

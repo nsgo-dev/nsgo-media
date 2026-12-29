@@ -98,6 +98,7 @@ type audioRing struct {
 	freeBufs   [][]float32 // recycled pooled sample slices
 	frames     int         // frames queued
 	capacity   int
+	waiters    int // push goroutines blocked on capacity
 	gen        uint64
 	written    int64 // device frames filled
 	spans      []span
@@ -234,8 +235,12 @@ func (r *audioRing) reset(rate, ch int, f *audioout.IEC) {
 func (r *audioRing) push(gen uint64, c chunk) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for r.frames >= r.capacity && r.gen == gen && !r.closed {
-		r.cond.Wait()
+	if r.frames >= r.capacity && r.gen == gen && !r.closed {
+		r.waiters++
+		for r.frames >= r.capacity && r.gen == gen && !r.closed {
+			r.cond.Wait()
+		}
+		r.waiters--
 	}
 	if r.gen != gen || r.closed {
 		r.recycleLocked(&c)
@@ -412,11 +417,15 @@ func (r *audioRing) fill(dst []float32) {
 				if len(src) > 0 {
 					_ = out[len(src)-1]
 					k := 0
-					for ; k+3 < len(src); k += 4 {
+					for ; k+7 < len(src); k += 8 {
 						out[k] = src[k] * gain
 						out[k+1] = src[k+1] * gain
 						out[k+2] = src[k+2] * gain
 						out[k+3] = src[k+3] * gain
+						out[k+4] = src[k+4] * gain
+						out[k+5] = src[k+5] * gain
+						out[k+6] = src[k+6] * gain
+						out[k+7] = src[k+7] * gain
 					}
 					for ; k < len(src); k++ {
 						out[k] = src[k] * gain
@@ -441,7 +450,9 @@ func (r *audioRing) fill(dst []float32) {
 		} else if i < total && !r.eof {
 			r.starved = true
 		}
-		r.cond.Broadcast()
+		if r.waiters > 0 {
+			r.cond.Broadcast()
+		}
 	}
 	if i < total {
 		clear(dst[i*ch:])
@@ -519,7 +530,9 @@ func (r *audioRing) fillIEC(dst []byte) {
 		i += n
 	}
 	r.written += int64(total)
-	r.cond.Broadcast()
+	if r.waiters > 0 {
+		r.cond.Broadcast()
+	}
 }
 
 // nextBurst takes the next queued burst, dropping those before skipTo,

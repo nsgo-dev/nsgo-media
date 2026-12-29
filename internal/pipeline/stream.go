@@ -204,6 +204,21 @@ func hasScheme(ref string) bool {
 	return strings.EqualFold(ref[:7], "http://") || (len(ref) >= 8 && strings.EqualFold(ref[:8], "https://"))
 }
 
+var simpleRelPathTable = func() [256]bool {
+	var t [256]bool
+	for c := byte('a'); c <= 'z'; c++ {
+		t[c] = true
+	}
+	for c := byte('A'); c <= 'Z'; c++ {
+		t[c] = true
+	}
+	for c := byte('0'); c <= '9'; c++ {
+		t[c] = true
+	}
+	t['.'], t['_'], t['-'] = true, true, true
+	return t
+}()
+
 // isSimpleRelPath reports whether ref is a plain relative segment filename
 // (e.g. "seg_00001.ts") whose RFC 3986 resolution against a clean base dir is
 // simply baseDir + ref without url.Parse/ResolveReference overhead.
@@ -211,11 +226,11 @@ func isSimpleRelPathBytes(ref []byte) bool {
 	if len(ref) == 0 || (len(ref) == 1 && ref[0] == '.') || (len(ref) == 2 && ref[0] == '.' && ref[1] == '.') {
 		return false
 	}
+	tbl := &simpleRelPathTable
 	for _, c := range ref {
-		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' {
-			continue
+		if !tbl[c] {
+			return false
 		}
-		return false
 	}
 	return true
 }
@@ -224,12 +239,11 @@ func isSimpleRelPath(ref string) bool {
 	if len(ref) == 0 || ref == "." || ref == ".." {
 		return false
 	}
+	tbl := &simpleRelPathTable
 	for i := range len(ref) {
-		c := ref[i]
-		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' {
-			continue
+		if !tbl[ref[i]] {
+			return false
 		}
-		return false
 	}
 	return true
 }
@@ -282,9 +296,9 @@ func rewriteHLS(data []byte, from string) (out []byte, live bool) {
 	baseURL, _ := parseURL(from)
 	mappedDir := mappedBaseDir(baseURL)
 	// Estimate output capacity: segment URI lines expand by len(mappedDir).
-	est := len(data) * 2
+	est := len(data) + 256
 	if len(mappedDir) > 0 {
-		est += len(data) / 24 * len(mappedDir)
+		est += (len(data) / 24) * len(mappedDir)
 	}
 	buf := make([]byte, 0, est)
 	media, ended := false, false
@@ -298,9 +312,15 @@ func rewriteHLS(data []byte, from string) (out []byte, live bool) {
 		} else {
 			line, rest = rest, nil
 		}
-		body := bytes.TrimRight(line, "\r\n")
-		eol := line[len(body):]
-		t := bytes.TrimSpace(body)
+		end := len(line)
+		for end > 0 && (line[end-1] == '\n' || line[end-1] == '\r') {
+			end--
+		}
+		body, eol := line[:end], line[end:]
+		t := body
+		if len(t) > 0 && (t[0] <= ' ' || t[len(t)-1] <= ' ') {
+			t = bytes.TrimSpace(body)
+		}
 		switch {
 		case len(t) == 0:
 			buf = append(buf, body...)
@@ -310,12 +330,16 @@ func rewriteHLS(data []byte, from string) (out []byte, live bool) {
 			} else if bytes.HasPrefix(t, extEnd) {
 				ended = true
 			}
-			if idx := bytes.Index(body, uriAttr); idx >= 0 {
-				start := idx + len(uriAttr)
-				if n := bytes.IndexByte(body[start:], '"'); n >= 0 {
-					buf = append(buf, body[:start]...)
-					buf = append(buf, resolveWithBase(baseURL, from, mappedDir, string(body[start:start+n]))...)
-					buf = append(buf, body[start+n:]...)
+			if bytes.IndexByte(body, '"') >= 0 {
+				if idx := bytes.Index(body, uriAttr); idx >= 0 {
+					start := idx + len(uriAttr)
+					if n := bytes.IndexByte(body[start:], '"'); n >= 0 {
+						buf = append(buf, body[:start]...)
+						buf = append(buf, resolveWithBase(baseURL, from, mappedDir, string(body[start:start+n]))...)
+						buf = append(buf, body[start+n:]...)
+					} else {
+						buf = append(buf, body...)
+					}
 				} else {
 					buf = append(buf, body...)
 				}

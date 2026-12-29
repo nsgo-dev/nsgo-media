@@ -3,6 +3,7 @@ package codec
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"time"
@@ -253,9 +254,17 @@ func (e *AudioEncoder) EncodeInt16(pcm []int16) ([]AudioPacket, error) {
 	if len(pcm) > 0 {
 		const inv32768 = float32(1.0 / 32768.0)
 		dst := e.scratch
-		_ = dst[len(pcm)-1]
-		for i, s := range pcm {
-			dst[i] = float32(s) * inv32768
+		n := len(pcm)
+		_ = dst[n-1]
+		i := 0
+		for ; i+3 < n; i += 4 {
+			dst[i] = float32(pcm[i]) * inv32768
+			dst[i+1] = float32(pcm[i+1]) * inv32768
+			dst[i+2] = float32(pcm[i+2]) * inv32768
+			dst[i+3] = float32(pcm[i+3]) * inv32768
+		}
+		for ; i < n; i++ {
+			dst[i] = float32(pcm[i]) * inv32768
 		}
 	}
 	return e.Encode(e.scratch)
@@ -536,12 +545,20 @@ func (d *AudioDecoder) DecodeInt16(packet []byte) ([]int16, error) {
 			return out, err
 		}
 		if len(samples) > 0 {
+			n := len(samples)
 			base := len(out)
-			out = slices.Grow(out, len(samples))[:base+len(samples)]
+			out = slices.Grow(out, n)[:base+n]
 			dst := out[base:]
-			_ = dst[len(samples)-1]
-			for i, s := range samples {
-				dst[i] = toInt16(s)
+			_ = dst[n-1]
+			i := 0
+			for ; i+3 < n; i += 4 {
+				dst[i] = toInt16(samples[i])
+				dst[i+1] = toInt16(samples[i+1])
+				dst[i+2] = toInt16(samples[i+2])
+				dst[i+3] = toInt16(samples[i+3])
+			}
+			for ; i < n; i++ {
+				dst[i] = toInt16(samples[i])
 			}
 		}
 	}
@@ -588,12 +605,8 @@ func toInt16(s float32) int16 {
 	if s <= -1 {
 		return -32767
 	}
-	v := float64(s) * 32767
-	if v >= 0 {
-		return int16(v + 0.5)
+	if s != s {
+		return 0
 	}
-	if v < 0 {
-		return int16(v - 0.5)
-	}
-	return 0
+	return int16(math.Round(float64(s) * 32767))
 }

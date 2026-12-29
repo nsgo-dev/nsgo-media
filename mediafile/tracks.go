@@ -660,14 +660,10 @@ func sampleToInt16(s float32) int16 {
 	if s <= -1 {
 		return -32767
 	}
-	v := float64(s) * 32767
-	if v >= 0 {
-		return int16(v + 0.5)
+	if s != s {
+		return 0
 	}
-	if v < 0 {
-		return int16(v - 0.5)
-	}
-	return 0
+	return int16(math.Round(float64(s) * 32767))
 }
 
 func (t *audioTrack) close() {

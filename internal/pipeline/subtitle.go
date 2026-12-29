@@ -59,44 +59,49 @@ const (
 // end, as PGS' do. Such a cue shows only within the span the main input
 // has read without a break since it, where no other cue came; a seek
 // beyond the span leaves it unshown until it is read again.
+type cueTrack struct {
+	cues   []Cue
+	maxDur time.Duration // longest cue duration, openEnd if any cue has openEnd
+	bitmap bool
+	file   *bitmapFile
+	bytes  int // bitmap track's pictures
+}
+
 type cueStore struct {
 	hasBitmap atomic.Bool // true once any embedded bitmap subtitle track is registered
 	mu        sync.Mutex
-	tracks    map[int][]Cue
-	maxDur    map[int]time.Duration // longest cue duration per track, openEnd if any cue has openEnd
-	bitmap    map[int]bool
-	files     map[int]*bitmapFile
-	bytes     map[int]int // bitmap tracks' pictures
-	spanGen   uint64      // the generation the span was last read in
+	tracks    map[int]*cueTrack
+	spanGen   uint64 // the generation the span was last read in
 	spanOK    bool
 	from      time.Duration
 	to        time.Duration // openEnd once the input ended
 }
 
-func (s *cueStore) init() {
+func (s *cueStore) trackLocked(track int) *cueTrack {
 	if s.tracks == nil {
-		s.tracks = map[int][]Cue{}
-		s.maxDur = map[int]time.Duration{}
-		s.bitmap = map[int]bool{}
-		s.files = map[int]*bitmapFile{}
-		s.bytes = map[int]int{}
+		s.tracks = map[int]*cueTrack{}
 	}
+	tr := s.tracks[track]
+	if tr == nil {
+		tr = &cueTrack{}
+		s.tracks[track] = tr
+	}
+	return tr
 }
 
-func (s *cueStore) recordDurLocked(track int, c Cue) {
+func (tr *cueTrack) recordDur(c Cue) {
 	dur := openEnd
 	if c.End != openEnd {
 		dur = c.End - c.Start
 	}
-	if dur > s.maxDur[track] {
-		s.maxDur[track] = dur
+	if dur > tr.maxDur {
+		tr.maxDur = dur
 	}
 }
 
 func (s *cueStore) setBitmap(track int) {
 	s.mu.Lock()
-	s.init()
-	s.bitmap[track] = true
+	s.trackLocked(track).bitmap = true
 	s.hasBitmap.Store(true)
 	s.mu.Unlock()
 }
@@ -141,16 +146,16 @@ func (s *cueStore) add(track int, c Cue) {
 	c.sure = true
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.init()
-	cues := s.tracks[track]
+	tr := s.trackLocked(track)
+	cues := tr.cues
 	i, _ := slices.BinarySearchFunc(cues, c.Start, func(a Cue, t time.Duration) int { return compareDur(a.Start, t) })
 	for j := i; j < len(cues) && cues[j].Start == c.Start; j++ {
 		if cues[j].Text == c.Text {
 			return
 		}
 	}
-	s.tracks[track] = slices.Insert(cues, i, c)
-	s.recordDurLocked(track, c)
+	tr.cues = slices.Insert(cues, i, c)
+	tr.recordDur(c)
 }
 
 // addBitmap adds a bitmap track's cue, just read, which ends the cues
@@ -158,8 +163,8 @@ func (s *cueStore) add(track int, c Cue) {
 func (s *cueStore) addBitmap(track int, c Cue) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.init()
-	cues := s.tracks[track]
+	tr := s.trackLocked(track)
+	cues := tr.cues
 	for j := range cues {
 		p := &cues[j]
 		if p.Start < c.Start && c.Start < p.End && s.inSpan(p.Start, c.Start) {
@@ -176,9 +181,9 @@ func (s *cueStore) addBitmap(track int, c Cue) {
 	if i < len(cues) && cues[i].Start < c.End {
 		c.End, c.sure = cues[i].Start, true
 	}
-	s.tracks[track] = slices.Insert(cues, i, c)
-	s.recordDurLocked(track, c)
-	s.bytes[track] += c.size()
+	tr.cues = slices.Insert(cues, i, c)
+	tr.recordDur(c)
+	tr.bytes += c.size()
 }
 
 func (c *Cue) size() int {
@@ -193,10 +198,10 @@ func (c *Cue) size() int {
 // span read while the newly chosen one was not decoding.
 func (s *cueStore) choose(old int) {
 	s.mu.Lock()
-	if s.bitmap[old] {
-		delete(s.tracks, old)
-		delete(s.maxDur, old)
-		delete(s.bytes, old)
+	if tr := s.tracks[old]; tr != nil && tr.bitmap {
+		tr.cues = nil
+		tr.maxDur = 0
+		tr.bytes = 0
 	}
 	s.spanOK = false
 	s.mu.Unlock()
@@ -216,16 +221,15 @@ func (s *cueStore) set(track int, cues []Cue) {
 		}
 	}
 	s.mu.Lock()
-	s.init()
-	s.tracks[track] = cues
-	s.maxDur[track] = md
+	tr := s.trackLocked(track)
+	tr.cues = cues
+	tr.maxDur = md
 	s.mu.Unlock()
 }
 
 func (s *cueStore) setFile(track int, f *bitmapFile) {
 	s.mu.Lock()
-	s.init()
-	s.files[track] = f
+	s.trackLocked(track).file = f
 	s.mu.Unlock()
 }
 
@@ -239,19 +243,24 @@ func (s *cueStore) at(track int, t time.Duration, rot int) []Cue {
 func (s *cueStore) atInto(track int, t time.Duration, rot int, dst []Cue) []Cue {
 	out := dst[:0]
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if f := s.files[track]; f != nil {
-		if c, ok := f.at(t, rot); ok {
-			return append(out, c)
-		}
+	tr := s.tracks[track]
+	if tr == nil {
+		s.mu.Unlock()
 		return out
 	}
-	if s.bitmap[track] {
-		s.prune(track, t)
+	if tr.file != nil {
+		if c, ok := tr.file.at(t, rot); ok {
+			out = append(out, c)
+		}
+		s.mu.Unlock()
+		return out
 	}
-	cues := s.tracks[track]
+	if tr.bitmap {
+		s.prune(tr, t)
+	}
+	cues := tr.cues
 	start := 0
-	if md := s.maxDur[track]; md > 0 && md < openEnd && t > md {
+	if md := tr.maxDur; md > 0 && md < openEnd && t > md {
 		target := t - md
 		lo, hi := 0, len(cues)
 		for lo < hi {
@@ -272,13 +281,14 @@ func (s *cueStore) atInto(track int, t time.Duration, rot int, dst []Cue) []Cue 
 			out = append(out, c)
 		}
 	}
+	s.mu.Unlock()
 	return out
 }
 
 // prune drops a bitmap track's cues that ended or start more than
 // bitmapWindow from t, then the farthest while they hold too many bytes.
-func (s *cueStore) prune(track int, t time.Duration) {
-	cues := s.tracks[track]
+func (s *cueStore) prune(tr *cueTrack, t time.Duration) {
+	cues := tr.cues
 	far := func(c Cue) time.Duration {
 		switch {
 		case c.Start > t:
@@ -288,7 +298,7 @@ func (s *cueStore) prune(track int, t time.Duration) {
 		}
 		return 0
 	}
-	n := s.bytes[track]
+	n := tr.bytes
 	cues = slices.DeleteFunc(cues, func(c Cue) bool {
 		if far(c) > bitmapWindow {
 			n -= c.size()
@@ -304,15 +314,17 @@ func (s *cueStore) prune(track int, t time.Duration) {
 		n -= cues[i].size()
 		cues = slices.Delete(cues, i, i+1)
 	}
-	s.tracks[track], s.bytes[track] = cues, n
+	tr.cues, tr.bytes = cues, n
 }
 
 func (s *cueStore) close() {
 	s.mu.Lock()
-	for _, f := range s.files {
-		f.close()
+	for _, tr := range s.tracks {
+		if tr.file != nil {
+			tr.file.close()
+			tr.file = nil
+		}
 	}
-	s.files = nil
 	s.mu.Unlock()
 }
 
@@ -378,20 +390,33 @@ func stripASSTags(s string) string {
 	return b.String()
 }
 
+type markupScratch struct {
+	in  []byte
+	out []byte
+	rep strings.Builder
+}
+
+var markupScratchPool = sync.Pool{
+	New: func() any {
+		return &markupScratch{
+			in:  make([]byte, 0, 256),
+			out: make([]byte, 0, 256),
+		}
+	},
+}
+
 // stripHTMLTagsBytes removes HTML tags from s using the HTML5 lexer, appending
-// the stripped bytes to dst. It reports whether any tag was removed.
-func stripHTMLTagsBytes(dst []byte, s string) ([]byte, bool) {
+// the stripped bytes to dst and reusing *inBuf as the lexer's scratch buffer.
+// It reports whether any tag was removed.
+func stripHTMLTagsBytes(dst []byte, inBuf *[]byte, s string) ([]byte, bool) {
 	if strings.IndexByte(s, '<') < 0 {
 		return dst, false
 	}
-	var stack [256]byte
-	var buf []byte
-	if len(s) < len(stack) {
-		buf = append(stack[:0], s...)
-	} else {
-		buf = make([]byte, len(s), len(s)+1)
-		copy(buf, s)
+	if cap(*inBuf) <= len(s) {
+		*inBuf = make([]byte, len(s), len(s)+1)
 	}
+	buf := (*inBuf)[:len(s)]
+	copy(buf, s)
 	in := parse.NewInputBytes(buf)
 	l := thtml.NewLexer(in)
 	inTag := false
@@ -442,19 +467,42 @@ func stripHTMLTagsBytes(dst []byte, s string) ([]byte, bool) {
 }
 
 func plainASS(s string) string {
-	hasBrace := strings.IndexByte(s, '{') >= 0
-	hasSlash := strings.IndexByte(s, '\\') >= 0
-	if !hasBrace && !hasSlash {
-		return strings.TrimSpace(s)
+	sc := markupScratchPool.Get().(*markupScratch)
+	out := plainASSWith(&sc.rep, s)
+	sc.rep.Reset()
+	markupScratchPool.Put(sc)
+	return out
+}
+
+func replaceWithBuilder(rep *strings.Replacer, b *strings.Builder, s string) string {
+	b.Reset()
+	b.Grow(len(s))
+	_, _ = rep.WriteString(b, s)
+	return b.String()
+}
+
+func plainASSWith(b *strings.Builder, s string) string {
+	// Skip leading `{...}` override blocks so the common single-prefix case
+	// (e.g. `{\an8}Line\Nnext`) avoids scanning for further tags.
+	for len(s) > 0 && s[0] == '{' {
+		end := strings.IndexByte(s[1:], '}')
+		if end < 0 {
+			break
+		}
+		s = s[end+2:]
 	}
-	if !hasBrace {
-		return strings.TrimSpace(assReplacer.Replace(s))
+	i := strings.IndexByte(s, '{')
+	hasSlash := strings.IndexByte(s, '\\') >= 0
+	if i < 0 {
+		if !hasSlash {
+			return strings.TrimSpace(s)
+		}
+		return strings.TrimSpace(replaceWithBuilder(assReplacer, b, s))
 	}
 	if !hasSlash {
 		return strings.TrimSpace(stripASSTags(s))
 	}
-	i := strings.IndexByte(s, '{')
-	var b strings.Builder
+	b.Reset()
 	b.Grow(len(s))
 	pos := 0
 	for {
@@ -464,9 +512,9 @@ func plainASS(s string) string {
 		}
 		if i > pos && s[i-1] == '\\' {
 			// Rare edge case: escape backslash split across an override block (e.g. `\{tag}N`).
-			return strings.TrimSpace(assReplacer.Replace(stripASSTags(s)))
+			return strings.TrimSpace(replaceWithBuilder(assReplacer, b, stripASSTags(s)))
 		}
-		_, _ = assReplacer.WriteString(&b, s[pos:i])
+		_, _ = assReplacer.WriteString(b, s[pos:i])
 		pos = i + 1 + end + 1
 		next := strings.IndexByte(s[pos:], '{')
 		if next < 0 {
@@ -475,25 +523,38 @@ func plainASS(s string) string {
 		i = pos + next
 	}
 	if pos == 0 {
-		return strings.TrimSpace(assReplacer.Replace(s))
+		return strings.TrimSpace(replaceWithBuilder(assReplacer, b, s))
 	}
-	_, _ = assReplacer.WriteString(&b, s[pos:])
+	_, _ = assReplacer.WriteString(b, s[pos:])
 	return strings.TrimSpace(b.String())
 }
 
 // plainMarkup drops SRT's and WebVTT's markup, such as <i> and <c.red>.
 func plainMarkup(s string) string {
+	if strings.IndexByte(s, '<') < 0 && strings.IndexByte(s, '&') < 0 {
+		return strings.TrimSpace(s)
+	}
+	sc := markupScratchPool.Get().(*markupScratch)
+	out := plainMarkupScratch(s, &sc.in, &sc.out, &sc.rep)
+	sc.rep.Reset()
+	markupScratchPool.Put(sc)
+	return out
+}
+
+func plainMarkupScratch(s string, inBuf, outBuf *[]byte, repBuf *strings.Builder) string {
 	if strings.IndexByte(s, '<') >= 0 {
-		var stack [256]byte
-		if stripped, changed := stripHTMLTagsBytes(stack[:0], s); changed {
-			s = string(stripped)
+		stripped, changed := stripHTMLTagsBytes((*outBuf)[:0], inBuf, s)
+		*outBuf = stripped
+		if changed {
+			trimmed := bytes.TrimSpace(stripped)
+			if bytes.IndexByte(trimmed, '&') < 0 {
+				return string(trimmed)
+			}
+			return strings.TrimSpace(replaceWithBuilder(markupReplacer, repBuf, string(trimmed)))
 		}
 	}
 	if strings.IndexByte(s, '&') >= 0 {
-		var b strings.Builder
-		b.Grow(len(s))
-		_, _ = markupReplacer.WriteString(&b, s)
-		return strings.TrimSpace(b.String())
+		return strings.TrimSpace(replaceWithBuilder(markupReplacer, repBuf, s))
 	}
 	return strings.TrimSpace(s)
 }
@@ -720,6 +781,8 @@ func parseClockSlow(s string) (time.Duration, error) {
 // with a timing line followed by its text.
 func parseBlocks(text string) ([]Cue, error) {
 	cues := make([]Cue, 0, min(len(text)/64+1, 16384))
+	var inBuf, outBuf []byte
+	var repBuf strings.Builder
 	sorted := true
 	var prevStart time.Duration
 	for rest, more := text, true; more; {
@@ -729,7 +792,13 @@ func parseBlocks(text string) ([]Cue, error) {
 		} else {
 			block, more = rest, false
 		}
-		b := strings.Trim(block, "\n")
+		b := block
+		for len(b) > 0 && b[0] == '\n' {
+			b = b[1:]
+		}
+		for len(b) > 0 && b[len(b)-1] == '\n' {
+			b = b[:len(b)-1]
+		}
 		for cur := b; len(cur) > 0; {
 			var l, after string
 			if nl := strings.IndexByte(cur, '\n'); nl >= 0 {
@@ -746,7 +815,7 @@ func parseBlocks(text string) ([]Cue, error) {
 				sorted = false
 			}
 			prevStart = start
-			cues = append(cues, Cue{Start: start, End: end, Text: plainMarkup(after)})
+			cues = append(cues, Cue{Start: start, End: end, Text: plainMarkupScratch(after, &inBuf, &outBuf, &repBuf)})
 			break
 		}
 	}
@@ -769,6 +838,7 @@ func parseVTT(text string) ([]Cue, error) {
 // by its Format line.
 func parseASS(text string) ([]Cue, error) {
 	var cues []Cue
+	var assBuf strings.Builder
 	inEvents := false
 	// Default format: layer, start, end, style, name, marginl, marginr, marginv, effect, text
 	numFields, startCol, endCol, textCol := 10, 1, 2, 9
@@ -902,7 +972,7 @@ func parseASS(text string) ([]Cue, error) {
 			c.End, err = parseClock(strings.TrimSpace(endStr))
 		}
 		if err == nil && textCol >= 0 {
-			c.Text = plainASS(textStr)
+			c.Text = plainASSWith(&assBuf, textStr)
 		}
 		if err == nil && c.Text != "" {
 			if len(cues) > 0 && c.Start < prevStart {

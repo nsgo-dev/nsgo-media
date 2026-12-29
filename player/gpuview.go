@@ -186,8 +186,9 @@ type gpuPicture struct {
 	paramsData [16]float32
 	paramsSet  bool
 
-	up          *uploaded   // the textures pictures in memory upload into
-	stagingPool [2][][]byte // recycled upload staging buffers (0=luma, 1=chroma)
+	up           *uploaded   // the textures pictures in memory upload into
+	stagingPool  [2][][]byte // recycled upload staging buffers (0=luma, 1=chroma)
+	importedPool []*imported // recycled imported structs for uploaded frames
 
 	cur      *imported   // the picture showing
 	retiring []*imported // pictures shown before, until the GPU is done
@@ -221,10 +222,14 @@ type uploaded struct {
 }
 
 func (u *uploaded) close() {
-	for _, c := range []interface{ Close() error }{u.group, u.luma, u.chroma} {
-		if c != nil {
-			c.Close()
-		}
+	if u.group != nil {
+		u.group.Close()
+	}
+	if u.luma != nil {
+		u.luma.Close()
+	}
+	if u.chroma != nil {
+		u.chroma.Close()
 	}
 }
 
@@ -310,6 +315,25 @@ func (g *gpuPicture) drop() {
 		g.up = nil
 	}
 	g.stagingPool = [2][][]byte{}
+	g.importedPool = nil
+}
+
+func (g *gpuPicture) getImported() *imported {
+	if n := len(g.importedPool); n > 0 {
+		im := g.importedPool[n-1]
+		g.importedPool[n-1] = nil
+		g.importedPool = g.importedPool[:n-1]
+		return im
+	}
+	return new(imported)
+}
+
+func (g *gpuPicture) putImported(im *imported) {
+	if len(g.importedPool) >= 4 {
+		return
+	}
+	*im = imported{}
+	g.importedPool = append(g.importedPool, im)
 }
 
 func (g *gpuPicture) getStaging(plane, n int) []byte {
@@ -332,20 +356,30 @@ func (g *gpuPicture) putStaging(plane int, b []byte) {
 
 func (im *imported) close() {
 	if !im.shared {
-		for _, c := range []interface{ Close() error }{im.group, im.luma, im.chroma} {
-			if c != nil {
-				c.Close()
-			}
+		if im.group != nil {
+			im.group.Close()
+		}
+		if im.luma != nil {
+			im.luma.Close()
+		}
+		if im.chroma != nil {
+			im.chroma.Close()
 		}
 	}
-	if im.owner != nil {
+	if im.release != nil {
+		im.release()
+		im.release = nil
+	}
+	if owner := im.owner; owner != nil {
 		for i, b := range im.staging {
-			im.owner.putStaging(i, b)
+			owner.putStaging(i, b)
 			im.staging[i] = nil
 		}
 		im.owner = nil
+		if im.shared {
+			owner.putImported(im)
+		}
 	}
-	im.release()
 }
 
 // draw shows f, the frame showing, when it is a picture on the GPU, and
@@ -507,10 +541,12 @@ func (g *gpuPicture) upload(f *pipeline.Frame) *imported {
 		staging[i] = buf
 		g.dev.WriteTexture(t, gpu.TextureCopy{Texture: t}, buf, gpu.DataLayout{BytesPerRow: pl.Pitch})
 	}
-	return &imported{
-		frame: f, release: func() {}, luma: u.luma, chroma: u.chroma, group: u.group, shared: true,
+	im := g.getImported()
+	*im = imported{
+		frame: f, luma: u.luma, chroma: u.chroma, group: u.group, shared: true,
 		staging: staging, owner: g, width: pic.Width, height: pic.Height,
 	}
+	return im
 }
 
 // submit draws a frame: the picture of group turned by quad, or nothing.

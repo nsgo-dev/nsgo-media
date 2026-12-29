@@ -380,6 +380,62 @@ func TestUnpremulTableExact(t *testing.T) {
 			}
 		}
 	}
+	// Verify branchless premultiply and unpremultiply across all alpha values
+	// including 0 and 255, plus non-multiple-of-4 pixel tail.
+	const npix = 256 + 3
+	src := make([]byte, npix*4)
+	dst := make([]byte, npix*4)
+	for i := range npix {
+		a := byte(i % 256)
+		src[i*4] = byte((i * 37) % 256)
+		src[i*4+1] = byte((i * 73) % 256)
+		src[i*4+2] = byte((i * 113) % 256)
+		src[i*4+3] = a
+	}
+	premultiply(dst, src)
+	for i := range npix {
+		a := int(src[i*4+3])
+		for ch := range 3 {
+			c := int(src[i*4+ch])
+			want := (c*a + 127) / 255
+			if a == 255 {
+				want = c
+			} else if a == 0 {
+				want = 0
+			} else {
+				v := c*a + 128
+				want = (v + (v >> 8)) >> 8
+			}
+			if int(dst[i*4+ch]) != want {
+				t.Fatalf("premultiply pix %d ch %d (c=%d a=%d): got %d, want %d", i, ch, c, a, dst[i*4+ch], want)
+			}
+		}
+		if dst[i*4+3] != src[i*4+3] {
+			t.Fatalf("premultiply pix %d alpha: got %d, want %d", i, dst[i*4+3], src[i*4+3])
+		}
+	}
+	unpremultiply(dst, src)
+	for i := range npix {
+		a := int(src[i*4+3])
+		for ch := range 3 {
+			c := int(src[i*4+ch])
+			var want int
+			switch a {
+			case 0:
+				want = 0
+			case 255:
+				want = c
+			default:
+				want = min(255, (c*255+a/2)/a)
+			}
+			if int(dst[i*4+ch]) != want {
+				t.Fatalf("unpremultiply pix %d ch %d (c=%d a=%d): got %d, want %d", i, ch, c, a, dst[i*4+ch], want)
+			}
+		}
+		if dst[i*4+3] != src[i*4+3] {
+			t.Fatalf("unpremultiply pix %d alpha: got %d, want %d", i, dst[i*4+3], src[i*4+3])
+		}
+	}
 }
 
 // BenchmarkWrite1080p compares the CPU a 1080p frame captured as BGRA with padded rows costs written with WriteFrame against swizzling it into an *image.RGBA for WriteVideo, each on the platform's first H.264 encoder. cpu-ns/op is the process's CPU time, the encoder's threads included.

@@ -228,11 +228,26 @@ func alignSegments(xs []*indexedFile) {
 		}
 		starts = shared
 	}
+	// When consecutive aligned start times stay more than 2*startDrift apart,
+	// each starts[j] maps to a strictly increasing index idx >= j in every
+	// file's segment slice, so x.segments can be overwritten in place safely.
+	inPlace := true
+	for j := 1; j < len(starts); j++ {
+		if starts[j]-starts[j-1] <= 2*startDrift {
+			inPlace = false
+			break
+		}
+	}
 	for _, x := range xs {
 		segs := x.segments
 		nSegs := len(segs)
 		lastEnd := segs[nSegs-1].end
-		joined := make([]fileSegment, 0, len(starts))
+		var joined []fileSegment
+		if inPlace && len(starts) <= len(segs) {
+			joined = segs[:0]
+		} else {
+			joined = make([]fileSegment, 0, len(starts))
+		}
 		k := 0
 		for j, at := range starts {
 			s := segs[0]
@@ -331,6 +346,7 @@ func parseSidx(b []byte, end int64) *indexedFile {
 		return nil
 	}
 	b = b[:12*n]
+	_ = b[len(b)-1]
 	x.segments = make([]fileSegment, 0, n)
 	scale64 := uint64(scale)
 	exactMul := uint64(time.Second)%scale64 == 0
@@ -509,76 +525,87 @@ func ebmlUint(data []byte) (v uint64) {
 // starts, -1 when b ends before, and ends, -1 when the size is unknown.
 func ebmlElement(b []byte, at int64) (id uint32, start, body, end int64) {
 	start = at
-	nLen := int64(len(b))
-	if at >= nLen {
+	nLen := len(b)
+	pos := int(at)
+	if pos < 0 || pos >= nLen {
 		return 0, start, -1, -1
 	}
-	b0 := b[at]
+	b0 := b[pos]
 	if b0 >= 0x80 {
 		id = uint32(b0)
-		at++
+		pos++
+		// Fast path for the common 1-byte ID + 1-byte size element (CuePoint/CueTime/CueTrackPositions/CueClusterPosition).
+		if pos < nLen {
+			if s0 := b[pos]; s0 >= 0x80 {
+				pos++
+				if s0 == 0xff {
+					return id, start, int64(pos), -1
+				}
+				return id, start, int64(pos), int64(pos) + int64(s0&0x7f)
+			}
+		}
 	} else if b0 >= 0x40 {
-		if at+2 > nLen {
+		if pos+2 > nLen {
 			return 0, start, -1, -1
 		}
-		id = uint32(b0)<<8 | uint32(b[at+1])
-		at += 2
+		id = uint32(b0)<<8 | uint32(b[pos+1])
+		pos += 2
 	} else {
 		if b0 == 0 {
 			return 0, start, -1, -1
 		}
 		n := bits.LeadingZeros8(b0) + 1
-		if n > 4 || at+int64(n) > nLen {
+		if n > 4 || pos+n > nLen {
 			return 0, start, -1, -1
 		}
 		var v uint32
 		for i := range n {
-			v = v<<8 | uint32(b[at+int64(i)])
+			v = v<<8 | uint32(b[pos+i])
 		}
 		id = v
-		at += int64(n)
+		pos += n
 	}
 
-	if at >= nLen {
+	if pos >= nLen {
 		return 0, start, -1, -1
 	}
-	s0 := b[at]
+	s0 := b[pos]
 	if s0 >= 0x80 {
-		at++
+		pos++
 		if s0 == 0xff {
-			return id, start, at, -1
+			return id, start, int64(pos), -1
 		}
-		return id, start, at, at + int64(s0&0x7f)
+		return id, start, int64(pos), int64(pos) + int64(s0&0x7f)
 	}
 	if s0 >= 0x40 {
-		if at+2 > nLen {
+		if pos+2 > nLen {
 			return 0, start, -1, -1
 		}
-		sz := int64(s0&0x3f)<<8 | int64(b[at+1])
-		at += 2
+		sz := int64(s0&0x3f)<<8 | int64(b[pos+1])
+		pos += 2
 		if sz == 0x3fff {
-			return id, start, at, -1
+			return id, start, int64(pos), -1
 		}
-		return id, start, at, at + sz
+		return id, start, int64(pos), int64(pos) + sz
 	}
 	if s0 == 0 {
 		return 0, start, -1, -1
 	}
 	sn := bits.LeadingZeros8(s0) + 1
-	if sn > 8 || at+int64(sn) > nLen {
+	if sn > 8 || pos+sn > nLen {
 		return 0, start, -1, -1
 	}
 	var size uint64
 	for i := range sn {
-		size = size<<8 | uint64(b[at+int64(i)])
+		size = size<<8 | uint64(b[pos+i])
 	}
-	at += int64(sn)
+	pos += sn
 	mask := uint64(1)<<(7*sn) - 1
 	size &= mask
 	if size == mask {
-		return id, start, at, -1
+		return id, start, int64(pos), -1
 	}
-	return id, start, at, at + int64(size)
+	return id, start, int64(pos), int64(pos) + int64(size)
 }
 
 // writeTemplate writes the SegmentTemplate that lists x, the i-th file.

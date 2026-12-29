@@ -72,6 +72,39 @@ func BenchmarkAudioOpus(b *testing.B) {
 	})
 }
 
+func TestToInt16Parity(t *testing.T) {
+	ref := func(s float32) int16 {
+		if s >= 1 {
+			return 32767
+		}
+		if s <= -1 {
+			return -32767
+		}
+		v := float64(s) * 32767
+		if v >= 0 {
+			return int16(v + 0.5)
+		}
+		if v < 0 {
+			return int16(v - 0.5)
+		}
+		return 0
+	}
+	cases := []float32{
+		0, float32(math.Copysign(0, -1)), 1, -1, 1.5, -1.5,
+		float32(math.Inf(1)), float32(math.Inf(-1)), float32(math.NaN()),
+		0.5 / 32767, -0.5 / 32767, 1.5 / 32767, -1.5 / 32767,
+		0.99999, -0.99999, 1e-7, -1e-7,
+	}
+	for i := -1000; i <= 1000; i++ {
+		cases = append(cases, float32(i)/997.0)
+	}
+	for _, s := range cases {
+		if got, want := toInt16(s), ref(s); got != want {
+			t.Fatalf("toInt16(%g) = %d, want %d", s, got, want)
+		}
+	}
+}
+
 func BenchmarkToInt16(b *testing.B) {
 	in := make([]float32, 4800)
 	for i := range in {
