@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"math"
 	"runtime"
-	"slices"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -187,7 +186,8 @@ type gpuPicture struct {
 	paramsData [16]float32
 	paramsSet  bool
 
-	up *uploaded // the textures pictures in memory upload into
+	up          *uploaded   // the textures pictures in memory upload into
+	stagingPool [2][][]byte // recycled upload staging buffers (0=luma, 1=chroma)
 
 	cur      *imported   // the picture showing
 	retiring []*imported // pictures shown before, until the GPU is done
@@ -204,6 +204,8 @@ type imported struct {
 	luma, chroma  *gpu.Texture
 	group         *gpu.BindGroup
 	shared        bool            // luma, chroma and group are the view's upload textures
+	staging       [2][]byte       // pooled staging buffers returned to owner on close
+	owner         *gpuPicture     // non-nil when staging buffers are pooled
 	fence         *gpu.FrameFence // of the last frame that sampled it
 	width, height int
 }
@@ -307,6 +309,25 @@ func (g *gpuPicture) drop() {
 		g.up.close()
 		g.up = nil
 	}
+	g.stagingPool = [2][][]byte{}
+}
+
+func (g *gpuPicture) getStaging(plane, n int) []byte {
+	if pool := g.stagingPool[plane]; len(pool) > 0 {
+		b := pool[len(pool)-1]
+		g.stagingPool[plane] = pool[:len(pool)-1]
+		if cap(b) >= n {
+			return b[:n]
+		}
+	}
+	return make([]byte, n)
+}
+
+func (g *gpuPicture) putStaging(plane int, b []byte) {
+	if b == nil || len(g.stagingPool[plane]) >= 4 {
+		return
+	}
+	g.stagingPool[plane] = append(g.stagingPool[plane], b)
 }
 
 func (im *imported) close() {
@@ -316,6 +337,13 @@ func (im *imported) close() {
 				c.Close()
 			}
 		}
+	}
+	if im.owner != nil {
+		for i, b := range im.staging {
+			im.owner.putStaging(i, b)
+			im.staging[i] = nil
+		}
+		im.owner = nil
 	}
 	im.release()
 }
@@ -471,13 +499,17 @@ func (g *gpuPicture) upload(f *pipeline.Frame) *imported {
 		}
 		g.up = u
 	}
-	for i, t := range []*gpu.Texture{u.luma, u.chroma} {
+	var staging [2][]byte
+	for i, t := range [2]*gpu.Texture{u.luma, u.chroma} {
 		pl := pic.Planes[i]
-		g.dev.WriteTexture(t, gpu.TextureCopy{Texture: t}, slices.Clone(pl.Data), gpu.DataLayout{BytesPerRow: pl.Pitch})
+		buf := g.getStaging(i, len(pl.Data))
+		copy(buf, pl.Data)
+		staging[i] = buf
+		g.dev.WriteTexture(t, gpu.TextureCopy{Texture: t}, buf, gpu.DataLayout{BytesPerRow: pl.Pitch})
 	}
 	return &imported{
 		frame: f, release: func() {}, luma: u.luma, chroma: u.chroma, group: u.group, shared: true,
-		width: pic.Width, height: pic.Height,
+		staging: staging, owner: g, width: pic.Width, height: pic.Height,
 	}
 }
 

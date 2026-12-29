@@ -1,6 +1,7 @@
 package mediafile
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -81,16 +82,17 @@ type VideoReader struct {
 	lastPTS  int64
 	// intra reports every picture decoded so far a keyframe, so seeking
 	// costs no more than decoding the next.
-	intra   bool
-	scaler  ffmpeg.Scaler
-	wrap    *ffmpeg.Frame // a colour picture with its alpha plane
-	buf     unsafe.Pointer
-	bufSize int
-	pix     []byte // cur's pixels, upright
-	pixW    int    // pix's size, upright
-	pixH    int
-	pixOf   *picture
-	closed  bool
+	intra      bool
+	scaler     ffmpeg.Scaler
+	wrap       *ffmpeg.Frame // a colour picture with its alpha plane
+	freeFrames []*ffmpeg.Frame
+	buf        unsafe.Pointer
+	bufSize    int
+	pix        []byte // cur's pixels, upright
+	pixW       int    // pix's size, upright
+	pixH       int
+	pixOf      *picture
+	closed     bool
 }
 
 // picture is a decoded picture in memory, with its alpha from a separate
@@ -98,16 +100,6 @@ type VideoReader struct {
 type picture struct {
 	f, a *ffmpeg.Frame
 	pts  int64
-}
-
-func (p *picture) free() {
-	if p == nil {
-		return
-	}
-	p.f.Free()
-	if p.a != nil {
-		p.a.Free()
-	}
 }
 
 // forward is how far past the next picture Frame decodes on instead of
@@ -264,10 +256,40 @@ func (r *VideoReader) retry(do func() error) error {
 	return err
 }
 
+func (r *VideoReader) getFrame() *ffmpeg.Frame {
+	if n := len(r.freeFrames); n > 0 {
+		f := r.freeFrames[n-1]
+		r.freeFrames[n-1] = nil
+		r.freeFrames = r.freeFrames[:n-1]
+		return f
+	}
+	return ffmpeg.NewFrame()
+}
+
+func (r *VideoReader) putFrame(f *ffmpeg.Frame) {
+	if f == nil {
+		return
+	}
+	f.Unref()
+	if len(r.freeFrames) < 8 {
+		r.freeFrames = append(r.freeFrames, f)
+		return
+	}
+	f.Free()
+}
+
+func (r *VideoReader) freePicture(p *picture) {
+	if p == nil {
+		return
+	}
+	r.putFrame(p.f)
+	r.putFrame(p.a)
+}
+
 // drop frees the reader's pictures.
 func (r *VideoReader) drop() {
-	r.cur.free()
-	r.next.free()
+	r.freePicture(r.cur)
+	r.freePicture(r.next)
 	r.cur, r.next, r.first, r.given, r.pixOf = nil, nil, false, false, nil
 }
 
@@ -399,7 +421,7 @@ func (r *VideoReader) show(target int64) error {
 
 // advance makes next cur and decodes the one after it.
 func (r *VideoReader) advance() error {
-	r.cur.free()
+	r.freePicture(r.cur)
 	r.cur, r.next, r.first, r.given = r.next, nil, false, false
 	next, err := r.decode()
 	r.next = next
@@ -442,7 +464,7 @@ func (r *VideoReader) seekTo(target int64) error {
 			continue
 		}
 		if p.pts > target && !atStart {
-			p.free()
+			r.freePicture(p)
 			back = max(back*2, step)
 			continue
 		}
@@ -466,7 +488,7 @@ func (r *VideoReader) reset() {
 		r.alpha.Flush()
 	}
 	for _, a := range r.alphas {
-		a.Free()
+		r.putFrame(a)
 	}
 	r.alphas = r.alphas[:0]
 	r.drop()
@@ -477,7 +499,7 @@ func (r *VideoReader) reset() {
 // decode returns the next picture in presentation order, nil after the
 // last.
 func (r *VideoReader) decode() (*picture, error) {
-	f := ffmpeg.NewFrame()
+	f := r.getFrame()
 	if f == nil {
 		return nil, errors.New("mediafile: out of memory")
 	}
@@ -487,15 +509,15 @@ func (r *VideoReader) decode() (*picture, error) {
 			return r.picture(f)
 		}
 		if ffmpeg.IsEOF(err) || ffmpeg.IsAgain(err) && r.draining {
-			f.Free()
+			r.putFrame(f)
 			return nil, nil
 		}
 		if !ffmpeg.IsAgain(err) {
-			f.Free()
+			r.putFrame(f)
 			return nil, err
 		}
 		if err := r.feed(); err != nil {
-			f.Free()
+			r.putFrame(f)
 			return nil, err
 		}
 	}
@@ -553,13 +575,13 @@ func (r *VideoReader) sendAlpha() {
 
 func (r *VideoReader) receiveAlpha() {
 	for {
-		f := ffmpeg.NewFrame()
+		f := r.getFrame()
 		if f == nil || r.alpha.Receive(f) != nil {
-			f.Free()
+			r.putFrame(f)
 			return
 		}
 		if len(r.alphas) == 32 {
-			r.alphas[0].Free()
+			r.putFrame(r.alphas[0])
 			r.alphas = slices.Delete(r.alphas, 0, 1)
 		}
 		r.alphas = append(r.alphas, f)
@@ -577,7 +599,7 @@ func (r *VideoReader) picture(f *ffmpeg.Frame) (*picture, error) {
 	}
 	if f.Hardware() {
 		sw, err := r.download(f)
-		f.Free()
+		r.putFrame(f)
 		if err != nil {
 			return nil, err
 		}
@@ -589,7 +611,7 @@ func (r *VideoReader) picture(f *ffmpeg.Frame) (*picture, error) {
 	}
 	p := &picture{f: f, pts: pts}
 	for len(r.alphas) > 0 && r.alphas[0].PTS() < framePTS {
-		r.alphas[0].Free()
+		r.putFrame(r.alphas[0])
 		r.alphas = slices.Delete(r.alphas, 0, 1)
 	}
 	if len(r.alphas) > 0 && r.alphas[0].PTS() == framePTS {
@@ -605,18 +627,18 @@ func (r *VideoReader) picture(f *ffmpeg.Frame) (*picture, error) {
 // and NV12 and P010 repacked into the planar format, which swscale
 // converts on a path of its own that rounds otherwise on x86.
 func (r *VideoReader) download(hw *ffmpeg.Frame) (*ffmpeg.Frame, error) {
-	f := ffmpeg.NewFrame()
+	f := r.getFrame()
 	if f == nil {
 		return nil, errors.New("mediafile: out of memory")
 	}
 	if err := hw.TransferTo(f); err != nil {
-		f.Free()
+		r.putFrame(f)
 		return nil, fmt.Errorf("mediafile: copy a hardware picture: %w", err)
 	}
 	// The color description, chroma location and side data, which swscale
 	// follows, as software decoding gives them.
 	if err := f.CopyProps(hw); err != nil {
-		f.Free()
+		r.putFrame(f)
 		return nil, err
 	}
 	from, to := ffmpeg.PixelFormatName(f.Format()), ffmpeg.PixelFormatName(r.stream.Params().Format())
@@ -629,19 +651,19 @@ func (r *VideoReader) download(hw *ffmpeg.Frame) (*ffmpeg.Frame, error) {
 		return f, nil
 	}
 	w, h := f.Width(), f.Height()
-	p := ffmpeg.NewFrame()
+	p := r.getFrame()
 	if p == nil {
-		f.Free()
+		r.putFrame(f)
 		return nil, errors.New("mediafile: out of memory")
 	}
 	if err := p.AllocBuffer(w, h, r.stream.Params().Format()); err != nil {
-		f.Free()
-		p.Free()
+		r.putFrame(f)
+		r.putFrame(p)
 		return nil, err
 	}
 	if err := p.CopyProps(f); err != nil {
-		f.Free()
-		p.Free()
+		r.putFrame(f)
+		r.putFrame(p)
 		return nil, err
 	}
 	plane := func(fr *ffmpeg.Frame, i, rows int) ([]byte, int) {
@@ -679,37 +701,52 @@ func (r *VideoReader) download(hw *ffmpeg.Frame) (*ffmpeg.Frame, error) {
 			}
 		}
 	} else {
-		u16 := func(b []byte) []uint16 { return unsafe.Slice((*uint16)(unsafe.Pointer(unsafe.SliceData(b))), len(b)/2) }
+		le := binary.LittleEndian
 		for row := range h {
-			src, dst := u16(y[row*ys:row*ys+2*w]), u16(py[row*pys:row*pys+2*w])
+			src := y[row*ys : row*ys+2*w]
+			dst := py[row*pys : row*pys+2*w]
+			_ = src[2*w-1]
+			_ = dst[2*w-1]
 			x := 0
 			for ; x+3 < w; x += 4 {
-				dst[x] = src[x] >> shift
-				dst[x+1] = src[x+1] >> shift
-				dst[x+2] = src[x+2] >> shift
-				dst[x+3] = src[x+3] >> shift
+				o := 2 * x
+				le.PutUint16(dst[o:], le.Uint16(src[o:])>>shift)
+				le.PutUint16(dst[o+2:], le.Uint16(src[o+2:])>>shift)
+				le.PutUint16(dst[o+4:], le.Uint16(src[o+4:])>>shift)
+				le.PutUint16(dst[o+6:], le.Uint16(src[o+6:])>>shift)
 			}
 			for ; x < w; x++ {
-				dst[x] = src[x] >> shift
+				o := 2 * x
+				le.PutUint16(dst[o:], le.Uint16(src[o:])>>shift)
 			}
 		}
 		for row := range ch {
-			src := u16(uv[row*uvs : row*uvs+4*cw])
-			u := u16(pu[row*pus : row*pus+2*cw])
-			v := u16(pv[row*pvs : row*pvs+2*cw])
+			src := uv[row*uvs : row*uvs+4*cw]
+			u := pu[row*pus : row*pus+2*cw]
+			v := pv[row*pvs : row*pvs+2*cw]
+			_ = src[4*cw-1]
+			_ = u[2*cw-1]
+			_ = v[2*cw-1]
 			x := 0
 			for ; x+3 < cw; x += 4 {
-				u[x], v[x] = src[2*x]>>shift, src[2*x+1]>>shift
-				u[x+1], v[x+1] = src[2*x+2]>>shift, src[2*x+3]>>shift
-				u[x+2], v[x+2] = src[2*x+4]>>shift, src[2*x+5]>>shift
-				u[x+3], v[x+3] = src[2*x+6]>>shift, src[2*x+7]>>shift
+				so, do := 4*x, 2*x
+				le.PutUint16(u[do:], le.Uint16(src[so:])>>shift)
+				le.PutUint16(v[do:], le.Uint16(src[so+2:])>>shift)
+				le.PutUint16(u[do+2:], le.Uint16(src[so+4:])>>shift)
+				le.PutUint16(v[do+2:], le.Uint16(src[so+6:])>>shift)
+				le.PutUint16(u[do+4:], le.Uint16(src[so+8:])>>shift)
+				le.PutUint16(v[do+4:], le.Uint16(src[so+10:])>>shift)
+				le.PutUint16(u[do+6:], le.Uint16(src[so+12:])>>shift)
+				le.PutUint16(v[do+6:], le.Uint16(src[so+14:])>>shift)
 			}
 			for ; x < cw; x++ {
-				u[x], v[x] = src[2*x]>>shift, src[2*x+1]>>shift
+				so, do := 4*x, 2*x
+				le.PutUint16(u[do:], le.Uint16(src[so:])>>shift)
+				le.PutUint16(v[do:], le.Uint16(src[so+2:])>>shift)
 			}
 		}
 	}
-	f.Free()
+	r.putFrame(f)
 	return p, nil
 }
 
@@ -797,8 +834,14 @@ func rotate(dst, src []byte, w, h, deg int) {
 		return
 	}
 	n := w * h
-	d := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(dst))), n)
-	s := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(src))), n)
+	nb := n * 4
+	d := dst[:nb]
+	s := src[:nb]
+	_ = d[nb-1]
+	_ = s[nb-1]
+	le := binary.LittleEndian
+	w4 := w * 4
+	h4 := h * 4
 	const tileX = 32
 	switch deg {
 	case 90: // dst is h×w; src (x, y) goes to (h-1-y, x)
@@ -806,86 +849,92 @@ func rotate(dst, src []byte, w, h, deg int) {
 		for x0 := 0; x0 < w; x0 += tileX {
 			xEnd := min(x0+tileX, w)
 			tw := xEnd - x0
+			tw4 := tw * 4
+			x04 := x0 * 4
 			for y := h - 1; y >= h8; y-- {
-				row := s[y*w+x0 : y*w+xEnd]
-				dy := h - 1 - y
-				for dx, v := range row {
-					d[(x0+dx)*h+dy] = v
+				row := s[y*w4+x04 : y*w4+x04+tw4]
+				dy4 := (h - 1 - y) * 4
+				for dx := range tw {
+					le.PutUint32(d[(x0+dx)*h4+dy4:], le.Uint32(row[dx*4:]))
 				}
 			}
 			for y := h8 - 8; y >= 0; y -= 8 {
-				s0 := s[y*w+x0 : y*w+xEnd]
-				s1 := s[(y+1)*w+x0 : (y+1)*w+xEnd]
-				s2 := s[(y+2)*w+x0 : (y+2)*w+xEnd]
-				s3 := s[(y+3)*w+x0 : (y+3)*w+xEnd]
-				s4 := s[(y+4)*w+x0 : (y+4)*w+xEnd]
-				s5 := s[(y+5)*w+x0 : (y+5)*w+xEnd]
-				s6 := s[(y+6)*w+x0 : (y+6)*w+xEnd]
-				s7 := s[(y+7)*w+x0 : (y+7)*w+xEnd]
-				_ = s7[tw-1]
-				base := h - y - 8
+				s0 := s[y*w4+x04 : y*w4+x04+tw4]
+				s1 := s[(y+1)*w4+x04 : (y+1)*w4+x04+tw4]
+				s2 := s[(y+2)*w4+x04 : (y+2)*w4+x04+tw4]
+				s3 := s[(y+3)*w4+x04 : (y+3)*w4+x04+tw4]
+				s4 := s[(y+4)*w4+x04 : (y+4)*w4+x04+tw4]
+				s5 := s[(y+5)*w4+x04 : (y+5)*w4+x04+tw4]
+				s6 := s[(y+6)*w4+x04 : (y+6)*w4+x04+tw4]
+				s7 := s[(y+7)*w4+x04 : (y+7)*w4+x04+tw4]
+				_ = s7[tw4-1]
+				base4 := (h - y - 8) * 4
 				for dx := range tw {
-					drow := d[(x0+dx)*h+base : (x0+dx)*h+base+8]
-					drow[7] = s0[dx]
-					drow[6] = s1[dx]
-					drow[5] = s2[dx]
-					drow[4] = s3[dx]
-					drow[3] = s4[dx]
-					drow[2] = s5[dx]
-					drow[1] = s6[dx]
-					drow[0] = s7[dx]
+					dx4 := dx * 4
+					drow := d[(x0+dx)*h4+base4 : (x0+dx)*h4+base4+32]
+					le.PutUint32(drow[28:], le.Uint32(s0[dx4:]))
+					le.PutUint32(drow[24:], le.Uint32(s1[dx4:]))
+					le.PutUint32(drow[20:], le.Uint32(s2[dx4:]))
+					le.PutUint32(drow[16:], le.Uint32(s3[dx4:]))
+					le.PutUint32(drow[12:], le.Uint32(s4[dx4:]))
+					le.PutUint32(drow[8:], le.Uint32(s5[dx4:]))
+					le.PutUint32(drow[4:], le.Uint32(s6[dx4:]))
+					le.PutUint32(drow[0:], le.Uint32(s7[dx4:]))
 				}
 			}
 		}
 	case 180:
-		_ = d[n-1]
-		_ = s[n-1]
 		i := 0
-		for ; i+7 < n; i += 8 {
-			j := n - 1 - i
-			d[j] = s[i]
-			d[j-1] = s[i+1]
-			d[j-2] = s[i+2]
-			d[j-3] = s[i+3]
-			d[j-4] = s[i+4]
-			d[j-5] = s[i+5]
-			d[j-6] = s[i+6]
-			d[j-7] = s[i+7]
+		for ; i+31 < nb; i += 32 {
+			j := nb - 4 - i
+			le.PutUint32(d[j:], le.Uint32(s[i:]))
+			le.PutUint32(d[j-4:], le.Uint32(s[i+4:]))
+			le.PutUint32(d[j-8:], le.Uint32(s[i+8:]))
+			le.PutUint32(d[j-12:], le.Uint32(s[i+12:]))
+			le.PutUint32(d[j-16:], le.Uint32(s[i+16:]))
+			le.PutUint32(d[j-20:], le.Uint32(s[i+20:]))
+			le.PutUint32(d[j-24:], le.Uint32(s[i+24:]))
+			le.PutUint32(d[j-28:], le.Uint32(s[i+28:]))
 		}
-		for ; i < n; i++ {
-			d[n-1-i] = s[i]
+		for ; i < nb; i += 4 {
+			le.PutUint32(d[nb-4-i:], le.Uint32(s[i:]))
 		}
 	case 270: // dst is h×w; src (x, y) goes to (y, w-1-x)
 		h8 := h &^ 7
 		for x0 := 0; x0 < w; x0 += tileX {
 			xEnd := min(x0+tileX, w)
 			tw := xEnd - x0
+			tw4 := tw * 4
+			x04 := x0 * 4
 			for y := 0; y < h8; y += 8 {
-				s0 := s[y*w+x0 : y*w+xEnd]
-				s1 := s[(y+1)*w+x0 : (y+1)*w+xEnd]
-				s2 := s[(y+2)*w+x0 : (y+2)*w+xEnd]
-				s3 := s[(y+3)*w+x0 : (y+3)*w+xEnd]
-				s4 := s[(y+4)*w+x0 : (y+4)*w+xEnd]
-				s5 := s[(y+5)*w+x0 : (y+5)*w+xEnd]
-				s6 := s[(y+6)*w+x0 : (y+6)*w+xEnd]
-				s7 := s[(y+7)*w+x0 : (y+7)*w+xEnd]
-				_ = s7[tw-1]
+				s0 := s[y*w4+x04 : y*w4+x04+tw4]
+				s1 := s[(y+1)*w4+x04 : (y+1)*w4+x04+tw4]
+				s2 := s[(y+2)*w4+x04 : (y+2)*w4+x04+tw4]
+				s3 := s[(y+3)*w4+x04 : (y+3)*w4+x04+tw4]
+				s4 := s[(y+4)*w4+x04 : (y+4)*w4+x04+tw4]
+				s5 := s[(y+5)*w4+x04 : (y+5)*w4+x04+tw4]
+				s6 := s[(y+6)*w4+x04 : (y+6)*w4+x04+tw4]
+				s7 := s[(y+7)*w4+x04 : (y+7)*w4+x04+tw4]
+				_ = s7[tw4-1]
+				y4 := y * 4
 				for dx := range tw {
-					drow := d[(w-1-(x0+dx))*h+y : (w-1-(x0+dx))*h+y+8]
-					drow[0] = s0[dx]
-					drow[1] = s1[dx]
-					drow[2] = s2[dx]
-					drow[3] = s3[dx]
-					drow[4] = s4[dx]
-					drow[5] = s5[dx]
-					drow[6] = s6[dx]
-					drow[7] = s7[dx]
+					dx4 := dx * 4
+					drow := d[(w-1-(x0+dx))*h4+y4 : (w-1-(x0+dx))*h4+y4+32]
+					le.PutUint32(drow[0:], le.Uint32(s0[dx4:]))
+					le.PutUint32(drow[4:], le.Uint32(s1[dx4:]))
+					le.PutUint32(drow[8:], le.Uint32(s2[dx4:]))
+					le.PutUint32(drow[12:], le.Uint32(s3[dx4:]))
+					le.PutUint32(drow[16:], le.Uint32(s4[dx4:]))
+					le.PutUint32(drow[20:], le.Uint32(s5[dx4:]))
+					le.PutUint32(drow[24:], le.Uint32(s6[dx4:]))
+					le.PutUint32(drow[28:], le.Uint32(s7[dx4:]))
 				}
 			}
 			for y := h8; y < h; y++ {
-				row := s[y*w+x0 : y*w+xEnd]
-				for dx, v := range row {
-					d[(w-1-(x0+dx))*h+y] = v
+				row := s[y*w4+x04 : y*w4+x04+tw4]
+				y4 := y * 4
+				for dx := range tw {
+					le.PutUint32(d[(w-1-(x0+dx))*h4+y4:], le.Uint32(row[dx*4:]))
 				}
 			}
 		}
@@ -929,5 +978,9 @@ func (r *VideoReader) release() {
 		r.wrap.Free()
 		r.wrap = nil
 	}
+	for _, f := range r.freeFrames {
+		f.Free()
+	}
+	r.freeFrames = nil
 	r.in.Close()
 }

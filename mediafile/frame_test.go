@@ -369,6 +369,19 @@ func TestRotateParity(t *testing.T) {
 	}
 }
 
+func TestUnpremulTableExact(t *testing.T) {
+	for a := 1; a < 255; a++ {
+		entry := unpremulTable[a]
+		for c := 0; c <= 255; c++ {
+			want := min(255, (c*255+a/2)/a)
+			got := int(min(255, (uint32(c)*entry.inv+entry.bias)>>16))
+			if got != want {
+				t.Fatalf("a=%d c=%d: got %d, want %d", a, c, got, want)
+			}
+		}
+	}
+}
+
 // BenchmarkWrite1080p compares the CPU a 1080p frame captured as BGRA with padded rows costs written with WriteFrame against swizzling it into an *image.RGBA for WriteVideo, each on the platform's first H.264 encoder. cpu-ns/op is the process's CPU time, the encoder's threads included.
 func BenchmarkWrite1080p(b *testing.B) {
 	if err := ffmpeg.Load(); err != nil {

@@ -281,9 +281,16 @@ func resolveWithBase(baseURL *url.URL, base, mappedDir, ref string) string {
 func rewriteHLS(data []byte, from string) (out []byte, live bool) {
 	baseURL, _ := parseURL(from)
 	mappedDir := mappedBaseDir(baseURL)
-	var b bytes.Buffer
-	b.Grow(len(data) + len(data)/2)
+	// Estimate output capacity: segment URI lines expand by len(mappedDir).
+	est := len(data) * 2
+	if len(mappedDir) > 0 {
+		est += len(data) / 24 * len(mappedDir)
+	}
+	buf := make([]byte, 0, est)
 	media, ended := false, false
+	extInf := []byte("#EXTINF")
+	extEnd := []byte("#EXT-X-ENDLIST")
+	uriAttr := []byte(`URI="`)
 	for rest := data; len(rest) > 0; {
 		var line []byte
 		if nl := bytes.IndexByte(rest, '\n'); nl >= 0 {
@@ -296,43 +303,36 @@ func rewriteHLS(data []byte, from string) (out []byte, live bool) {
 		t := bytes.TrimSpace(body)
 		switch {
 		case len(t) == 0:
-			b.Write(body)
+			buf = append(buf, body...)
 		case t[0] == '#':
-			if bytes.HasPrefix(t, []byte("#EXTINF")) {
+			if bytes.HasPrefix(t, extInf) {
 				media = true
-			} else if bytes.HasPrefix(t, []byte("#EXT-X-ENDLIST")) {
+			} else if bytes.HasPrefix(t, extEnd) {
 				ended = true
 			}
-			if bytes.Contains(body, []byte(`URI="`)) {
-				b.WriteString(rewriteURIAttrWithBase(string(body), baseURL, from, mappedDir))
+			if idx := bytes.Index(body, uriAttr); idx >= 0 {
+				start := idx + len(uriAttr)
+				if n := bytes.IndexByte(body[start:], '"'); n >= 0 {
+					buf = append(buf, body[:start]...)
+					buf = append(buf, resolveWithBase(baseURL, from, mappedDir, string(body[start:start+n]))...)
+					buf = append(buf, body[start+n:]...)
+				} else {
+					buf = append(buf, body...)
+				}
 			} else {
-				b.Write(body)
+				buf = append(buf, body...)
 			}
 		default:
 			if mappedDir != "" && isSimpleRelPathBytes(t) {
-				b.WriteString(mappedDir)
-				b.Write(t)
+				buf = append(buf, mappedDir...)
+				buf = append(buf, t...)
 			} else {
-				b.WriteString(resolveWithBase(baseURL, from, mappedDir, string(t)))
+				buf = append(buf, resolveWithBase(baseURL, from, mappedDir, string(t))...)
 			}
 		}
-		b.Write(eol)
+		buf = append(buf, eol...)
 	}
-	return b.Bytes(), media && !ended
-}
-
-// rewriteURIAttr maps a tag's URI="..." attribute.
-func rewriteURIAttrWithBase(tag string, baseURL *url.URL, from, mappedDir string) string {
-	i := strings.Index(tag, `URI="`)
-	if i < 0 {
-		return tag
-	}
-	start := i + len(`URI="`)
-	n := strings.IndexByte(tag[start:], '"')
-	if n < 0 {
-		return tag
-	}
-	return tag[:start] + resolveWithBase(baseURL, from, mappedDir, tag[start:start+n]) + tag[start+n:]
+	return buf, media && !ended
 }
 
 // bandwidth estimates the network's rate from the segments downloaded.
@@ -541,10 +541,13 @@ func (s *segmentSource) download(body io.ReadCloser, limit int64, started time.T
 		chunk := *chunkPtr
 		k, err := r.Read(chunk)
 		s.mu.Lock()
+		wasEmpty := s.availLocked() == 0
 		if k > 0 && !s.shut {
 			s.pushChunkLocked(segChunk{ptr: chunkPtr, data: chunk[:k]})
 			n += int64(k)
-			s.cond.Broadcast()
+			if wasEmpty {
+				s.cond.Broadcast()
+			}
 		} else {
 			segmentChunkPool.Put(chunkPtr)
 		}
@@ -586,6 +589,7 @@ func (s *segmentSource) Read(p []byte) (int, error) {
 		}
 		return 0, s.err
 	}
+	prevAvail := s.availLocked()
 	total := 0
 	if s.bufOff < len(s.buf) {
 		n := copy(p, s.buf[s.bufOff:])
@@ -609,7 +613,9 @@ func (s *segmentSource) Read(p []byte) (int, error) {
 		}
 	}
 	s.pos += int64(total)
-	s.cond.Broadcast()
+	if prevAvail >= maxSegmentBuffer && s.availLocked() < maxSegmentBuffer {
+		s.cond.Broadcast()
+	}
 	return total, nil
 }
 
@@ -822,35 +828,26 @@ func xmlLocalName(name []byte) []byte {
 	return name
 }
 
-func containsFoldASCIIBytes(b []byte, sub string) bool {
-	n := len(sub)
-	if n == 0 {
-		return true
+func dashMediaKind(val []byte) string {
+	// Fast path for standard lowercase MIME/content types (e.g. "video/mp4").
+	switch {
+	case bytes.Contains(val, []byte("video")):
+		return "video"
+	case bytes.Contains(val, []byte("audio")):
+		return "audio"
+	case bytes.Contains(val, []byte("text")):
+		return "text"
 	}
-	if len(b) < n {
-		return false
+	low := strings.ToLower(string(val))
+	switch {
+	case strings.Contains(low, "video"):
+		return "video"
+	case strings.Contains(low, "audio"):
+		return "audio"
+	case strings.Contains(low, "text"):
+		return "text"
 	}
-	first := sub[0]
-	for i := 0; i <= len(b)-n; i++ {
-		c := b[i]
-		if c == first || (c >= 'A' && c <= 'Z' && c+'a'-'A' == first) {
-			match := true
-			for j := 1; j < n; j++ {
-				cb := b[i+j]
-				if cb >= 'A' && cb <= 'Z' {
-					cb += 'a' - 'A'
-				}
-				if cb != sub[j] {
-					match = false
-					break
-				}
-			}
-			if match {
-				return true
-			}
-		}
-	}
-	return false
+	return ""
 }
 
 func xmlEscapeToString(s string) string {
@@ -970,13 +967,8 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, files []dashF
 					live = true
 				}
 			case "contentType", "mimeType":
-				switch {
-				case containsFoldASCIIBytes(val, "video"):
-					child.kind = "video"
-				case containsFoldASCIIBytes(val, "audio"):
-					child.kind = "audio"
-				case containsFoldASCIIBytes(val, "text"):
-					child.kind = "text"
+				if k := dashMediaKind(val); k != "" {
+					child.kind = k
 				}
 			case "indexRange":
 				if dash := bytes.IndexByte(val, '-'); dash >= 0 {

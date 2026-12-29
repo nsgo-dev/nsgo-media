@@ -16,6 +16,9 @@ import (
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/tdewolff/parse/v2"
+	thtml "github.com/tdewolff/parse/v2/html"
 )
 
 // Cue is a subtitle shown from Start to End: a text, or the pictures of
@@ -375,174 +378,124 @@ func stripASSTags(s string) string {
 	return b.String()
 }
 
-// stripHTMLTags removes `</?[a-zA-Z][^>]*>` tags.
-func stripHTMLTags(s string) string {
-	i := strings.IndexByte(s, '<')
-	if i < 0 {
-		return s
+// stripHTMLTagsBytes removes HTML tags from s using the HTML5 lexer, appending
+// the stripped bytes to dst. It reports whether any tag was removed.
+func stripHTMLTagsBytes(dst []byte, s string) ([]byte, bool) {
+	if strings.IndexByte(s, '<') < 0 {
+		return dst, false
 	}
-	var b strings.Builder
-	pos := 0
-	for i >= 0 {
-		j := i + 1
-		if j < len(s) && s[j] == '/' {
-			j++
-		}
-		if j < len(s) && ((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z')) {
-			if end := strings.IndexByte(s[j+1:], '>'); end >= 0 {
-				if pos == 0 {
-					b.Grow(len(s))
+	var stack [256]byte
+	var buf []byte
+	if len(s) < len(stack) {
+		buf = append(stack[:0], s...)
+	} else {
+		buf = make([]byte, len(s), len(s)+1)
+		copy(buf, s)
+	}
+	in := parse.NewInputBytes(buf)
+	l := thtml.NewLexer(in)
+	inTag := false
+	tagStart := 0
+	changed := false
+	for {
+		tt, raw := l.Next()
+		switch tt {
+		case thtml.ErrorToken:
+			if !changed {
+				return dst, false
+			}
+			if inTag {
+				dst = append(dst, s[tagStart:]...)
+			}
+			return dst, true
+		case thtml.StartTagToken:
+			tagStart = in.Offset() - len(raw)
+			inTag = true
+		case thtml.AttributeToken:
+		case thtml.StartTagCloseToken, thtml.StartTagVoidToken:
+			if inTag {
+				if !changed {
+					dst = append(dst, s[:tagStart]...)
+					changed = true
 				}
-				b.WriteString(s[pos:i])
-				pos = j + 1 + end + 1
-				if next := strings.IndexByte(s[pos:], '<'); next >= 0 {
-					i = pos + next
-				} else {
-					i = -1
+				inTag = false
+			}
+		case thtml.EndTagToken:
+			tokEnd := in.Offset()
+			tokStart := tokEnd - len(raw)
+			if len(raw) > 0 && raw[len(raw)-1] == '>' {
+				if !changed {
+					dst = append(dst, s[:tokStart]...)
+					changed = true
 				}
-				continue
+			} else if changed {
+				dst = append(dst, s[tokStart:tokEnd]...)
+			}
+		default:
+			if changed {
+				tokEnd := in.Offset()
+				tokStart := tokEnd - len(raw)
+				dst = append(dst, s[tokStart:tokEnd]...)
 			}
 		}
-		if next := strings.IndexByte(s[i+1:], '<'); next >= 0 {
-			i = i + 1 + next
-		} else {
-			i = -1
-		}
 	}
-	if pos == 0 {
-		return s
-	}
-	b.WriteString(s[pos:])
-	return b.String()
 }
 
 func plainASS(s string) string {
-	if strings.IndexByte(s, '{') < 0 && strings.IndexByte(s, '\\') < 0 {
+	hasBrace := strings.IndexByte(s, '{') >= 0
+	hasSlash := strings.IndexByte(s, '\\') >= 0
+	if !hasBrace && !hasSlash {
 		return strings.TrimSpace(s)
 	}
+	if !hasBrace {
+		return strings.TrimSpace(assReplacer.Replace(s))
+	}
+	if !hasSlash {
+		return strings.TrimSpace(stripASSTags(s))
+	}
+	i := strings.IndexByte(s, '{')
 	var b strings.Builder
 	b.Grow(len(s))
-	n := len(s)
-	pendingBS := false
-	for i := 0; i < n; {
-		c := s[i]
-		if c == '{' {
-			if end := strings.IndexByte(s[i+1:], '}'); end >= 0 {
-				i += end + 2
-				continue
-			}
+	pos := 0
+	for {
+		end := strings.IndexByte(s[i+1:], '}')
+		if end < 0 {
+			break
 		}
-		if pendingBS {
-			pendingBS = false
-			switch c {
-			case 'N', 'n':
-				b.WriteByte('\n')
-				i++
-				continue
-			case 'h':
-				b.WriteByte(' ')
-				i++
-				continue
-			default:
-				b.WriteByte('\\')
-			}
+		if i > pos && s[i-1] == '\\' {
+			// Rare edge case: escape backslash split across an override block (e.g. `\{tag}N`).
+			return strings.TrimSpace(assReplacer.Replace(stripASSTags(s)))
 		}
-		if c == '\\' {
-			pendingBS = true
-			i++
-			continue
+		_, _ = assReplacer.WriteString(&b, s[pos:i])
+		pos = i + 1 + end + 1
+		next := strings.IndexByte(s[pos:], '{')
+		if next < 0 {
+			break
 		}
-		start := i
-		i++
-		for i < n && s[i] != '{' && s[i] != '\\' {
-			i++
-		}
-		b.WriteString(s[start:i])
+		i = pos + next
 	}
-	if pendingBS {
-		b.WriteByte('\\')
+	if pos == 0 {
+		return strings.TrimSpace(assReplacer.Replace(s))
 	}
+	_, _ = assReplacer.WriteString(&b, s[pos:])
 	return strings.TrimSpace(b.String())
 }
 
 // plainMarkup drops SRT's and WebVTT's markup, such as <i> and <c.red>.
 func plainMarkup(s string) string {
-	hasLT := strings.IndexByte(s, '<') >= 0
-	hasAmp := strings.IndexByte(s, '&') >= 0
-	if !hasLT && !hasAmp {
-		return strings.TrimSpace(s)
-	}
-	var b strings.Builder
-	n := len(s)
-	copied := 0
-	for i := 0; i < n; {
-		c := s[i]
-		if c == '<' {
-			j := i + 1
-			if j < n && s[j] == '/' {
-				j++
-			}
-			if j < n && ((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z')) {
-				if end := strings.IndexByte(s[j+1:], '>'); end >= 0 {
-					if copied == 0 && b.Cap() == 0 {
-						b.Grow(n)
-					}
-					b.WriteString(s[copied:i])
-					i = j + 1 + end + 1
-					copied = i
-					continue
-				}
-			}
-			i++
-			continue
-		}
-		if c == '&' {
-			// Rare case: an HTML tag embedded inside an entity token (e.g. "&a<i>mp;").
-			if hasLT && strings.IndexByte(s[i+1:min(i+6, n)], '<') >= 0 {
-				return strings.TrimSpace(markupReplacer.Replace(stripHTMLTags(s)))
-			}
-			var rep string
-			var adv int
-			rest := s[i+1:]
-			switch {
-			case strings.HasPrefix(rest, "amp;"):
-				rep, adv = "&", 5
-			case strings.HasPrefix(rest, "lt;"):
-				rep, adv = "<", 4
-			case strings.HasPrefix(rest, "gt;"):
-				rep, adv = ">", 4
-			case strings.HasPrefix(rest, "nbsp;"):
-				rep, adv = " ", 6
-			case strings.HasPrefix(rest, "lrm;"):
-				rep, adv = "", 5
-			case strings.HasPrefix(rest, "rlm;"):
-				rep, adv = "", 5
-			}
-			if adv > 0 {
-				if copied == 0 && b.Cap() == 0 {
-					b.Grow(n)
-				}
-				b.WriteString(s[copied:i])
-				if rep != "" {
-					b.WriteString(rep)
-				}
-				i += adv
-				copied = i
-				continue
-			}
-			i++
-			continue
-		}
-		i++
-		for i < n && s[i] != '<' && s[i] != '&' {
-			i++
+	if strings.IndexByte(s, '<') >= 0 {
+		var stack [256]byte
+		if stripped, changed := stripHTMLTagsBytes(stack[:0], s); changed {
+			s = string(stripped)
 		}
 	}
-	if copied == 0 {
-		return strings.TrimSpace(s)
+	if strings.IndexByte(s, '&') >= 0 {
+		var b strings.Builder
+		b.Grow(len(s))
+		_, _ = markupReplacer.WriteString(&b, s)
+		return strings.TrimSpace(b.String())
 	}
-	b.WriteString(s[copied:])
-	return strings.TrimSpace(b.String())
+	return strings.TrimSpace(s)
 }
 
 // ParseSubtitleFile reads an SRT, WebVTT or ASS/SSA file into cues, by its
@@ -615,171 +568,73 @@ func normalizeNewlines(s string) string {
 	return b.String()
 }
 
-func isASCIISpace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r'
-}
+const asciiSpaces = " \t\n\f\r"
 
-// scanClockToken matches `(?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3}` at the start of s
-// and returns the matched token and its end offset, or ("", 0, false).
-func scanClockToken(s string) (string, int, bool) {
-	n := len(s)
-	i := 0
-	// First digit group: hours (\d+) or minutes (\d{1,2}).
-	d1Start := i
-	for i < n && s[i] >= '0' && s[i] <= '9' {
-		i++
-	}
-	d1 := i - d1Start
-	if d1 == 0 || i >= n || s[i] != ':' {
+// parseClockToken validates and parses a subtitle timestamp token of the form
+// `(?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3}` using stdlib strings.Cut and strconv.ParseUint.
+// When trailing is true, cue settings may follow the fractional digits.
+func parseClockToken(s string, trailing bool) (tok string, dur time.Duration, ok bool) {
+	sep := strings.IndexAny(s, ".,")
+	if sep <= 0 {
 		return "", 0, false
 	}
-	i++ // skip ':'
-
-	// Second digit group: minutes (\d{1,2}) if followed by ':', else seconds (\d{2}).
-	d2Start := i
-	for i < n && s[i] >= '0' && s[i] <= '9' {
-		i++
+	hms := s[:sep]
+	fracRest := s[sep+1:]
+	fracLen := 0
+	for fracLen < len(fracRest) && fracLen < 3 && fracRest[fracLen] >= '0' && fracRest[fracLen] <= '9' {
+		fracLen++
 	}
-	d2 := i - d2Start
-	if i < n && s[i] == ':' {
-		if d2 < 1 || d2 > 2 {
-			return "", 0, false
-		}
-		i++ // skip second ':'
-		// Seconds: exactly 2 digits.
-		if i+2 > n || s[i] < '0' || s[i] > '9' || s[i+1] < '0' || s[i+1] > '9' {
-			return "", 0, false
-		}
-		i += 2
-	} else {
-		if d1 > 2 || d2 != 2 {
-			return "", 0, false
-		}
-	}
-	if i >= n || (s[i] != '.' && s[i] != ',') {
-		return "", 0, false
-	}
-	i++ // skip '.' or ','
-	fracStart := i
-	for i < n && i-fracStart < 3 && s[i] >= '0' && s[i] <= '9' {
-		i++
-	}
-	if i == fracStart {
-		return "", 0, false
-	}
-	return s[:i], i, true
-}
-
-// parseTimingLine matches
-// `^\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})`.
-func parseTimingLine(l string) (startStr, endStr string, ok bool) {
-	if strings.Index(l, "-->") < 0 {
-		return "", "", false
-	}
-	i := 0
-	for i < len(l) && isASCIISpace(l[i]) {
-		i++
-	}
-	t1, adv, ok := scanClockToken(l[i:])
-	if !ok {
-		return "", "", false
-	}
-	i += adv
-	for i < len(l) && isASCIISpace(l[i]) {
-		i++
-	}
-	if !strings.HasPrefix(l[i:], "-->") {
-		return "", "", false
-	}
-	i += 3
-	for i < len(l) && isASCIISpace(l[i]) {
-		i++
-	}
-	t2, _, ok := scanClockToken(l[i:])
-	if !ok {
-		return "", "", false
-	}
-	return t1, t2, true
-}
-
-func parseUintASCII(s string) (int64, bool) {
-	if len(s) == 0 || len(s) > 9 {
-		return 0, false
-	}
-	var v int64
-	for i := range len(s) {
-		c := s[i]
-		if c < '0' || c > '9' {
-			return 0, false
-		}
-		v = v*10 + int64(c-'0')
-	}
-	return v, true
-}
-
-// scanClockDuration matches `(?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3}` at the start
-// of s and computes its duration in a single pass.
-func scanClockDuration(s string) (d time.Duration, adv int, ok bool) {
-	n := len(s)
-	i := 0
-	var v1 int64
-	d1Start := i
-	for i < n && s[i] >= '0' && s[i] <= '9' {
-		v1 = v1*10 + int64(s[i]-'0')
-		i++
-	}
-	d1 := i - d1Start
-	if d1 == 0 || i >= n || s[i] != ':' {
-		return 0, 0, false
-	}
-	i++ // skip ':'
-
-	var v2 int64
-	d2Start := i
-	for i < n && s[i] >= '0' && s[i] <= '9' {
-		v2 = v2*10 + int64(s[i]-'0')
-		i++
-	}
-	d2 := i - d2Start
-	var h, m, sec int64
-	if i < n && s[i] == ':' {
-		if d2 < 1 || d2 > 2 {
-			return 0, 0, false
-		}
-		i++ // skip second ':'
-		if i+2 > n || s[i] < '0' || s[i] > '9' || s[i+1] < '0' || s[i+1] > '9' {
-			return 0, 0, false
-		}
-		h, m, sec = v1, v2, int64(s[i]-'0')*10+int64(s[i+1]-'0')
-		i += 2
-	} else {
-		if d1 > 2 || d2 != 2 {
-			return 0, 0, false
-		}
-		m, sec = v1, v2
-	}
-	if i >= n || (s[i] != '.' && s[i] != ',') {
-		return 0, 0, false
-	}
-	i++ // skip '.' or ','
-	var frac int64
-	fracStart := i
-	for i < n && i-fracStart < 3 && s[i] >= '0' && s[i] <= '9' {
-		frac = frac*10 + int64(s[i]-'0')
-		i++
-	}
-	fracLen := i - fracStart
 	if fracLen == 0 {
-		return 0, 0, false
+		return "", 0, false
 	}
-	if d1 > 9 {
-		dur, err := parseClockSlow(s[:i])
-		if err != nil {
-			return 0, 0, false
+	end := sep + 1 + fracLen
+	if !trailing && end != len(s) {
+		return "", 0, false
+	}
+	p1, rest, hasColon := strings.Cut(hms, ":")
+	if !hasColon || len(p1) == 0 {
+		return "", 0, false
+	}
+	var hStr, mStr, sStr string
+	if p2, p3, hasSecond := strings.Cut(rest, ":"); hasSecond {
+		if strings.IndexByte(p3, ':') >= 0 || len(p2) < 1 || len(p2) > 2 || len(p3) != 2 {
+			return "", 0, false
 		}
-		return dur, i, true
+		hStr, mStr, sStr = p1, p2, p3
+	} else {
+		if len(p1) > 2 || len(rest) != 2 {
+			return "", 0, false
+		}
+		mStr, sStr = p1, rest
 	}
-	var nanos int64
+	var h uint64
+	var err error
+	if hStr != "" {
+		if h, err = strconv.ParseUint(hStr, 10, 64); err != nil {
+			return "", 0, false
+		}
+	}
+	m, err := strconv.ParseUint(mStr, 10, 64)
+	if err != nil {
+		return "", 0, false
+	}
+	sec, err := strconv.ParseUint(sStr, 10, 64)
+	if err != nil {
+		return "", 0, false
+	}
+	frac, err := strconv.ParseUint(fracRest[:fracLen], 10, 64)
+	if err != nil {
+		return "", 0, false
+	}
+	tok = s[:end]
+	if h > 1<<20 {
+		d, perr := parseClockSlow(tok)
+		if perr != nil {
+			return "", 0, false
+		}
+		return tok, d, true
+	}
+	var nanos uint64
 	switch fracLen {
 	case 1:
 		nanos = frac * 100_000_000
@@ -788,34 +643,39 @@ func scanClockDuration(s string) (d time.Duration, adv int, ok bool) {
 	case 3:
 		nanos = frac * 1_000_000
 	}
-	return time.Duration(h)*time.Hour + time.Duration(m)*time.Minute + time.Duration(sec)*time.Second + time.Duration(nanos), i, true
+	dur = time.Duration(h)*time.Hour + time.Duration(m)*time.Minute + time.Duration(sec)*time.Second + time.Duration(nanos)
+	return tok, dur, true
+}
+
+// parseTimingLine matches
+// `^\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})`.
+func parseTimingLine(l string) (startStr, endStr string, ok bool) {
+	before, after, found := strings.Cut(l, "-->")
+	if !found {
+		return "", "", false
+	}
+	t1, _, ok := parseClockToken(strings.Trim(before, asciiSpaces), false)
+	if !ok {
+		return "", "", false
+	}
+	t2, _, ok := parseClockToken(strings.TrimLeft(after, asciiSpaces), true)
+	if !ok {
+		return "", "", false
+	}
+	return t1, t2, true
 }
 
 // parseTimingLineDurations parses SRT/WebVTT timing lines directly to durations.
 func parseTimingLineDurations(l string) (start, end time.Duration, ok bool) {
-	if strings.Index(l, "-->") < 0 {
+	before, after, found := strings.Cut(l, "-->")
+	if !found {
 		return 0, 0, false
 	}
-	i := 0
-	for i < len(l) && isASCIISpace(l[i]) {
-		i++
-	}
-	d1, adv, ok := scanClockDuration(l[i:])
+	_, d1, ok := parseClockToken(strings.Trim(before, asciiSpaces), false)
 	if !ok {
 		return 0, 0, false
 	}
-	i += adv
-	for i < len(l) && isASCIISpace(l[i]) {
-		i++
-	}
-	if !strings.HasPrefix(l[i:], "-->") {
-		return 0, 0, false
-	}
-	i += 3
-	for i < len(l) && isASCIISpace(l[i]) {
-		i++
-	}
-	d2, _, ok := scanClockDuration(l[i:])
+	_, d2, ok := parseClockToken(strings.TrimLeft(after, asciiSpaces), true)
 	if !ok {
 		return 0, 0, false
 	}
@@ -824,72 +684,10 @@ func parseTimingLineDurations(l string) (start, end time.Duration, ok bool) {
 
 // parseClock reads [h:]mm:ss.fff or ,fff.
 func parseClock(s string) (time.Duration, error) {
-	if d, adv, ok := scanClockDuration(s); ok && adv == len(s) {
+	if _, d, ok := parseClockToken(s, false); ok {
 		return d, nil
 	}
-	c1 := strings.IndexByte(s, ':')
-	if c1 < 0 {
-		return 0, errors.New("subtitles: bad time " + strings.ReplaceAll(s, ",", "."))
-	}
-	rest := s[c1+1:]
-	c2 := strings.IndexByte(rest, ':')
-	var h, m int64
-	var secStr string
-	var ok bool
-	if c2 >= 0 {
-		if strings.IndexByte(rest[c2+1:], ':') >= 0 {
-			return 0, errors.New("subtitles: bad time " + strings.ReplaceAll(s, ",", "."))
-		}
-		if h, ok = parseUintASCII(s[:c1]); !ok {
-			return parseClockSlow(s)
-		}
-		if m, ok = parseUintASCII(rest[:c2]); !ok {
-			return parseClockSlow(s)
-		}
-		secStr = rest[c2+1:]
-	} else {
-		if m, ok = parseUintASCII(s[:c1]); !ok {
-			return parseClockSlow(s)
-		}
-		secStr = rest
-	}
-	dot := -1
-	for i := range len(secStr) {
-		c := secStr[i]
-		if c == '.' || c == ',' {
-			if dot >= 0 {
-				return parseClockSlow(s)
-			}
-			dot = i
-		} else if c < '0' || c > '9' {
-			return parseClockSlow(s)
-		}
-	}
-	wholeStr, fracStr := secStr, ""
-	if dot >= 0 {
-		wholeStr, fracStr = secStr[:dot], secStr[dot+1:]
-	}
-	if (len(wholeStr) == 0 && len(fracStr) == 0) || len(wholeStr) > 6 || len(fracStr) > 6 {
-		return parseClockSlow(s)
-	}
-	var whole, nanos int64
-	if len(wholeStr) > 0 {
-		if whole, ok = parseUintASCII(wholeStr); !ok {
-			return parseClockSlow(s)
-		}
-	}
-	if len(fracStr) > 0 {
-		f, ok := parseUintASCII(fracStr)
-		if !ok {
-			return parseClockSlow(s)
-		}
-		mul := int64(1_000_000_000)
-		for range len(fracStr) {
-			mul /= 10
-		}
-		nanos = f * mul
-	}
-	return time.Duration(h)*time.Hour + time.Duration(m)*time.Minute + time.Duration(whole)*time.Second + time.Duration(nanos), nil
+	return parseClockSlow(s)
 }
 
 func parseClockSlow(s string) (time.Duration, error) {

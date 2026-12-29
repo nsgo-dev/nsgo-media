@@ -352,8 +352,9 @@ func TestPlainSubtitleEdgeCases(t *testing.T) {
 		`unknown \x escape`,
 		`{\a}{\b}  \n\h  {\c}`,
 	}
+	refASS := regexp.MustCompile(`\{[^}]*\}`)
 	for _, in := range assCases {
-		want := strings.TrimSpace(assReplacer.Replace(stripASSTags(in)))
+		want := strings.TrimSpace(assReplacer.Replace(refASS.ReplaceAllString(in, "")))
 		if got := plainASS(in); got != want {
 			t.Fatalf("plainASS(%q) = %q, want %q", in, got, want)
 		}
@@ -366,11 +367,13 @@ func TestPlainSubtitleEdgeCases(t *testing.T) {
 		`<i>Hello</i> &amp; <b>World</b> &lt;test&gt; &nbsp; &lrm;&rlm;line`,
 		`&a<i>mp; nested tag inside entity`,
 		`</unclosed tag &amp;`,
+		`<b>ok</b><unclosed`,
 		`<c.red>colored</c> &unknown; &amp`,
 		`<b><i>nested</i></b>`,
 	}
+	refHTML := regexp.MustCompile(`</?[a-zA-Z][^>]*>`)
 	for _, in := range markupCases {
-		want := strings.TrimSpace(markupReplacer.Replace(stripHTMLTags(in)))
+		want := strings.TrimSpace(markupReplacer.Replace(refHTML.ReplaceAllString(in, "")))
 		if got := plainMarkup(in); got != want {
 			t.Fatalf("plainMarkup(%q) = %q, want %q", in, got, want)
 		}

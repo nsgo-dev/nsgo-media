@@ -103,7 +103,7 @@ func (p *Pipeline) Tick() Status {
 		// Buffering: playback ran out of data the demuxer has yet to read.
 		if p.running && !demuxEOF {
 			silent := !hasAudio || soundOver && queued == 0
-			out := !silent && starved && queued == 0 || hasVideo && silent && len(p.frames.snapshot()) == 0 && !videoEOF
+			out := !silent && starved && queued == 0 || hasVideo && silent && p.frames.empty() && !videoEOF
 			if out {
 				p.running = false
 				p.ring.stop()
@@ -315,8 +315,8 @@ func (p *Pipeline) enoughQueued() bool {
 		(!audio || aEOF || p.silentGen == gen || enough(p.aq, p.vq))
 }
 
-func (q *frameQueue) snapshot() []*Frame {
+func (q *frameQueue) empty() bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return q.frames
+	return len(q.frames) == 0
 }

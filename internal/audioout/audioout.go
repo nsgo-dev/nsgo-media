@@ -8,6 +8,8 @@
 package audioout
 
 import (
+	"encoding/binary"
+	"math"
 	"sync"
 	"time"
 	"unsafe"
@@ -172,11 +174,22 @@ func (n *null) Close() {
 	n.wg.Wait()
 }
 
-// floatBytes has fill write float32 samples into a byte buffer.
+// floatBytes has fill write float32 samples into a little-endian byte buffer.
 func floatBytes(fill Fill) func([]byte) {
+	var scratch []float32
 	return func(dst []byte) {
-		if len(dst) >= 4 {
-			fill(unsafe.Slice((*float32)(unsafe.Pointer(unsafe.SliceData(dst))), len(dst)/4))
+		n := len(dst) / 4
+		if n == 0 {
+			return
+		}
+		if cap(scratch) < n {
+			scratch = make([]float32, n)
+		}
+		buf := scratch[:n]
+		fill(buf)
+		_ = dst[n*4-1]
+		for i, s := range buf {
+			binary.LittleEndian.PutUint32(dst[i*4:], math.Float32bits(s))
 		}
 	}
 }

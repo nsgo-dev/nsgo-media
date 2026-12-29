@@ -152,14 +152,14 @@ func (p *Pipeline) toUpload(s *ffmpeg.Scaler, src *ffmpeg.Frame, pts time.Durati
 		deep = false
 	case "p010le":
 	default:
-		planar = ffmpeg.NewFrame()
+		planar = p.pool.getFF()
 		if planar.AllocBuffer(src.Width(), src.Height(), ffmpeg.PixelFormat("p010le")) != nil {
-			planar.Free()
+			p.pool.putFF(planar)
 			return nil, false
 		}
 		planar.CopyColor(src)
 		if s.Convert(planar, src) != nil {
-			planar.Free()
+			p.pool.putFF(planar)
 			return nil, false
 		}
 	}
@@ -167,13 +167,13 @@ func (p *Pipeline) toUpload(s *ffmpeg.Scaler, src *ffmpeg.Frame, pts time.Durati
 	out := p.pool.get(0, 0, stale)
 	if out == nil {
 		if planar != src {
-			planar.Free()
+			p.pool.putFF(planar)
 		}
-		src.Free()
+		p.pool.putFF(src)
 		return nil, true
 	}
 	if planar != src {
-		src.Free()
+		p.pool.putFF(src)
 	}
 	w, h := planar.Width(), planar.Height()
 	*out.GPU = GPUPicture{
@@ -181,7 +181,7 @@ func (p *Pipeline) toUpload(s *ffmpeg.Scaler, src *ffmpeg.Frame, pts time.Durati
 		ColorSpace: planar.ColorSpace(), ColorTrc: planar.ColorTrc(), ColorPrimaries: planar.ColorPrimaries(),
 		FullRange: planar.FullRange(), Rotation: p.vp.Load().rot,
 	}
-	for i, rows := range []int{h, (h + 1) / 2} {
+	for i, rows := range [2]int{h, (h + 1) / 2} {
 		data, pitch := planar.Plane(i)
 		out.GPU.Planes[i] = GPUPlane{Pitch: uint32(pitch), Data: unsafe.Slice((*byte)(data), pitch*rows)}
 	}

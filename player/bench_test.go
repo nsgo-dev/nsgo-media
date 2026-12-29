@@ -9,7 +9,10 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
 	"github.com/nsgo-dev/nsgo/nsgotest"
+
+	"github.com/nsgo-dev/nsgo-media/internal/pipeline"
 )
 
 func BenchmarkUpdateCuesSteady(b *testing.B) {
@@ -60,5 +63,58 @@ func BenchmarkUpdateCuesSteady(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		p.updateCues()
+	}
+}
+
+func BenchmarkGPUUpload1080p(b *testing.B) {
+	const w, h = 1920, 1080
+	sr := gpu.NewSoftwareRenderer(4, 4, gpu.FormatUndefined)
+	g := &gpuPicture{dev: sr.Device(), kind: pipeline.GPUUpload}
+	var err error
+	if g.layout, err = g.dev.CreateBindGroupLayout(nil, []gpu.BindGroupLayoutEntry{
+		{Binding: 0, Visibility: gpu.StageFragment, Type: gpu.BindingTexture},
+		{Binding: 1, Visibility: gpu.StageFragment, Type: gpu.BindingTexture},
+		{Binding: 2, Visibility: gpu.StageFragment, Type: gpu.BindingSampler},
+		{Binding: 3, Visibility: gpu.StageFragment, Type: gpu.BindingUniform},
+	}); err != nil {
+		b.Fatal(err)
+	}
+	if g.sampler, err = g.dev.CreateSampler(nil, gpu.SamplerDesc{
+		MinFilter: gpu.FilterLinear, MagFilter: gpu.FilterLinear,
+		AddressU: gpu.AddressClampToEdge, AddressV: gpu.AddressClampToEdge,
+	}); err != nil {
+		b.Fatal(err)
+	}
+	if g.params, err = g.dev.CreateBuffer(nil, gpu.BufferDesc{Size: 64, Usage: gpu.UsageUniform | gpu.UsageCopyDst}); err != nil {
+		b.Fatal(err)
+	}
+	defer g.drop()
+
+	luma := make([]byte, w*h*2)
+	chroma := make([]byte, w*(h/2)*2)
+	f := &pipeline.Frame{
+		GPU: &pipeline.GPUPicture{
+			Kind: pipeline.GPUUpload, Width: w, Height: h, Deep: true,
+			Planes: [2]pipeline.GPUPlane{
+				{Pitch: uint32(w * 2), Data: luma},
+				{Pitch: uint32(w * 2), Data: chroma},
+			},
+		},
+	}
+	// Warm up texture creation.
+	im := g.upload(f)
+	if im == nil {
+		b.Fatal("upload failed")
+	}
+	im.close()
+
+	b.SetBytes(int64(len(luma) + len(chroma)))
+	b.ReportAllocs()
+	for b.Loop() {
+		im := g.upload(f)
+		if im == nil {
+			b.Fatal("upload failed")
+		}
+		im.close()
 	}
 }

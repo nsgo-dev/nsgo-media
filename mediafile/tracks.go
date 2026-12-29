@@ -1,6 +1,7 @@
 package mediafile
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -381,34 +382,37 @@ func copyPlane(dst *ffmpeg.Frame, plane int, src []byte, srcStride, rowBytes, ro
 	}
 }
 
-// unpremulTable precomputes exact 24-bit fixed-point reciprocals so
-// (c*inv + bias) >> 24 == (c*255 + a/2) / a for every c in [0, 255] and a in [1, 254].
+// unpremulTable precomputes exact 16-bit fixed-point reciprocals so
+// (c*inv + bias) >> 16 == (c*255 + a/2) / a for every c in [0, 255] and a in [1, 254].
 var unpremulTable [256]struct {
-	inv, bias uint64
+	inv, bias uint32
 }
 
 func init() {
-	for a := uint64(1); a < 255; a++ {
-		unpremulTable[a].inv = ((255 << 24) + a - 1) / a
-		unpremulTable[a].bias = (((a >> 1) << 24) + a - 1) / a
+	for a := uint32(1); a < 255; a++ {
+		unpremulTable[a].inv = ((255 << 16) + a - 1) / a
+		unpremulTable[a].bias = (((a >> 1) << 16) + a - 1) / a
 	}
 }
 
 func premultiply(dst, src []byte) {
-	npix := len(src) / 4
-	if npix == 0 {
+	n := len(src) &^ 3
+	if n == 0 {
 		return
 	}
-	s32 := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(src))), npix)
-	d32 := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(dst))), npix)
-	_ = d32[npix-1]
-	for i, px := range s32 {
+	s := src[:n]
+	d := dst[:n]
+	_ = s[n-1]
+	_ = d[n-1]
+	le := binary.LittleEndian
+	for i := 0; i < n; i += 4 {
+		px := le.Uint32(s[i:])
 		a := px >> 24
 		switch a {
 		case 255:
-			d32[i] = px
+			le.PutUint32(d[i:], px)
 		case 0:
-			d32[i] = 0
+			le.PutUint32(d[i:], 0)
 		default:
 			r := (px&0xff)*a + 128
 			g := ((px>>8)&0xff)*a + 128
@@ -416,34 +420,37 @@ func premultiply(dst, src []byte) {
 			r = (r + (r >> 8)) >> 8
 			g = (g + (g >> 8)) >> 8
 			b = (b + (b >> 8)) >> 8
-			d32[i] = r | g<<8 | b<<16 | a<<24
+			le.PutUint32(d[i:], r|g<<8|b<<16|a<<24)
 		}
 	}
 }
 
 func unpremultiply(dst, src []byte) {
-	npix := len(src) / 4
-	if npix == 0 {
+	n := len(src) &^ 3
+	if n == 0 {
 		return
 	}
-	s32 := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(src))), npix)
-	d32 := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(dst))), npix)
-	_ = d32[npix-1]
+	s := src[:n]
+	d := dst[:n]
+	_ = s[n-1]
+	_ = d[n-1]
 	lut := &unpremulTable
-	for i, px := range s32 {
+	le := binary.LittleEndian
+	for i := 0; i < n; i += 4 {
+		px := le.Uint32(s[i:])
 		a := px >> 24
 		switch a {
 		case 255:
-			d32[i] = px
+			le.PutUint32(d[i:], px)
 		case 0:
-			d32[i] = 0
+			le.PutUint32(d[i:], 0)
 		default:
 			entry := lut[a]
 			inv, bias := entry.inv, entry.bias
-			r := min(255, (uint64(px&0xff)*inv+bias)>>24)
-			g := min(255, (uint64((px>>8)&0xff)*inv+bias)>>24)
-			b := min(255, (uint64((px>>16)&0xff)*inv+bias)>>24)
-			d32[i] = uint32(r) | uint32(g)<<8 | uint32(b)<<16 | a<<24
+			r := min(255, ((px&0xff)*inv+bias)>>16)
+			g := min(255, (((px>>8)&0xff)*inv+bias)>>16)
+			b := min(255, (((px>>16)&0xff)*inv+bias)>>16)
+			le.PutUint32(d[i:], r|g<<8|b<<16|a<<24)
 		}
 	}
 }

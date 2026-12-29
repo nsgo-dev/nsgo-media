@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"cmp"
+	"encoding/binary"
 	"errors"
 	"image"
 	"math"
@@ -349,9 +350,14 @@ func rotate(dst, src []byte, w, h, deg int) {
 	if w <= 0 || h <= 0 {
 		return
 	}
-	n := w * h
-	d := u32(dst)[:n]
-	s := u32(src)[:n]
+	nb := w * h * 4
+	d := dst[:nb]
+	s := src[:nb]
+	_ = d[nb-1]
+	_ = s[nb-1]
+	le := binary.LittleEndian
+	w4 := w * 4
+	h4 := h * 4
 	const tileX = 32
 	switch deg {
 	case 90: // dst is h×w; src (x, y) goes to (h-1-y, x)
@@ -359,94 +365,96 @@ func rotate(dst, src []byte, w, h, deg int) {
 		for x0 := 0; x0 < w; x0 += tileX {
 			xEnd := min(x0+tileX, w)
 			tw := xEnd - x0
+			tw4 := tw * 4
+			x04 := x0 * 4
 			for y := h - 1; y >= h8; y-- {
-				row := s[y*w+x0 : y*w+xEnd]
-				dy := h - 1 - y
-				for dx, v := range row {
-					d[(x0+dx)*h+dy] = v
+				row := s[y*w4+x04 : y*w4+x04+tw4]
+				dy4 := (h - 1 - y) * 4
+				for dx := range tw {
+					le.PutUint32(d[(x0+dx)*h4+dy4:], le.Uint32(row[dx*4:]))
 				}
 			}
 			for y := h8 - 8; y >= 0; y -= 8 {
-				s0 := s[y*w+x0 : y*w+xEnd]
-				s1 := s[(y+1)*w+x0 : (y+1)*w+xEnd]
-				s2 := s[(y+2)*w+x0 : (y+2)*w+xEnd]
-				s3 := s[(y+3)*w+x0 : (y+3)*w+xEnd]
-				s4 := s[(y+4)*w+x0 : (y+4)*w+xEnd]
-				s5 := s[(y+5)*w+x0 : (y+5)*w+xEnd]
-				s6 := s[(y+6)*w+x0 : (y+6)*w+xEnd]
-				s7 := s[(y+7)*w+x0 : (y+7)*w+xEnd]
-				_ = s7[tw-1]
-				base := h - y - 8
+				s0 := s[y*w4+x04 : y*w4+x04+tw4]
+				s1 := s[(y+1)*w4+x04 : (y+1)*w4+x04+tw4]
+				s2 := s[(y+2)*w4+x04 : (y+2)*w4+x04+tw4]
+				s3 := s[(y+3)*w4+x04 : (y+3)*w4+x04+tw4]
+				s4 := s[(y+4)*w4+x04 : (y+4)*w4+x04+tw4]
+				s5 := s[(y+5)*w4+x04 : (y+5)*w4+x04+tw4]
+				s6 := s[(y+6)*w4+x04 : (y+6)*w4+x04+tw4]
+				s7 := s[(y+7)*w4+x04 : (y+7)*w4+x04+tw4]
+				_ = s7[tw4-1]
+				base4 := (h - y - 8) * 4
 				for dx := range tw {
-					drow := d[(x0+dx)*h+base : (x0+dx)*h+base+8]
-					drow[7] = s0[dx]
-					drow[6] = s1[dx]
-					drow[5] = s2[dx]
-					drow[4] = s3[dx]
-					drow[3] = s4[dx]
-					drow[2] = s5[dx]
-					drow[1] = s6[dx]
-					drow[0] = s7[dx]
+					dx4 := dx * 4
+					drow := d[(x0+dx)*h4+base4 : (x0+dx)*h4+base4+32]
+					le.PutUint32(drow[28:], le.Uint32(s0[dx4:]))
+					le.PutUint32(drow[24:], le.Uint32(s1[dx4:]))
+					le.PutUint32(drow[20:], le.Uint32(s2[dx4:]))
+					le.PutUint32(drow[16:], le.Uint32(s3[dx4:]))
+					le.PutUint32(drow[12:], le.Uint32(s4[dx4:]))
+					le.PutUint32(drow[8:], le.Uint32(s5[dx4:]))
+					le.PutUint32(drow[4:], le.Uint32(s6[dx4:]))
+					le.PutUint32(drow[0:], le.Uint32(s7[dx4:]))
 				}
 			}
 		}
 	case 180:
-		_ = d[n-1]
-		_ = s[n-1]
 		i := 0
-		for ; i+7 < n; i += 8 {
-			j := n - 1 - i
-			d[j] = s[i]
-			d[j-1] = s[i+1]
-			d[j-2] = s[i+2]
-			d[j-3] = s[i+3]
-			d[j-4] = s[i+4]
-			d[j-5] = s[i+5]
-			d[j-6] = s[i+6]
-			d[j-7] = s[i+7]
+		for ; i+31 < nb; i += 32 {
+			j := nb - 4 - i
+			le.PutUint32(d[j:], le.Uint32(s[i:]))
+			le.PutUint32(d[j-4:], le.Uint32(s[i+4:]))
+			le.PutUint32(d[j-8:], le.Uint32(s[i+8:]))
+			le.PutUint32(d[j-12:], le.Uint32(s[i+12:]))
+			le.PutUint32(d[j-16:], le.Uint32(s[i+16:]))
+			le.PutUint32(d[j-20:], le.Uint32(s[i+20:]))
+			le.PutUint32(d[j-24:], le.Uint32(s[i+24:]))
+			le.PutUint32(d[j-28:], le.Uint32(s[i+28:]))
 		}
-		for ; i < n; i++ {
-			d[n-1-i] = s[i]
+		for ; i < nb; i += 4 {
+			le.PutUint32(d[nb-4-i:], le.Uint32(s[i:]))
 		}
 	case 270: // dst is h×w; src (x, y) goes to (y, w-1-x)
 		h8 := h &^ 7
 		for x0 := 0; x0 < w; x0 += tileX {
 			xEnd := min(x0+tileX, w)
 			tw := xEnd - x0
+			tw4 := tw * 4
+			x04 := x0 * 4
 			for y := 0; y < h8; y += 8 {
-				s0 := s[y*w+x0 : y*w+xEnd]
-				s1 := s[(y+1)*w+x0 : (y+1)*w+xEnd]
-				s2 := s[(y+2)*w+x0 : (y+2)*w+xEnd]
-				s3 := s[(y+3)*w+x0 : (y+3)*w+xEnd]
-				s4 := s[(y+4)*w+x0 : (y+4)*w+xEnd]
-				s5 := s[(y+5)*w+x0 : (y+5)*w+xEnd]
-				s6 := s[(y+6)*w+x0 : (y+6)*w+xEnd]
-				s7 := s[(y+7)*w+x0 : (y+7)*w+xEnd]
-				_ = s7[tw-1]
+				s0 := s[y*w4+x04 : y*w4+x04+tw4]
+				s1 := s[(y+1)*w4+x04 : (y+1)*w4+x04+tw4]
+				s2 := s[(y+2)*w4+x04 : (y+2)*w4+x04+tw4]
+				s3 := s[(y+3)*w4+x04 : (y+3)*w4+x04+tw4]
+				s4 := s[(y+4)*w4+x04 : (y+4)*w4+x04+tw4]
+				s5 := s[(y+5)*w4+x04 : (y+5)*w4+x04+tw4]
+				s6 := s[(y+6)*w4+x04 : (y+6)*w4+x04+tw4]
+				s7 := s[(y+7)*w4+x04 : (y+7)*w4+x04+tw4]
+				_ = s7[tw4-1]
+				y4 := y * 4
 				for dx := range tw {
-					drow := d[(w-1-(x0+dx))*h+y : (w-1-(x0+dx))*h+y+8]
-					drow[0] = s0[dx]
-					drow[1] = s1[dx]
-					drow[2] = s2[dx]
-					drow[3] = s3[dx]
-					drow[4] = s4[dx]
-					drow[5] = s5[dx]
-					drow[6] = s6[dx]
-					drow[7] = s7[dx]
+					dx4 := dx * 4
+					drow := d[(w-1-(x0+dx))*h4+y4 : (w-1-(x0+dx))*h4+y4+32]
+					le.PutUint32(drow[0:], le.Uint32(s0[dx4:]))
+					le.PutUint32(drow[4:], le.Uint32(s1[dx4:]))
+					le.PutUint32(drow[8:], le.Uint32(s2[dx4:]))
+					le.PutUint32(drow[12:], le.Uint32(s3[dx4:]))
+					le.PutUint32(drow[16:], le.Uint32(s4[dx4:]))
+					le.PutUint32(drow[20:], le.Uint32(s5[dx4:]))
+					le.PutUint32(drow[24:], le.Uint32(s6[dx4:]))
+					le.PutUint32(drow[28:], le.Uint32(s7[dx4:]))
 				}
 			}
 			for y := h8; y < h; y++ {
-				row := s[y*w+x0 : y*w+xEnd]
-				for dx, v := range row {
-					d[(w-1-(x0+dx))*h+y] = v
+				row := s[y*w4+x04 : y*w4+x04+tw4]
+				y4 := y * 4
+				for dx := range tw {
+					le.PutUint32(d[(w-1-(x0+dx))*h4+y4:], le.Uint32(row[dx*4:]))
 				}
 			}
 		}
 	}
-}
-
-func u32(b []byte) []uint32 {
-	return unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(b))), len(b)/4)
 }
 
 // decodeAudio decodes the audio queue, at first of track, into device

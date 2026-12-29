@@ -1,10 +1,10 @@
 package ffmpeg
 
 import (
+	"encoding/binary"
 	"math"
 	"runtime"
 	"sync"
-	"unsafe"
 )
 
 // Tone mapping parameters shared with the GPU shader in player/gpuview.go:
@@ -37,6 +37,7 @@ var (
 	tmOnce          sync.Once
 	pqEOTFLUT       [4096]float32       // 12-bit PQ code -> linear [0, 1] (1.0 = 10000 nits)
 	pqScaleLUT      [4096]float32       // 12-bit max PQ code -> scale from linear [0, 1] to SDR linear [0, 1]
+	pqScale4095LUT  [4096]float32       // pqScaleLUT[i] * 4095.0 for fused LUT indexing
 	hlgInvLUT       [4096]float32       // 12-bit HLG code -> scene linear [0, 1]
 	hlgOOTFLUT      [4096]float32       // 12-bit scene luma -> y^0.2 * 0.1 (1000-nit ref display in 10000-nit units)
 	hlgScaleLUT     [4097]float32       // linear m in [bt2390KneeL, hlgPeakNorm] -> bt2390Linear(m)/m
@@ -142,7 +143,9 @@ func initToneMap() {
 			l := pqEOTF(v)
 			pqEOTFLUT[i] = float32(l)
 			if l > 0 {
-				pqScaleLUT[i] = float32(bt2390Linear(l) / l)
+				sc := bt2390Linear(l) / l
+				pqScaleLUT[i] = float32(sc)
+				pqScale4095LUT[i] = float32(sc * 4095.0)
 			}
 			hlgInvLUT[i] = float32(hlgInvOETF(v))
 			if i > 0 {
@@ -228,17 +231,18 @@ func toneMapRows(dst []byte, stride int, src []byte, w, y0, y1 int, hlg, bt2020 
 	rowDstBytes := w * 4
 	srgbClamped := &srgbClampedLUT
 	srgbPos := (*[8192]uint8)(srgbClampedLUT[4096 : 4096+8192])
+	le := binary.LittleEndian
 	switch {
 	case !hlg && bt2020:
 		pqEOTF := &pqEOTFLUT
-		pqScale := &pqScaleLUT
+		pqScale := &pqScale4095LUT
 		for y := y0; y < y1; y++ {
 			drow := dst[y*stride : y*stride+rowDstBytes]
 			srow := src[y*rowSrcBytes : (y+1)*rowSrcBytes]
-			s64 := unsafe.Slice((*uint64)(unsafe.Pointer(unsafe.SliceData(srow))), w)
-			d32 := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(drow))), w)
-			_ = d32[w-1]
-			for x, p := range s64 {
+			_ = srow[rowSrcBytes-1]
+			_ = drow[rowDstBytes-1]
+			for sOff, dOff := 0, 0; sOff < rowSrcBytes; sOff, dOff = sOff+8, dOff+4 {
+				p := le.Uint64(srow[sOff:])
 				ri := (p >> 4) & 0xfff
 				gi := (p >> 20) & 0xfff
 				bi := (p >> 36) & 0xfff
@@ -250,34 +254,31 @@ func toneMapRows(dst []byte, stride int, src []byte, w, y0, y1 int, hlg, bt2020 
 				r7 := 1.6604910*r - 0.5876411*g - 0.0728499*b
 				g7 := -0.1245505*r + 1.1328999*g - 0.0083494*b
 				b7 := -0.0181508*r - 0.1005789*g + 1.1187297*b
-				r8 := uint32(srgbClamped[(int32(r7*4095.0+0.5)+4096)&0x3fff])
-				g8 := uint32(srgbClamped[(int32(g7*4095.0+0.5)+4096)&0x3fff])
-				b8 := uint32(srgbClamped[(int32(b7*4095.0+0.5)+4096)&0x3fff])
-				d32[x] = r8 | g8<<8 | b8<<16 | 0xff000000
+				r8 := uint32(srgbClamped[(int32(r7+0.5)+4096)&0x3fff])
+				g8 := uint32(srgbClamped[(int32(g7+0.5)+4096)&0x3fff])
+				b8 := uint32(srgbClamped[(int32(b7+0.5)+4096)&0x3fff])
+				le.PutUint32(drow[dOff:], r8|g8<<8|b8<<16|0xff000000)
 			}
 		}
 	case !hlg:
 		pqEOTF := &pqEOTFLUT
-		pqScale := &pqScaleLUT
+		pqScale := &pqScale4095LUT
 		for y := y0; y < y1; y++ {
 			drow := dst[y*stride : y*stride+rowDstBytes]
 			srow := src[y*rowSrcBytes : (y+1)*rowSrcBytes]
-			s64 := unsafe.Slice((*uint64)(unsafe.Pointer(unsafe.SliceData(srow))), w)
-			d32 := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(drow))), w)
-			_ = d32[w-1]
-			for x, p := range s64 {
+			_ = srow[rowSrcBytes-1]
+			_ = drow[rowDstBytes-1]
+			for sOff, dOff := 0, 0; sOff < rowSrcBytes; sOff, dOff = sOff+8, dOff+4 {
+				p := le.Uint64(srow[sOff:])
 				ri := (p >> 4) & 0xfff
 				gi := (p >> 20) & 0xfff
 				bi := (p >> 36) & 0xfff
 				mi := max(ri, max(gi, bi)) & 0xfff
 				scale := pqScale[mi]
-				r := pqEOTF[ri] * scale
-				g := pqEOTF[gi] * scale
-				b := pqEOTF[bi] * scale
-				r8 := uint32(srgbPos[int32(r*4095.0+0.5)&0x1fff])
-				g8 := uint32(srgbPos[int32(g*4095.0+0.5)&0x1fff])
-				b8 := uint32(srgbPos[int32(b*4095.0+0.5)&0x1fff])
-				d32[x] = r8 | g8<<8 | b8<<16 | 0xff000000
+				r8 := uint32(srgbPos[int32(pqEOTF[ri]*scale+0.5)&0x1fff])
+				g8 := uint32(srgbPos[int32(pqEOTF[gi]*scale+0.5)&0x1fff])
+				b8 := uint32(srgbPos[int32(pqEOTF[bi]*scale+0.5)&0x1fff])
+				le.PutUint32(drow[dOff:], r8|g8<<8|b8<<16|0xff000000)
 			}
 		}
 	case bt2020:
@@ -290,20 +291,20 @@ func toneMapRows(dst []byte, stride int, src []byte, w, y0, y1 int, hlg, bt2020 
 		for y := y0; y < y1; y++ {
 			drow := dst[y*stride : y*stride+rowDstBytes]
 			srow := src[y*rowSrcBytes : (y+1)*rowSrcBytes]
-			s64 := unsafe.Slice((*uint64)(unsafe.Pointer(unsafe.SliceData(srow))), w)
-			d32 := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(drow))), w)
-			_ = d32[w-1]
-			for x, p := range s64 {
+			_ = srow[rowSrcBytes-1]
+			_ = drow[rowDstBytes-1]
+			for sOff, dOff := 0, 0; sOff < rowSrcBytes; sOff, dOff = sOff+8, dOff+4 {
+				p := le.Uint64(srow[sOff:])
 				ri := (p >> 4) & 0xfff
 				gi := (p >> 20) & 0xfff
 				bi := (p >> 36) & 0xfff
 				if (ri | gi | bi) == 0 {
-					d32[x] = 0xff000000
+					le.PutUint32(drow[dOff:], 0xff000000)
 					continue
 				}
 				r, g, b := hlgInv[ri], hlgInv[gi], hlgInv[bi]
-				ys := 0.2627*r + 0.6780*g + 0.0593*b
-				yi := min(int32(ys*4095.0+0.5), 4095)
+				ys := 1075.7565*r + 2776.410*g + 242.8335*b + 0.5
+				yi := min(int32(ys), 4095)
 				ootf := hlgOOTF[yi&0xfff]
 				mi := max(ri, max(gi, bi)) & 0xfff
 				m := hlgInv[mi] * ootf
@@ -322,17 +323,17 @@ func toneMapRows(dst []byte, stride int, src []byte, w, y0, y1 int, hlg, bt2020 
 						scale = e.s0 + (t-float32(idx))*e.ds
 					}
 				}
-				k := ootf * scale
+				k := ootf * scale * 4095.0
 				r *= k
 				g *= k
 				b *= k
 				r7 := 1.6604910*r - 0.5876411*g - 0.0728499*b
 				g7 := -0.1245505*r + 1.1328999*g - 0.0083494*b
 				b7 := -0.0181508*r - 0.1005789*g + 1.1187297*b
-				r8 := uint32(srgbClamped[(int32(r7*4095.0+0.5)+4096)&0x3fff])
-				g8 := uint32(srgbClamped[(int32(g7*4095.0+0.5)+4096)&0x3fff])
-				b8 := uint32(srgbClamped[(int32(b7*4095.0+0.5)+4096)&0x3fff])
-				d32[x] = r8 | g8<<8 | b8<<16 | 0xff000000
+				r8 := uint32(srgbClamped[(int32(r7+0.5)+4096)&0x3fff])
+				g8 := uint32(srgbClamped[(int32(g7+0.5)+4096)&0x3fff])
+				b8 := uint32(srgbClamped[(int32(b7+0.5)+4096)&0x3fff])
+				le.PutUint32(drow[dOff:], r8|g8<<8|b8<<16|0xff000000)
 			}
 		}
 	default:
@@ -345,20 +346,20 @@ func toneMapRows(dst []byte, stride int, src []byte, w, y0, y1 int, hlg, bt2020 
 		for y := y0; y < y1; y++ {
 			drow := dst[y*stride : y*stride+rowDstBytes]
 			srow := src[y*rowSrcBytes : (y+1)*rowSrcBytes]
-			s64 := unsafe.Slice((*uint64)(unsafe.Pointer(unsafe.SliceData(srow))), w)
-			d32 := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(drow))), w)
-			_ = d32[w-1]
-			for x, p := range s64 {
+			_ = srow[rowSrcBytes-1]
+			_ = drow[rowDstBytes-1]
+			for sOff, dOff := 0, 0; sOff < rowSrcBytes; sOff, dOff = sOff+8, dOff+4 {
+				p := le.Uint64(srow[sOff:])
 				ri := (p >> 4) & 0xfff
 				gi := (p >> 20) & 0xfff
 				bi := (p >> 36) & 0xfff
 				if (ri | gi | bi) == 0 {
-					d32[x] = 0xff000000
+					le.PutUint32(drow[dOff:], 0xff000000)
 					continue
 				}
 				r, g, b := hlgInv[ri], hlgInv[gi], hlgInv[bi]
-				ys := 0.2627*r + 0.6780*g + 0.0593*b
-				yi := min(int32(ys*4095.0+0.5), 4095)
+				ys := 1075.7565*r + 2776.410*g + 242.8335*b + 0.5
+				yi := min(int32(ys), 4095)
 				ootf := hlgOOTF[yi&0xfff]
 				mi := max(ri, max(gi, bi)) & 0xfff
 				m := hlgInv[mi] * ootf
@@ -377,14 +378,11 @@ func toneMapRows(dst []byte, stride int, src []byte, w, y0, y1 int, hlg, bt2020 
 						scale = e.s0 + (t-float32(idx))*e.ds
 					}
 				}
-				k := ootf * scale
-				r *= k
-				g *= k
-				b *= k
-				r8 := uint32(srgbPos[int32(r*4095.0+0.5)&0x1fff])
-				g8 := uint32(srgbPos[int32(g*4095.0+0.5)&0x1fff])
-				b8 := uint32(srgbPos[int32(b*4095.0+0.5)&0x1fff])
-				d32[x] = r8 | g8<<8 | b8<<16 | 0xff000000
+				k := ootf * scale * 4095.0
+				r8 := uint32(srgbPos[int32(r*k+0.5)&0x1fff])
+				g8 := uint32(srgbPos[int32(g*k+0.5)&0x1fff])
+				b8 := uint32(srgbPos[int32(b*k+0.5)&0x1fff])
+				le.PutUint32(drow[dOff:], r8|g8<<8|b8<<16|0xff000000)
 			}
 		}
 	}
