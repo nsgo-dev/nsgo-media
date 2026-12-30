@@ -76,6 +76,7 @@ type packetQueue struct {
 	ring    []item
 	headIdx int
 	count   int
+	waiters int
 	bytes   int
 	n       int // packets, not markers
 	tb      ffmpeg.Rational
@@ -150,7 +151,9 @@ func (q *packetQueue) put(it item) {
 	mask := len(q.ring) - 1
 	q.ring[(q.headIdx+q.count)&mask] = it
 	q.count++
-	q.cond.Signal()
+	if q.waiters > 0 {
+		q.cond.Signal()
+	}
 	q.mu.Unlock()
 }
 
@@ -175,15 +178,21 @@ func (q *packetQueue) flush(marker item) {
 		q.ring[0] = marker
 		q.count = 1
 	}
-	q.cond.Signal()
+	if q.waiters > 0 {
+		q.cond.Signal()
+	}
 	q.mu.Unlock()
 }
 
 // get waits for the next item; ok is false once the queue is closed.
 func (q *packetQueue) get() (it item, ok bool) {
 	q.mu.Lock()
-	for q.count == 0 && !q.closed {
-		q.cond.Wait()
+	if q.count == 0 && !q.closed {
+		q.waiters++
+		for q.count == 0 && !q.closed {
+			q.cond.Wait()
+		}
+		q.waiters--
 	}
 	if q.closed {
 		q.mu.Unlock()

@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"math"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 	"unsafe"
@@ -335,7 +336,7 @@ func TestAlphaConversionsBitExact(t *testing.T) {
 }
 
 func TestRotateParity(t *testing.T) {
-	dims := [][2]int{{1, 1}, {3, 5}, {32, 32}, {33, 65}, {67, 53}, {160, 90}}
+	dims := [][2]int{{1, 1}, {3, 5}, {32, 32}, {33, 65}, {67, 53}, {160, 90}, {333, 241}}
 	for _, d := range dims {
 		w, h := d[0], d[1]
 		src := make([]byte, w*h*4)
@@ -381,59 +382,66 @@ func TestUnpremulTableExact(t *testing.T) {
 		}
 	}
 	// Verify branchless premultiply and unpremultiply across all alpha values
-	// including 0 and 255, plus non-multiple-of-4 pixel tail.
-	const npix = 256 + 3
-	src := make([]byte, npix*4)
-	dst := make([]byte, npix*4)
-	for i := range npix {
-		a := byte(i % 256)
-		src[i*4] = byte((i * 37) % 256)
-		src[i*4+1] = byte((i * 73) % 256)
-		src[i*4+2] = byte((i * 113) % 256)
-		src[i*4+3] = a
-	}
-	premultiply(dst, src)
-	for i := range npix {
-		a := int(src[i*4+3])
-		for ch := range 3 {
-			c := int(src[i*4+ch])
-			want := (c*a + 127) / 255
-			if a == 255 {
-				want = c
-			} else if a == 0 {
-				want = 0
-			} else {
-				v := c*a + 128
-				want = (v + (v >> 8)) >> 8
+	// including 0 and 255, non-multiple-of-4 pixel tail, and parallel large buffer.
+	for _, npix := range []int{256 + 3, 160000 + 3} {
+		src := make([]byte, npix*4)
+		dst := make([]byte, npix*4)
+		for i := range npix {
+			a := byte(i % 256)
+			src[i*4] = byte((i * 37) % 256)
+			src[i*4+1] = byte((i * 73) % 256)
+			src[i*4+2] = byte((i * 113) % 256)
+			src[i*4+3] = a
+		}
+		premultiply(dst, src)
+		for i := range npix {
+			a := int(src[i*4+3])
+			for ch := range 3 {
+				c := int(src[i*4+ch])
+				want := (c*a + 127) / 255
+				if a == 255 {
+					want = c
+				} else if a == 0 {
+					want = 0
+				} else {
+					v := c*a + 128
+					want = (v + (v >> 8)) >> 8
+				}
+				if int(dst[i*4+ch]) != want {
+					t.Fatalf("premultiply npix=%d pix %d ch %d (c=%d a=%d): got %d, want %d", npix, i, ch, c, a, dst[i*4+ch], want)
+				}
 			}
-			if int(dst[i*4+ch]) != want {
-				t.Fatalf("premultiply pix %d ch %d (c=%d a=%d): got %d, want %d", i, ch, c, a, dst[i*4+ch], want)
+			if dst[i*4+3] != src[i*4+3] {
+				t.Fatalf("premultiply npix=%d pix %d alpha: got %d, want %d", npix, i, dst[i*4+3], src[i*4+3])
 			}
 		}
-		if dst[i*4+3] != src[i*4+3] {
-			t.Fatalf("premultiply pix %d alpha: got %d, want %d", i, dst[i*4+3], src[i*4+3])
-		}
-	}
-	unpremultiply(dst, src)
-	for i := range npix {
-		a := int(src[i*4+3])
-		for ch := range 3 {
-			c := int(src[i*4+ch])
-			var want int
-			switch a {
-			case 0:
-				want = 0
-			case 255:
-				want = c
-			default:
-				want = min(255, (c*255+a/2)/a)
+		unpremultiply(dst, src)
+		for i := range npix {
+			a := int(src[i*4+3])
+			for ch := range 3 {
+				c := int(src[i*4+ch])
+				var want int
+				switch a {
+				case 0:
+					want = 0
+				case 255:
+					want = c
+				default:
+					want = min(255, (c*255+a/2)/a)
+				}
+				if int(dst[i*4+ch]) != want {
+					t.Fatalf("unpremultiply npix=%d pix %d ch %d (c=%d a=%d): got %d, want %d", npix, i, ch, c, a, dst[i*4+ch], want)
+				}
 			}
-			if int(dst[i*4+ch]) != want {
-				t.Fatalf("unpremultiply pix %d ch %d (c=%d a=%d): got %d, want %d", i, ch, c, a, dst[i*4+ch], want)
+			if dst[i*4+3] != src[i*4+3] {
+				t.Fatalf("unpremultiply npix=%d pix %d alpha: got %d, want %d", npix, i, dst[i*4+3], src[i*4+3])
 			}
 		}
-		if dst[i*4+3] != src[i*4+3] {
-			t.Fatalf("unpremultiply pix %d alpha: got %d, want %d", i, dst[i*4+3], src[i*4+3])
+		// Verify in-place aliasing (dst == src) on parallel and scalar paths.
+		inPlace := slices.Clone(src)
+		unpremultiply(inPlace, inPlace)
+		if !bytes.Equal(inPlace, dst) {
+			t.Fatalf("in-place unpremultiply npix=%d mismatch", npix)
 		}
 	}
 }

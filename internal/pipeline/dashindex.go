@@ -440,16 +440,16 @@ func parseWebMIndex(head []byte, size int64) (x *indexedFile, need int64) {
 		case 0x1c53bb6b: // Cues
 			cuesData := head[body:end]
 			x = &indexedFile{init: head[:start], segments: make([]fileSegment, 0, max(len(cuesData)/16, 8))}
-			for ca := int64(0); ; {
-				_, _, cueBody, cueEnd := ebmlElement(cuesData, ca)
-				if cueBody < 0 || cueEnd < 0 || cueEnd > int64(len(cuesData)) {
+			for ca := 0; ca < len(cuesData); {
+				_, cueBody, cueEnd := ebmlElementFast(cuesData, ca)
+				if cueBody < 0 || cueEnd < 0 || cueEnd > len(cuesData) {
 					break
 				}
 				cueData := cuesData[cueBody:cueEnd]
 				var t, cluster uint64
-				for ea := int64(0); ; {
-					eid, _, ebody, eend := ebmlElement(cueData, ea)
-					if ebody < 0 || eend < 0 || eend > int64(len(cueData)) {
+				for ea := 0; ea < len(cueData); {
+					eid, ebody, eend := ebmlElementFast(cueData, ea)
+					if ebody < 0 || eend < 0 || eend > len(cueData) {
 						break
 					}
 					switch eid {
@@ -457,9 +457,9 @@ func parseWebMIndex(head []byte, size int64) (x *indexedFile, need int64) {
 						t = ebmlUint(cueData[ebody:eend])
 					case 0xb7: // CueTrackPositions
 						posData := cueData[ebody:eend]
-						for pa := int64(0); ; {
-							pid, _, pbody, pend := ebmlElement(posData, pa)
-							if pbody < 0 || pend < 0 || pend > int64(len(posData)) {
+						for pa := 0; pa < len(posData); {
+							pid, pbody, pend := ebmlElementFast(posData, pa)
+							if pbody < 0 || pend < 0 || pend > len(posData) {
 								break
 							}
 							if pid == 0xf1 { // CueClusterPosition
@@ -519,6 +519,19 @@ func ebmlUint(data []byte) (v uint64) {
 		}
 		return v
 	}
+}
+
+// ebmlElementFast is an inlinable fast path for 1-byte ID + 1-byte size
+// EBML elements inside Cues, falling back to ebmlElement for multi-byte headers.
+func ebmlElementFast(b []byte, pos int) (id uint32, body, end int) {
+	if pos+1 < len(b) {
+		b0, s0 := b[pos], b[pos+1]
+		if b0 >= 0x80 && s0 >= 0x80 && s0 != 0xff {
+			return uint32(b0), pos + 2, pos + 2 + int(s0&0x7f)
+		}
+	}
+	rid, _, rbody, rend := ebmlElement(b, int64(pos))
+	return rid, int(rbody), int(rend)
 }
 
 // ebmlElement reads the header of the element at start: where its data

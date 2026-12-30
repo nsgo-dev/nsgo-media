@@ -36,7 +36,7 @@ func rotateRef(dst, src []byte, w, h, deg int) {
 }
 
 func TestRotateParity(t *testing.T) {
-	dims := [][2]int{{1, 1}, {3, 5}, {32, 32}, {33, 65}, {67, 53}, {160, 90}}
+	dims := [][2]int{{1, 1}, {3, 5}, {32, 32}, {33, 65}, {67, 53}, {160, 90}, {333, 241}}
 	for _, d := range dims {
 		w, h := d[0], d[1]
 		src := make([]byte, w*h*4)

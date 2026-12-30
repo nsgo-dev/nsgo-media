@@ -911,14 +911,16 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, files []dashF
 	at := 0
 
 	var (
-		inTag     bool
-		inPI      bool
-		curTag    []byte
-		curLocal  []byte
-		isMPD     bool
-		child     dashElement
-		text      string // the element whose text is being read: BaseURL or Location
-		textStart = -1
+		inTag      bool
+		inPI       bool
+		curTag     []byte
+		curLocal   []byte
+		isMPD      bool
+		child      dashElement
+		text       string // the element whose text is being read: BaseURL or Location
+		textStart  = -1
+		cachedBase string
+		cachedRoot string // "/nsgo-media/<scheme>/<host>" for root-relative attribute refs
 	)
 
 	for {
@@ -966,8 +968,13 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, files []dashF
 			if len(curTag) == 0 {
 				return nil, false, nil, errors.New("dash: unexpected EOF in XML")
 			}
-			curLocal = xmlLocalName(curTag)
-			isMPD = len(curLocal) == 3 && curLocal[0] == 'M' && curLocal[1] == 'P' && curLocal[2] == 'D'
+			if len(curTag) == 1 {
+				curLocal = curTag
+				isMPD = false
+			} else {
+				curLocal = xmlLocalName(curTag)
+				isMPD = len(curLocal) == 3 && curLocal[0] == 'M' && curLocal[1] == 'P' && curLocal[2] == 'D'
+			}
 			child = open[len(open)-1]
 			child.url = ""
 			inTag = true
@@ -980,7 +987,11 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, files []dashF
 			if len(attrVal) < 2 || (attrVal[0] != '"' && attrVal[0] != '\'') || attrVal[len(attrVal)-1] != attrVal[0] {
 				return nil, false, nil, errors.New("dash: malformed attribute value")
 			}
-			attrLocal := xmlLocalName(l.Text())
+			rawName := l.Text()
+			if len(rawName) < 4 {
+				continue
+			}
+			attrLocal := xmlLocalName(rawName)
 			if len(attrLocal) < 4 {
 				continue
 			}
@@ -1003,7 +1014,26 @@ func rewriteDASH(data []byte, from string) (out []byte, live bool, files []dashF
 			case "media", "initialization", "index", "sourceURL":
 				if len(val) > 0 && (val[0] == '/' || val[0] == 'h' || val[0] == 'H') {
 					rawVal := string(val)
-					if mapped := mapRawRef(bases[len(bases)-1], rawVal); mapped != rawVal {
+					var mapped string
+					if hasScheme(rawVal) {
+						mapped = mapURL(rawVal)
+					} else if val[0] == '/' && (len(val) == 1 || val[1] != '/') {
+						base := bases[len(bases)-1]
+						if base != cachedBase {
+							cachedBase, cachedRoot = base, ""
+							if u, uerr := parseURL(base); uerr == nil {
+								cachedRoot = mapPrefix + strings.ToLower(u.Scheme) + "/" + u.Host
+							}
+						}
+						if cachedRoot != "" {
+							mapped = cachedRoot + rawVal
+						} else {
+							mapped = rawVal
+						}
+					} else {
+						mapped = rawVal
+					}
+					if mapped != rawVal {
 						tokEnd := in.Offset()
 						valStart := tokEnd - len(attrVal) + 1
 						valEnd := tokEnd - 1

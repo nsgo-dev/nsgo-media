@@ -599,14 +599,15 @@ func (d *AudioDecoder) Close() error {
 
 // toInt16 converts a float32 sample from -1 to 1 to 16 bits, clamping it.
 func toInt16(s float32) int16 {
+	if s > -1 && s < 1 {
+		v := float64(s) * 32767
+		return int16(v + math.Copysign(0.5, v))
+	}
 	if s >= 1 {
 		return 32767
 	}
 	if s <= -1 {
 		return -32767
 	}
-	if s != s {
-		return 0
-	}
-	return int16(math.Round(float64(s) * 32767))
+	return 0
 }

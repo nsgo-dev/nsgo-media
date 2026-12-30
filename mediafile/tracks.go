@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -361,6 +363,10 @@ func (t *videoTrack) buffer() []byte {
 // convert runs fn over each row of pix into the track's buffer.
 func (t *videoTrack) convert(pix []byte, stride int, fn func(dst, src []byte)) []byte {
 	buf, row := t.buffer(), t.w*4
+	if stride == row {
+		fn(buf, pix[:t.h*row])
+		return buf
+	}
 	for y := range t.h {
 		fn(buf[y*row:(y+1)*row], pix[y*stride:y*stride+row])
 	}
@@ -393,65 +399,159 @@ func init() {
 		unpremulTable[a].inv = ((255 << 16) + a - 1) / a
 		unpremulTable[a].bias = (((a >> 1) << 16) + a - 1) / a
 	}
+	unpremulTable[255].inv = 1 << 16
 }
 
-func premultiply(dst, src []byte) {
-	n := len(src) &^ 3
-	if n == 0 {
-		return
-	}
-	s := src[:n]
-	d := dst[:n]
-	_ = s[n-1]
-	_ = d[n-1]
-	le := binary.LittleEndian
-	for i := 0; i < n; i += 4 {
-		px := le.Uint32(s[i:])
-		a := px >> 24
-		switch a {
-		case 255:
-			le.PutUint32(d[i:], px)
-		case 0:
-			le.PutUint32(d[i:], 0)
-		default:
-			r := (px&0xff)*a + 128
-			g := ((px>>8)&0xff)*a + 128
-			b := ((px>>16)&0xff)*a + 128
-			r = (r + (r >> 8)) >> 8
-			g = (g + (g >> 8)) >> 8
-			b = (b + (b >> 8)) >> 8
-			le.PutUint32(d[i:], r|g<<8|b<<16|a<<24)
+type alphaJob struct {
+	dst     []byte
+	src     []byte
+	n       int
+	unpre   bool
+	nextOff atomic.Int64
+	wg      sync.WaitGroup
+	run     func()
+}
+
+var alphaJobPool = sync.Pool{New: func() any {
+	j := new(alphaJob)
+	j.run = j.work
+	return j
+}}
+
+const alphaChunkBytes = 256 << 10
+
+func (j *alphaJob) workLoop() {
+	for {
+		off := int(j.nextOff.Add(alphaChunkBytes) - alphaChunkBytes)
+		if off >= j.n {
+			return
+		}
+		end := min(off+alphaChunkBytes, j.n)
+		if j.unpre {
+			unpremultiplySlice(j.dst[off:end], j.src[off:end])
+		} else {
+			premultiplySlice(j.dst[off:end], j.src[off:end])
 		}
 	}
 }
 
-func unpremultiply(dst, src []byte) {
+func (j *alphaJob) work() {
+	j.workLoop()
+	j.wg.Done()
+}
+
+func runAlpha(dst, src []byte, unpre bool) {
 	n := len(src) &^ 3
 	if n == 0 {
 		return
 	}
-	s := src[:n]
-	d := dst[:n]
-	_ = s[n-1]
-	_ = d[n-1]
+	if n < 2*alphaChunkBytes {
+		if unpre {
+			unpremultiplySlice(dst[:n], src[:n])
+		} else {
+			premultiplySlice(dst[:n], src[:n])
+		}
+		return
+	}
+	workers := min(runtime.GOMAXPROCS(0), 8, n/alphaChunkBytes)
+	if workers <= 1 {
+		if unpre {
+			unpremultiplySlice(dst[:n], src[:n])
+		} else {
+			premultiplySlice(dst[:n], src[:n])
+		}
+		return
+	}
+	j := alphaJobPool.Get().(*alphaJob)
+	j.dst, j.src, j.n, j.unpre = dst[:n], src[:n], n, unpre
+	j.nextOff.Store(0)
+	j.wg.Add(workers - 1)
+	for range workers - 1 {
+		go j.run()
+	}
+	j.workLoop()
+	j.wg.Wait()
+	j.dst, j.src = nil, nil
+	alphaJobPool.Put(j)
+}
+
+func premultiply(dst, src []byte)   { runAlpha(dst, src, false) }
+func unpremultiply(dst, src []byte) { runAlpha(dst, src, true) }
+
+func premultiplySlice(d, s []byte) {
+	le := binary.LittleEndian
+	for len(s) >= 8 && len(d) >= 8 {
+		p := le.Uint64(s[:8])
+		px0 := uint32(p)
+		a0 := px0 >> 24
+		r0 := (px0&0xff)*a0 + 128
+		g0 := ((px0>>8)&0xff)*a0 + 128
+		b0 := ((px0>>16)&0xff)*a0 + 128
+		r0 = (r0 + (r0 >> 8)) >> 8
+		g0 = (g0 + (g0 >> 8)) >> 8
+		b0 = (b0 + (b0 >> 8)) >> 8
+		o0 := uint64(r0 | g0<<8 | b0<<16 | a0<<24)
+
+		px1 := uint32(p >> 32)
+		a1 := px1 >> 24
+		r1 := (px1&0xff)*a1 + 128
+		g1 := ((px1>>8)&0xff)*a1 + 128
+		b1 := ((px1>>16)&0xff)*a1 + 128
+		r1 = (r1 + (r1 >> 8)) >> 8
+		g1 = (g1 + (g1 >> 8)) >> 8
+		b1 = (b1 + (b1 >> 8)) >> 8
+		o1 := uint64(r1 | g1<<8 | b1<<16 | a1<<24)
+
+		le.PutUint64(d[:8], o0|o1<<32)
+		s = s[8:]
+		d = d[8:]
+	}
+	if len(s) >= 4 && len(d) >= 4 {
+		px := le.Uint32(s[:4])
+		a := px >> 24
+		r := (px&0xff)*a + 128
+		g := ((px>>8)&0xff)*a + 128
+		b := ((px>>16)&0xff)*a + 128
+		r = (r + (r >> 8)) >> 8
+		g = (g + (g >> 8)) >> 8
+		b = (b + (b >> 8)) >> 8
+		le.PutUint32(d[:4], r|g<<8|b<<16|a<<24)
+	}
+}
+
+func unpremultiplySlice(d, s []byte) {
 	lut := &unpremulTable
 	le := binary.LittleEndian
-	for i := 0; i < n; i += 4 {
-		px := le.Uint32(s[i:])
+	for len(s) >= 8 && len(d) >= 8 {
+		p := le.Uint64(s[:8])
+		px0 := uint32(p)
+		a0 := px0 >> 24
+		e0 := lut[a0]
+		r0 := min(255, ((px0&0xff)*e0.inv+e0.bias)>>16)
+		g0 := min(255, (((px0>>8)&0xff)*e0.inv+e0.bias)>>16)
+		b0 := min(255, (((px0>>16)&0xff)*e0.inv+e0.bias)>>16)
+		o0 := uint64(r0 | g0<<8 | b0<<16 | a0<<24)
+
+		px1 := uint32(p >> 32)
+		a1 := px1 >> 24
+		e1 := lut[a1]
+		r1 := min(255, ((px1&0xff)*e1.inv+e1.bias)>>16)
+		g1 := min(255, (((px1>>8)&0xff)*e1.inv+e1.bias)>>16)
+		b1 := min(255, (((px1>>16)&0xff)*e1.inv+e1.bias)>>16)
+		o1 := uint64(r1 | g1<<8 | b1<<16 | a1<<24)
+
+		le.PutUint64(d[:8], o0|o1<<32)
+		s = s[8:]
+		d = d[8:]
+	}
+	if len(s) >= 4 && len(d) >= 4 {
+		px := le.Uint32(s[:4])
 		a := px >> 24
-		switch a {
-		case 255:
-			le.PutUint32(d[i:], px)
-		case 0:
-			le.PutUint32(d[i:], 0)
-		default:
-			entry := lut[a]
-			inv, bias := entry.inv, entry.bias
-			r := min(255, ((px&0xff)*inv+bias)>>16)
-			g := min(255, (((px>>8)&0xff)*inv+bias)>>16)
-			b := min(255, (((px>>16)&0xff)*inv+bias)>>16)
-			le.PutUint32(d[i:], r|g<<8|b<<16|a<<24)
-		}
+		e := lut[a]
+		r := min(255, ((px&0xff)*e.inv+e.bias)>>16)
+		g := min(255, (((px>>8)&0xff)*e.inv+e.bias)>>16)
+		b := min(255, (((px>>16)&0xff)*e.inv+e.bias)>>16)
+		le.PutUint32(d[:4], r|g<<8|b<<16|a<<24)
 	}
 }
 
@@ -654,16 +754,17 @@ func (t *audioTrack) encode(m *ffmpeg.Muxer, samples []float32) error {
 }
 
 func sampleToInt16(s float32) int16 {
+	if s > -1 && s < 1 {
+		v := float64(s) * 32767
+		return int16(v + math.Copysign(0.5, v))
+	}
 	if s >= 1 {
 		return 32767
 	}
 	if s <= -1 {
 		return -32767
 	}
-	if s != s {
-		return 0
-	}
-	return int16(math.Round(float64(s) * 32767))
+	return 0
 }
 
 func (t *audioTrack) close() {
