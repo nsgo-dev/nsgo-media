@@ -18,7 +18,7 @@ concurrency:
 jobs:
   state:
     name: Release state
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 10
     outputs:
       tag: ${{ steps.check.outputs.tag }}
@@ -51,7 +51,7 @@ jobs:
     needs: state
     if: needs.state.outputs.state == 'missing' || needs.state.outputs.state == 'incomplete'
     # Xcode's clang builds the Apple targets and a pinned Zig, which the tool downloads, cross-compiles Windows and Linux.
-    runs-on: macos-latest
+    runs-on: blacksmith-6vcpu-macos-26
     timeout-minutes: 180
     # Each target builds for up to hours, so one target's failure leaves the others running; re-running failed jobs then builds only what failed, and publish waits for all of them.
     strategy:
@@ -92,7 +92,7 @@ jobs:
           - target: windows_arm64
             runner: windows-11-arm
           - target: linux_arm64
-            runner: ubuntu-24.04-arm
+            runner: blacksmith-4vcpu-ubuntu-2404-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -123,7 +123,7 @@ jobs:
     needs: [state, build, test]
     # A run on another branch builds as a check but publishes nothing, as a release's tag points at main.
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 30
     # actions: write starts iOS packaging on the manifest's branch.
     permissions:
