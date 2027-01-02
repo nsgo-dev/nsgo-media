@@ -81,7 +81,8 @@ jobs:
     name: Simulator build
     needs: release
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.release.outputs.ready == 'true'
-    runs-on: macos-latest
+    # Blacksmith's Mac, as jobs wait hours for one of GitHub's.
+    runs-on: blacksmith-6vcpu-macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
